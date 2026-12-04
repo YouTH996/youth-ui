@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
@@ -220,22 +221,26 @@ public class AppDrawerAdapter extends RecyclerView.Adapter<AppDrawerAdapter.AppV
          * @param appInfo 要显示信息的应用
          */
         private void showAppInfo(AppInfo appInfo) {
-            // 创建AlertDialog构建器
-            android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(context);
-            // 设置对话框标题为应用名称
-            builder.setTitle(appInfo.label);
-            // 设置对话框内容为应用包名
-            builder.setMessage("包名: " + appInfo.packageName);
-            // 设置确认按钮
-            builder.setPositiveButton("打开", (dialog, which) -> {
-                // 检查Intent是否有效
+            final android.app.Dialog dialog = new android.app.Dialog(context);
+            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            dialog.setContentView(R.layout.dialog_app_actions);
+
+            ImageView icon = dialog.findViewById(R.id.img_action_icon);
+            TextView name = dialog.findViewById(R.id.text_action_name);
+            TextView packageName = dialog.findViewById(R.id.text_action_package);
+            icon.setImageDrawable(appInfo.icon);
+            name.setText(appInfo.label);
+            packageName.setText(appInfo.packageName);
+
+            dialog.findViewById(R.id.btn_action_open).setOnClickListener(v -> {
+                dialog.dismiss();
                 if (appInfo.intent != null) {
-                    // 启动应用
                     context.startActivity(appInfo.intent);
                 }
             });
-            // 画中画打开：回到桌面并以小窗方式显示该应用
-            builder.setNeutralButton("画中画", (dialog, which) -> {
+
+            dialog.findViewById(R.id.btn_action_pip).setOnClickListener(v -> {
+                dialog.dismiss();
                 Intent intent = new Intent(context, MainActivity.class);
                 intent.putExtra(PipDisplayManager.EXTRA_PIP_PACKAGE, appInfo.packageName);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -244,10 +249,34 @@ public class AppDrawerAdapter extends RecyclerView.Adapter<AppDrawerAdapter.AppV
                     ((Activity) context).finish();
                 }
             });
-            // 设置取消按钮
-            builder.setNegativeButton("取消", null);
-            // 显示对话框
-            builder.show();
+
+            dialog.findViewById(R.id.btn_action_uninstall).setOnClickListener(v -> {
+                dialog.dismiss();
+                uninstallApp(appInfo);
+            });
+
+            dialog.findViewById(R.id.btn_action_cancel).setOnClickListener(v -> dialog.dismiss());
+
+            dialog.show();
+            android.view.Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(
+                        new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                float density = context.getResources().getDisplayMetrics().density;
+                window.setLayout((int) (420 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+        }
+
+        /** 跳转系统卸载界面（由系统弹窗确认，无需额外权限） */
+        private void uninstallApp(AppInfo appInfo) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_DELETE,
+                        android.net.Uri.parse("package:" + appInfo.packageName));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+            } catch (Exception e) {
+                Toast.makeText(context, "该应用不支持卸载", Toast.LENGTH_SHORT).show();
+            }
         }
     }
 }

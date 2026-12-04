@@ -104,6 +104,22 @@ public class AppDrawerActivity extends AppCompatActivity {
         animateIn();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 卸载应用后返回时刷新列表
+        if (adapter == null) {
+            return;
+        }
+        allApps.clear();
+        filteredApps.clear();
+        loadApps();
+        if (searchBox != null && searchBox.getText().length() > 0) {
+            filterApps(searchBox.getText().toString());
+        }
+        adapter.notifyDataSetChanged();
+    }
+
     /**
      * 初始化视图组件
      *

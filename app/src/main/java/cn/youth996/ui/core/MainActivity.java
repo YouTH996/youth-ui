@@ -2,6 +2,7 @@ package cn.youth996.ui.core;
 
 import android.animation.ObjectAnimator;
 import android.app.ActivityManager;
+import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
@@ -15,6 +16,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -32,6 +34,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.LinearInterpolator;
@@ -635,12 +638,48 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onCarCardClicked(CarCard card) {
+        // 打开后备箱属于高风险操作，先确认；关闭则直接执行
+        if (card.action == CarCard.Action.TRUNK) {
+            AcCoreBridge.get().getFeature(this, card.stateFeature,
+                    (success, value, message) -> {
+                        boolean willOpen = !(success && value == 2);
+                        if (willOpen) {
+                            showTrunkConfirm(() -> performCarCard(card));
+                        } else {
+                            performCarCard(card);
+                        }
+                    });
+            return;
+        }
+        performCarCard(card);
+    }
+
+    private void performCarCard(CarCard card) {
         CarCardController.perform(this, card, (success, message) -> {
             if (!success) {
                 Toast.makeText(this, message != null ? message : "操作失败",
                         Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void showTrunkConfirm(Runnable onConfirm) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(R.layout.dialog_trunk_confirm);
+        dialog.findViewById(R.id.btn_trunk_cancel)
+                .setOnClickListener(v -> dialog.dismiss());
+        dialog.findViewById(R.id.btn_trunk_confirm).setOnClickListener(v -> {
+            dialog.dismiss();
+            onConfirm.run();
+        });
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            float density = getResources().getDisplayMetrics().density;
+            window.setLayout((int) (380 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     /** 把控车卡片网格定位到左上方（叠在时间组件之上），并按剩余空间限制高度 */

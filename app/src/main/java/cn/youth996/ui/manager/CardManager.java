@@ -2,26 +2,36 @@ package cn.youth996.ui.manager;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -597,19 +607,88 @@ public class CardManager {
             return;
         }
         
-        String[] appNames = new String[availableApps.size()];
-        for (int i = 0; i < availableApps.size(); i++) {
-            appNames[i] = availableApps.get(i).label;
+        Collections.sort(availableApps,
+                (a, b) -> a.label.compareToIgnoreCase(b.label));
+
+        Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(R.layout.dialog_app_picker);
+        RecyclerView recycler = dialog.findViewById(R.id.recycler_app_picker);
+        if (recycler != null) {
+            recycler.setLayoutManager(new LinearLayoutManager(activity));
+            recycler.setAdapter(new AppPickerAdapter(availableApps, app -> {
+                dialog.dismiss();
+                addFrequentApp(app);
+            }));
         }
-        
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity);
-        builder.setTitle("选择要添加的应用");
-        builder.setItems(appNames, (dialog, which) -> {
-            AppInfo selectedApp = availableApps.get(which);
-            addFrequentApp(selectedApp);
-        });
-        builder.setNegativeButton("取消", null);
-        builder.show();
+        View cancelButton = dialog.findViewById(R.id.btn_app_picker_cancel);
+        if (cancelButton != null) {
+            cancelButton.setOnClickListener(v -> dialog.dismiss());
+        }
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            android.util.DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+            int width = Math.min((int) (480 * metrics.density),
+                    (int) (metrics.widthPixels * 0.78f));
+            int height = Math.min((int) (440 * metrics.density),
+                    (int) (metrics.heightPixels * 0.75f));
+            window.setLayout(width, height);
+        }
+    }
+
+    private interface OnAppPickListener {
+        void onAppPick(AppInfo app);
+    }
+
+    /** 添加应用列表：图标 + 名称，点击即添加 */
+    private static class AppPickerAdapter
+            extends RecyclerView.Adapter<AppPickerAdapter.Holder> {
+
+        private final List<AppInfo> apps;
+        private final OnAppPickListener listener;
+
+        AppPickerAdapter(List<AppInfo> apps, OnAppPickListener listener) {
+            this.apps = apps;
+            this.listener = listener;
+        }
+
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View view = LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_app_picker, parent, false);
+            return new Holder(view);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            AppInfo app = apps.get(position);
+            holder.name.setText(app.label);
+            if (app.icon != null) {
+                holder.icon.setImageDrawable(app.icon);
+            } else {
+                holder.icon.setImageResource(android.R.drawable.sym_def_app_icon);
+            }
+            holder.itemView.setOnClickListener(v -> listener.onAppPick(app));
+        }
+
+        @Override
+        public int getItemCount() {
+            return apps.size();
+        }
+
+        static class Holder extends RecyclerView.ViewHolder {
+            final ImageView icon;
+            final TextView name;
+
+            Holder(View itemView) {
+                super(itemView);
+                icon = itemView.findViewById(R.id.img_app_picker_icon);
+                name = itemView.findViewById(R.id.text_app_picker_name);
+            }
+        }
     }
     
     private void addFrequentApp(AppInfo app) {
