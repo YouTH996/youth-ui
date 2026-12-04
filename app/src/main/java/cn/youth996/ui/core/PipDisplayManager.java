@@ -77,15 +77,6 @@ public final class PipDisplayManager {
     private static final int MIN_WIDTH_DP = 240;
     private static final int MIN_HEIGHT_DP = 160;
 
-    /**
-     * 画中画卡片标题栏高度（dp），必须与 layout_pip_card.xml 中
-     * pip_card_header 的 36dp 保持一致。
-     *
-     * 虚拟屏只承载标题栏下方的画面区域；如果按整张卡片高度创建虚拟屏，
-     * 应用画面会比 TextureView 高出一个标题栏，右下角内容会被裁掉。
-     */
-    private static final int PIP_HEADER_DP = 36;
-
     private static final String TOUCH_JAR_ASSET = "pip_touch_server.jar";
     private static final String TOUCH_JAR_REMOTE = "/data/local/tmp/pip_touch_server.jar";
     private static final String TOUCH_LOG_REMOTE = "/data/local/tmp/pip_touch.log";
@@ -450,7 +441,6 @@ public final class PipDisplayManager {
     private void createCard(Session session) {
         View card = LayoutInflater.from(host).inflate(R.layout.layout_pip_card, layer, false);
         ImageView icon = card.findViewById(R.id.pip_card_icon);
-        TextView title = card.findViewById(R.id.pip_card_title);
         TextView close = card.findViewById(R.id.pip_card_close);
         View header = card.findViewById(R.id.pip_card_header);
         View resize = card.findViewById(R.id.pip_card_resize);
@@ -461,12 +451,13 @@ public final class PipDisplayManager {
             icon.setImageDrawable(pm.getApplicationIcon(session.packageName));
         } catch (Exception ignored) {
         }
+        String label = session.packageName;
         try {
             ApplicationInfo info = pm.getApplicationInfo(session.packageName, 0);
-            title.setText(pm.getApplicationLabel(info));
-        } catch (Exception e) {
-            title.setText(session.packageName);
+            label = pm.getApplicationLabel(info).toString();
+        } catch (Exception ignored) {
         }
+        header.setContentDescription(label);
 
         FrameLayout.LayoutParams params =
                 new FrameLayout.LayoutParams(session.width, session.height);
@@ -671,13 +662,13 @@ public final class PipDisplayManager {
     }
 
     /**
-     * 虚拟屏内容区高度 = 卡片高度 - 标题栏高度
+     * 虚拟屏内容区高度 = 卡片高度
      *
-     * TextureView 在卡片标题栏下方，其高度就是内容区高度；虚拟屏必须按这个
-     * 高度创建/还原，否则画面比可视区域高一个标题栏，底部（含右下角控件）会被裁切。
+     * TextureView 铺满整张卡片，拖动把手悬浮在画面上方；虚拟屏按卡片高度创建，
+     * 应用画面才能完整填满卡片。
      */
     private int contentHeight(Session session) {
-        return Math.max(1, session.height - dp(PIP_HEADER_DP));
+        return Math.max(1, session.height);
     }
 
     /**
