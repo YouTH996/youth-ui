@@ -29,6 +29,7 @@ public class SettingsDialogFragment extends DialogFragment {
     private RadioButton radioTheme;
     private RadioButton radioCards;
     private RadioButton radioSystem;
+    private RadioButton radioKeyAssistant;
     private RadioButton radioAbout;
     private FrameLayout contentContainer;
 
@@ -123,6 +124,7 @@ public class SettingsDialogFragment extends DialogFragment {
         radioTheme = view.findViewById(R.id.radio_theme);
         radioCards = view.findViewById(R.id.radio_cards);
         radioSystem = view.findViewById(R.id.radio_system);
+        radioKeyAssistant = view.findViewById(R.id.radio_key_assistant);
         radioAbout = view.findViewById(R.id.radio_about);
         contentContainer = view.findViewById(R.id.content_container);
     }
@@ -141,6 +143,8 @@ public class SettingsDialogFragment extends DialogFragment {
                     showContent(5);
                 } else if (checkedId == R.id.radio_system) {
                     showContent(3);
+                } else if (checkedId == R.id.radio_key_assistant) {
+                    showContent(6);
                 } else if (checkedId == R.id.radio_about) {
                     showContent(4);
                 }
@@ -192,6 +196,10 @@ public class SettingsDialogFragment extends DialogFragment {
             case 5:
                 fragment = new SettingsQuickControlFragment();
                 tag = "quick_control";
+                break;
+            case 6:
+                fragment = new SettingsKeyAssistantFragment();
+                tag = "key_assistant";
                 break;
             case 4:
             default:

@@ -22,6 +22,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.SeekBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -39,6 +41,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.manager.SurfaceAppearance;
 import cn.youth996.ui.manager.ThemeManager;
 
 public class SettingsThemeFragment extends Fragment {
@@ -52,6 +55,8 @@ public class SettingsThemeFragment extends Fragment {
     private RadioButton radioAuto;
     private RadioButton radioDark;
     private LinearLayout stepperWallpaperRotate;
+    private SeekBar seekbarSurfaceAlpha;
+    private TextView textSurfaceAlpha;
     private Button btnSystemWallpapers;
     private Button btnGalleryWallpapers;
     private Button btnBingWallpaper;
@@ -116,6 +121,8 @@ public class SettingsThemeFragment extends Fragment {
         radioAuto = view.findViewById(R.id.radio_auto);
         radioDark = view.findViewById(R.id.radio_dark);
         stepperWallpaperRotate = view.findViewById(R.id.stepper_wallpaper_rotate);
+        seekbarSurfaceAlpha = view.findViewById(R.id.seekbar_surface_alpha);
+        textSurfaceAlpha = view.findViewById(R.id.text_surface_alpha);
         btnSystemWallpapers = view.findViewById(R.id.btn_system_wallpapers);
         btnGalleryWallpapers = view.findViewById(R.id.btn_gallery_wallpapers);
         btnBingWallpaper = view.findViewById(R.id.btn_bing_wallpaper);
@@ -150,6 +157,14 @@ public class SettingsThemeFragment extends Fragment {
         }
 
         rotateSeconds[0] = getThemeManager().getWallpaperRotateSeconds();
+
+        int surfaceAlpha = SurfaceAppearance.getAlphaPercent(requireContext());
+        if (seekbarSurfaceAlpha != null) {
+            seekbarSurfaceAlpha.setProgress(surfaceAlpha);
+        }
+        if (textSurfaceAlpha != null) {
+            textSurfaceAlpha.setText(surfaceAlpha + "%");
+        }
     }
 
     private void setupListeners() {
@@ -170,6 +185,31 @@ public class SettingsThemeFragment extends Fragment {
                 // recreate 之后 Activity 会从 values / values-night 里拿到对应配色
                 if (getActivity() != null) {
                     getActivity().recreate();
+                }
+            });
+        }
+
+        if (seekbarSurfaceAlpha != null) {
+            seekbarSurfaceAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser) {
+                        if (textSurfaceAlpha != null) {
+                            textSurfaceAlpha.setText(progress + "%");
+                        }
+                        SurfaceAppearance.setAlphaPercent(requireContext(), progress);
+                        SurfaceAppearance.notifyChanged(requireContext());
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    // 同步刷新全局悬浮状态栏 / 导航栏
+                    cn.youth996.ui.service.GlobalBarService.sync(requireContext());
                 }
             });
         }

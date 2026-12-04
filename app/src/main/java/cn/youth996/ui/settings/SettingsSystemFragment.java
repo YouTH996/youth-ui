@@ -313,7 +313,7 @@ public class SettingsSystemFragment extends Fragment {
         if (textHomeStatus != null) {
             textHomeStatus.setText(defaultLauncher
                     ? "当前已是默认桌面"
-                    : "未设为默认桌面，开启开关后选择Youth桌面");
+                    : "未设为默认桌面，开启开关后选择轻语桌面");
         }
 
         // 通知监听权限：模拟器/普通环境可在系统设置里手动开启；

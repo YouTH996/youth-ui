@@ -52,6 +52,7 @@ import cn.youth996.ui.core.CastDisplayManager;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.core.YouthAccessibilityService;
+import cn.youth996.ui.manager.SurfaceAppearance;
 import cn.youth996.ui.ui.AppDrawerActivity;
 import cn.youth996.ui.view.BatteryView;
 import cn.youth996.ui.view.WindLevelView;
@@ -208,6 +209,7 @@ public class GlobalBarService extends Service {
         boolean anyEnabled = isAnyBarEnabled();
         applySystemBarsHidden(anyEnabled);
         updateBars();
+        applySurfaceAppearance();
         return START_STICKY;
     }
 
@@ -339,6 +341,7 @@ public class GlobalBarService extends Service {
             params.gravity = Gravity.TOP | Gravity.START;
             windowManager.addView(statusBarView, params);
             statusBarAdded = true;
+            applySurfaceAppearance();
 
             updateTimeText();
             refreshSystemIcons();
@@ -426,6 +429,7 @@ public class GlobalBarService extends Service {
             params.gravity = Gravity.BOTTOM | Gravity.START;
             windowManager.addView(navBarView, params);
             navBarAdded = true;
+            applySurfaceAppearance();
 
             applyAcState(null);
             refreshAcState();
@@ -454,6 +458,16 @@ public class GlobalBarService extends Service {
         imgDefrostRear = null;
         imgAirDirection = null;
         imgWindLevel = null;
+    }
+
+    /** 应用全局状态栏 / 导航栏的半透明背景（浅色 / 深色自适应） */
+    private void applySurfaceAppearance() {
+        if (statusBarView != null) {
+            statusBarView.setBackground(SurfaceAppearance.buildBarDrawable(this));
+        }
+        if (navBarView != null) {
+            navBarView.setBackground(SurfaceAppearance.buildBarDrawable(this));
+        }
     }
 
     /** 绑定与桌面共用的任务栏控件与交互 */

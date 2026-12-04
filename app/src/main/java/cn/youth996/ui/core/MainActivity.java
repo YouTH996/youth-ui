@@ -17,7 +17,6 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -78,6 +77,7 @@ import cn.youth996.ui.carcontrol.CarSdkHelper;
 import cn.youth996.ui.manager.CardManager;
 import cn.youth996.ui.manager.MusicPlayerManager;
 import cn.youth996.ui.manager.NotificationMonitor;
+import cn.youth996.ui.manager.SurfaceAppearance;
 import cn.youth996.ui.manager.ThemeManager;
 import cn.youth996.ui.manager.WeatherManager;
 import cn.youth996.ui.service.MediaNotificationListenerService;
@@ -254,6 +254,7 @@ public class MainActivity extends AppCompatActivity {
     private GestureDetector gestureDetector;
     private ThemeManager themeManager;
     private BroadcastReceiver wallpaperReceiver;
+    private BroadcastReceiver appearanceReceiver;
 
     // ==================== 数据和处理器 ====================
     private Handler handler;
@@ -298,6 +299,8 @@ public class MainActivity extends AppCompatActivity {
             getWindow().getDecorView().post(() -> openInPip(pipPackage));
         }
         initCardManager();
+        applySurfaceAppearance();
+        registerAppearanceReceiver();
         // 底部音乐小卡片接管真实播放控制（必须在 CardManager 创建后绑定）
         if (cardManager != null && musicPlayerManager != null) {
             cardManager.bindMusicCardControls(musicPlayerManager);
@@ -857,13 +860,13 @@ public class MainActivity extends AppCompatActivity {
                 + c.heightDp + "dp) corner=" + c.cornerDp + "dp translationX=" + musicCard.getTranslationX()
                 + " translationY=" + musicCard.getTranslationY());
 
-        // 动态圆角
-        int cornerPx = Math.max(0, Math.round(c.cornerDp * density));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setShape(GradientDrawable.RECTANGLE);
-        gd.setCornerRadius(cornerPx);
-        gd.setColor(Color.TRANSPARENT);
-        musicCard.setBackground(gd);
+        // 底色画在内层遮罩上，保持原卡片 16dp padding 的可见尺寸不变
+        View scrim = findViewById(R.id.music_card_scrim);
+        if (scrim != null) {
+            scrim.setVisibility(View.VISIBLE);
+            scrim.setBackground(SurfaceAppearance.buildCardDrawable(this, c.cornerDp));
+        }
+        musicCard.setBackgroundResource(R.drawable.card_background_transparent_rounded);
         musicCard.setClipToOutline(true);
     }
 
@@ -1833,6 +1836,64 @@ public class MainActivity extends AppCompatActivity {
         IntentFilter filter = new IntentFilter(ThemeManager.ACTION_WALLPAPER_CHANGED);
         ContextCompat.registerReceiver(this, wallpaperReceiver, filter,
             ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /** 注册深色界面透明度变更广播 */
+    private void registerAppearanceReceiver() {
+        if (appearanceReceiver != null) {
+            return;
+        }
+        appearanceReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                applySurfaceAppearance();
+            }
+        };
+        ContextCompat.registerReceiver(this, appearanceReceiver,
+                new IntentFilter(SurfaceAppearance.ACTION_APPEARANCE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /** 应用浅色 / 深色模式下的卡片、状态栏、导航栏背景 */
+    private void applySurfaceAppearance() {
+        View statusBar = findViewById(R.id.status_bar);
+        if (statusBar != null) {
+            statusBar.setBackground(SurfaceAppearance.buildBarDrawable(this));
+        }
+
+        View taskbar = findViewById(R.id.taskbar);
+        if (taskbar != null) {
+            taskbar.setBackground(SurfaceAppearance.buildBarDrawable(this));
+        }
+
+        View musicCard = findViewById(R.id.music_player_card);
+        View blur = findViewById(R.id.img_music_blur_bg);
+        View scrim = findViewById(R.id.music_card_scrim);
+        float cornerDp = 16;
+        if (cn.youth996.ui.core.FloatingWindowManager.isMusicCustomizeEnabled(this)) {
+            cornerDp = cn.youth996.ui.core.FloatingWindowManager
+                    .getMusicCustomize(this).cornerDp;
+        }
+        if (musicCard != null) {
+            // 父容器保持透明，底色画在 padding 内层的遮罩上，避免视觉尺寸变大
+            musicCard.setBackgroundResource(R.drawable.card_background_transparent_rounded);
+        }
+        // 浅色 / 深色模式都不再使用歌曲封面做卡片背景
+        if (blur != null) {
+            blur.setVisibility(View.GONE);
+        }
+        if (scrim != null) {
+            scrim.setVisibility(View.VISIBLE);
+            scrim.setBackground(SurfaceAppearance.buildCardDrawable(this, cornerDp));
+        }
+
+        ViewGroup cardContainer = findViewById(R.id.card_container);
+        if (cardContainer != null) {
+            for (int i = 0; i < cardContainer.getChildCount(); i++) {
+                View card = cardContainer.getChildAt(i);
+                card.setBackground(SurfaceAppearance.buildCardDrawable(this, 16));
+            }
+        }
     }
     
     /**
@@ -3395,6 +3456,10 @@ public class MainActivity extends AppCompatActivity {
         if (wallpaperReceiver != null) {
             unregisterReceiver(wallpaperReceiver);
             wallpaperReceiver = null;
+        }
+        if (appearanceReceiver != null) {
+            unregisterReceiver(appearanceReceiver);
+            appearanceReceiver = null;
         }
         if (desktopWidgetsReceiver != null) {
             unregisterReceiver(desktopWidgetsReceiver);

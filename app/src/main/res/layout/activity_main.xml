@@ -171,6 +171,7 @@
 
         <!-- 过渡遮罩：上下融入卡片底色，中间透出封面模糊色 -->
         <View
+            android:id="@+id/music_card_scrim"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@drawable/music_card_blur_scrim" />

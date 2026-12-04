@@ -34,7 +34,7 @@
             <RadioButton
                 android:id="@+id/radio_basic"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="50dp"
                 android:text="基本设置"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"
@@ -49,7 +49,7 @@
             <RadioButton
                 android:id="@+id/radio_theme"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="50dp"
                 android:text="主题壁纸"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"
@@ -63,7 +63,7 @@
             <RadioButton
                 android:id="@+id/radio_cards"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="50dp"
                 android:text="桌面卡片"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"
@@ -77,7 +77,7 @@
             <RadioButton
                 android:id="@+id/radio_quick_control"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="50dp"
                 android:text="快捷控制"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"
@@ -91,8 +91,22 @@
             <RadioButton
                 android:id="@+id/radio_system"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="50dp"
                 android:text="系统设置"
+                android:textSize="17sp"
+                android:textColor="@color/settings_tab_text"
+                android:fontFamily="sans-serif-medium"
+                android:button="@null"
+                android:background="@drawable/tab_item_selector"
+                android:gravity="center_vertical"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp" />
+
+            <RadioButton
+                android:id="@+id/radio_key_assistant"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="按键助手"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"
                 android:fontFamily="sans-serif-medium"
@@ -105,7 +119,7 @@
             <RadioButton
                 android:id="@+id/radio_about"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="50dp"
                 android:text="关于我们"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"

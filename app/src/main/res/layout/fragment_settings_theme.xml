@@ -141,6 +141,58 @@
                 android:background="@color/settings_divider"
                 android:layout_marginVertical="16dp" />
 
+            <!-- 深色界面透明度 -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="界面背景透明度"
+                android:textSize="16sp"
+                android:textColor="@color/dark_tech_text"
+                android:textStyle="bold"
+                android:paddingBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="浅色 / 深色模式均生效：数值越大背景越不透明；作用于音乐卡片、底部卡片、状态栏和导航栏"
+                android:textSize="13sp"
+                android:textColor="@color/dark_tech_text_secondary"
+                android:lineSpacingExtra="2dp"
+                android:paddingBottom="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingVertical="4dp">
+
+                <SeekBar
+                    android:id="@+id/seekbar_surface_alpha"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="100"
+                    android:progress="60"
+                    android:progressTint="@color/dark_tech_accent"
+                    android:thumbTint="@color/dark_tech_accent" />
+
+                <TextView
+                    android:id="@+id/text_surface_alpha"
+                    android:layout_width="52dp"
+                    android:layout_height="wrap_content"
+                    android:text="60%"
+                    android:textSize="15sp"
+                    android:textColor="@color/dark_tech_text"
+                    android:gravity="end" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/settings_divider"
+                android:layout_marginVertical="16dp" />
+
             <!-- 壁纸来源 -->
             <TextView
                 android:layout_width="match_parent"

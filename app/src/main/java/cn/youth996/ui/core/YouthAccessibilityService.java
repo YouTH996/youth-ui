@@ -9,9 +9,14 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.List;
 
+import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
+
 public class YouthAccessibilityService extends AccessibilityService {
     private static final String TAG = "YouthAccessibilityService";
     private static YouthAccessibilityService instance;
+
+    /** 方向盘方控（空调 / 360影像） */
+    private SteeringKeyAssistant steeringKeyAssistant;
     
     // 高德地图常量
     private static final String AMAP_PACKAGE = "com.autonavi.amapauto.chenmo";
@@ -67,6 +72,7 @@ public class YouthAccessibilityService extends AccessibilityService {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        steeringKeyAssistant = new SteeringKeyAssistant(this);
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
         Log.i(TAG, "【无障碍服务】服务已创建 - YouthAccessibilityService");
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
@@ -102,7 +108,8 @@ public class YouthAccessibilityService extends AccessibilityService {
             info.flags = AccessibilityServiceInfo.DEFAULT |
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
                     AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
-                    AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+                    AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE |
+                    AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
             info.notificationTimeout = 100;
 
             setServiceInfo(info);
@@ -156,6 +163,9 @@ public class YouthAccessibilityService extends AccessibilityService {
             Log.v(TAG, "【无障碍服务】按键事件: keyCode=" + event.getKeyCode() +
                       ", action=" + event.getAction() +
                       ", eventTime=" + event.getEventTime());
+            if (steeringKeyAssistant != null && steeringKeyAssistant.handleKeyEvent(event)) {
+                return true;
+            }
         }
         return false;
     }
@@ -182,7 +192,12 @@ public class YouthAccessibilityService extends AccessibilityService {
         Log.i(TAG, "│   包名: " + packageName);
         Log.i(TAG, "│   类名: " + className);
         Log.i(TAG, "└──────────────────────────────────────────────────────────────");
-        
+
+        // 同步前台包名，供方向盘方控判断空调/360影像界面
+        if (steeringKeyAssistant != null) {
+            steeringKeyAssistant.onForegroundPackage(packageName);
+        }
+
         // 检测高德地图画中画状态
         detectAmapPipMode(packageName, className);
         
