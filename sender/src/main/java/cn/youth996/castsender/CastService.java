@@ -10,6 +10,7 @@ import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 /**
@@ -32,11 +33,17 @@ public class CastService extends Service {
     private static final String CHANNEL_ID = "cast_sender";
     private static final int NOTIFICATION_ID = 7010;
 
+    /** 与发送端界面共用的偏好设置 */
+    static final String PREFS_NAME = "cast_sender";
+    static final String KEY_LOCK_SCREEN_CAST = "lock_screen_cast";
+
     /** 当前运行中的服务实例，用于投屏过程中实时调整画面配置 */
     private static volatile CastService sActive;
 
     private MediaProjection projection;
     private ScreenCastSession session;
+    private CastOverlayController overlay;
+    private PowerManager.WakeLock wakeLock;
 
     static void start(Context context, int resultCode, Intent resultData, String host,
                       int frameRate, float aspect, int fillMode) {
@@ -58,6 +65,60 @@ public class CastService extends Service {
         if (service != null && service.session != null) {
             service.session.updateDisplayConfig(aspect, fillMode);
         }
+    }
+
+    /**
+     * 投屏中切换锁屏投屏：开启后持有 WakeLock，锁屏时采集与推流不中断
+     */
+    static void setLockScreenCast(boolean enabled) {
+        CastService service = sActive;
+        if (service != null) {
+            service.applyLockScreenCast(enabled);
+        }
+    }
+
+    static boolean isLockScreenCastEnabled(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_LOCK_SCREEN_CAST, false);
+    }
+
+    /**
+     * 用户从系统设置返回后，尝试补上贴边控制点
+     */
+    static void refreshOverlay() {
+        CastService service = sActive;
+        if (service != null) {
+            service.showOverlayIfPossible();
+        }
+    }
+
+    private void applyLockScreenCast(boolean enabled) {
+        if (enabled) {
+            if (wakeLock == null) {
+                PowerManager manager =
+                        (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (manager != null) {
+                    wakeLock = manager.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK, "youthcast:lock_screen_cast");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire();
+            }
+        } else if (wakeLock != null && wakeLock.isHeld()) {
+            wakeLock.release();
+        }
+    }
+
+    private void showOverlayIfPossible() {
+        if (!CastOverlayController.canShow(this)) {
+            return;
+        }
+        if (overlay == null) {
+            overlay = new CastOverlayController(this);
+        }
+        overlay.show();
     }
 
     @Override
@@ -125,6 +186,8 @@ public class CastService extends Service {
         session = new ScreenCastSession(this, projection, host, frameRate, aspect, fillMode,
                 this::broadcast);
         session.start();
+        applyLockScreenCast(isLockScreenCastEnabled(this));
+        showOverlayIfPossible();
         broadcast("正在连接 " + host + ":" + ScreenCastSession.PORT);
         return START_NOT_STICKY;
     }
@@ -133,6 +196,16 @@ public class CastService extends Service {
     public void onDestroy() {
         if (sActive == this) {
             sActive = null;
+        }
+        if (overlay != null) {
+            overlay.hide();
+            overlay = null;
+        }
+        if (wakeLock != null) {
+            if (wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+            wakeLock = null;
         }
         if (session != null) {
             session.stop();

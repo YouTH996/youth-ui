@@ -2,6 +2,7 @@ package cn.youth996.castsender;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -9,8 +10,10 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -28,6 +31,7 @@ public class CastSenderActivity extends Activity {
 
     private static final int REQUEST_CAPTURE = 1000;
     private static final int REQUEST_NOTIFICATION = 1001;
+    private static final int REQUEST_OVERLAY = 1002;
 
     private static final String PREFS_NAME = "cast_sender";
     private static final String KEY_LAST_HOST = "last_host";
@@ -208,6 +212,25 @@ public class CastSenderActivity extends Activity {
     }
 
     private void startCast() {
+        if (!CastOverlayController.canShow(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("开启贴边控制点")
+                    .setMessage("投屏时会在屏幕边缘显示三个点，点开即可设置锁屏投屏。"
+                            + "需要允许「显示在其他应用上层」。")
+                    .setPositiveButton("去开启", (dialog, which) -> {
+                        Intent intent = new Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName()));
+                        startActivityForResult(intent, REQUEST_OVERLAY);
+                    })
+                    .setNegativeButton("暂不开启", (dialog, which) -> requestProjection())
+                    .show();
+            return;
+        }
+        requestProjection();
+    }
+
+    private void requestProjection() {
         String host = normalizeHost(editHost.getText().toString());
         if (host.isEmpty()) {
             Toast.makeText(this, "请先输入车机 IP", Toast.LENGTH_SHORT).show();
@@ -237,6 +260,11 @@ public class CastSenderActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_OVERLAY) {
+            // 无论是否授权都继续投屏；已授权时服务启动后会显示贴边控制点
+            requestProjection();
+            return;
+        }
         if (requestCode != REQUEST_CAPTURE) {
             return;
         }
@@ -278,6 +306,10 @@ public class CastSenderActivity extends Activity {
             String ip = CastDiscovery.getLocalIp();
             textLocalIp.setText("本机 IP：" + (ip == null ? "未知（请确认已连接 Wi-Fi）" : ip)
                     + "（需与车机同一网段）");
+        }
+        if (casting) {
+            // 用户可能刚在系统设置里授予悬浮窗权限，回到页面时补上贴边控制点
+            CastService.refreshOverlay();
         }
         // 首次进入且没有历史地址时自动扫描一次
         if (!autoScanTried && !casting && !scanning
