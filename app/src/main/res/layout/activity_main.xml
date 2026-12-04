@@ -68,6 +68,19 @@
 
     </LinearLayout>
 
+    <!-- 桌面控车卡片网格（参考叁迪桌面，显示在时间组件之上，由代码定位） -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recycler_car_cards"
+        android:layout_width="312dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|top"
+        android:layout_marginStart="96dp"
+        android:layout_marginTop="40dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:visibility="gone" />
+
     <!-- 桌面水平居中的天气组件：图标 + 城市/天气温度两行（固定居中，不受音乐卡片影响） -->
     <LinearLayout
         android:id="@+id/layout_weather_widget"

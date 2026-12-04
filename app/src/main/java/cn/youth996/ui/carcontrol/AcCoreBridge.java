@@ -183,6 +183,10 @@ public final class AcCoreBridge {
         void onResult(boolean success, String message, AcState state);
     }
 
+    public interface FeatureValueCallback {
+        void onResult(boolean success, int value, String message);
+    }
+
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean serviceReady;
@@ -208,6 +212,96 @@ public final class AcCoreBridge {
             } catch (Exception e) {
                 Log.e(TAG, "核心服务启动失败: " + e.getMessage());
             }
+        });
+    }
+
+    /**
+     * 一键车窗：values 为四个车窗的目标值（2=全关 4=半开 5=通风等）
+     */
+    public void controlAllWindows(Context context, final int[] values,
+                                  final SimpleCommandCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        final StringBuilder command = new StringBuilder("WINDOWS ");
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) {
+                command.append(',');
+            }
+            command.append(values[i]);
+        }
+        io.execute(() -> {
+            String response = null;
+            if (!transportSkipped()) {
+                try {
+                    ensureStartedSync(appContext);
+                    response = requestWithRetry(command.toString());
+                } catch (Exception e) {
+                    Log.e(TAG, "一键车窗失败: " + e.getMessage());
+                }
+                transportCooldownUntil = response == null
+                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+            }
+            final String result = response;
+            final boolean success = result != null && result.startsWith("OK");
+            main.post(() -> callback.onResult(success, success ? null : describeError(result)));
+        });
+    }
+
+    /**
+     * 读取任意 BYD 特性值（GETF），失败时 value 为 -1。
+     * 用于车窗、天窗、遮阳帘、座椅等未封装成固定指令的车辆状态。
+     */
+    public void getFeature(Context context, final String featureName, final FeatureValueCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            if (!transportSkipped()) {
+                try {
+                    ensureStartedSync(appContext);
+                    response = requestWithRetry("GETF " + featureName);
+                } catch (Exception e) {
+                    Log.e(TAG, "读取车辆特性失败: " + e.getMessage());
+                }
+                transportCooldownUntil = response == null
+                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+            }
+            final String result = response;
+            int parsed = -1;
+            if (result != null && result.startsWith("VAL ")) {
+                int eq = result.lastIndexOf('=');
+                if (eq > 0) {
+                    try {
+                        parsed = Integer.parseInt(result.substring(eq + 1).trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            final int value = parsed;
+            main.post(() -> callback.onResult(value >= 0, value,
+                    value >= 0 ? null : describeError(result)));
+        });
+    }
+
+    /**
+     * 写入任意 BYD 特性值（SETF），用于车窗、天窗、遮阳帘、座椅、灯光等。
+     */
+    public void setFeature(Context context, final String featureName, final int value,
+                           final SimpleCommandCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            if (!transportSkipped()) {
+                try {
+                    ensureStartedSync(appContext);
+                    response = requestWithRetry("SETF " + featureName + " " + value);
+                } catch (Exception e) {
+                    Log.e(TAG, "下发车辆特性失败: " + e.getMessage());
+                }
+                transportCooldownUntil = response == null
+                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+            }
+            final String result = response;
+            final boolean success = result != null && result.startsWith("OK");
+            main.post(() -> callback.onResult(success, success ? null : describeError(result)));
         });
     }
 
@@ -555,6 +649,15 @@ public final class AcCoreBridge {
         }
         if (response.contains("RANGE")) {
             return "参数超出范围";
+        }
+        if (response.contains("NO_FEATURE")) {
+            return "当前车型不支持该功能";
+        }
+        if (response.contains("READ_FAIL")) {
+            return "车机未返回该功能状态";
+        }
+        if (response.contains("NO_MANAGER")) {
+            return "车控服务未就绪";
         }
         if (response.startsWith("ERR TRUNK")) {
             return "后备箱控制被车机拒绝";

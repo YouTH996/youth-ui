@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Set;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.carcontrol.CarCard;
+import cn.youth996.ui.carcontrol.CarCardStore;
 import cn.youth996.ui.core.AppInfo;
 import cn.youth996.ui.core.FloatingWindowManager;
 
@@ -52,16 +54,11 @@ public class CardManager {
     private int cardHeightPx;
     private int cardPaddingPx;
 
-    public interface OnDoorLockClickListener {
-        void onDoorLockClick(boolean locked);
+    public interface OnQuickControlClickListener {
+        void onQuickControlClick(CarCard card);
     }
 
-    public interface OnTrunkClickListener {
-        void onTrunkClick(boolean open);
-    }
-
-    private OnDoorLockClickListener doorLockClickListener;
-    private OnTrunkClickListener trunkClickListener;
+    private OnQuickControlClickListener quickControlClickListener;
     
     private static final String PREFS_NAME = "frequent_apps_prefs";
     private static final String KEY_FREQUENT_APPS = "frequent_apps";
@@ -182,6 +179,10 @@ public class CardManager {
         }
         
         btnNavIcon.setOnClickListener(v -> {
+            // 显示地图等同于取消车辆详情
+            if (showMapListener != null) {
+                showMapListener.onShowMap();
+            }
             if (tryOpenCardPip(false)) {
                 return;
             }
@@ -193,6 +194,9 @@ public class CardManager {
         btnNavCompany.setOnClickListener(v -> naviGoCompany());
 
         navigationCard.setOnClickListener(v -> {
+            if (showMapListener != null) {
+                showMapListener.onShowMap();
+            }
             if (tryOpenCardPip(false)) {
                 return;
             }
@@ -286,10 +290,6 @@ public class CardManager {
     
     private void setupVehicleControlCard() {
         ImageView imgCar = vehicleControlCard.findViewById(R.id.img_car);
-        ImageView imgLockUnlock = vehicleControlCard.findViewById(R.id.img_lock_unlock);
-        ImageView imgTrunk = vehicleControlCard.findViewById(R.id.img_trunk);
-        View btnLockUnlock = vehicleControlCard.findViewById(R.id.btn_lock_unlock);
-        View btnTrunk = vehicleControlCard.findViewById(R.id.btn_trunk);
         
         try {
             InputStream is = activity.getAssets().open("webui/img/widget/byd_song.png");
@@ -312,115 +312,80 @@ public class CardManager {
         carParams.height = carSize;
         imgCar.setLayoutParams(carParams);
         
-        setVehicleLockIcon(imgLockUnlock, false);
-        
-        try {
-            InputStream is = activity.getAssets().open("webui/img/widget/control_trunck0.png");
-            Bitmap bitmap = BitmapFactory.decodeStream(is);
-            imgTrunk.setImageBitmap(bitmap);
-            applyMonochromeTint(imgTrunk);
-            is.close();
-        } catch (IOException e) {
-            e.printStackTrace();
+
+        // 车辆图标：进入/退出车辆详情
+        View btnVehicleDetail = vehicleControlCard.findViewById(R.id.btn_vehicle_detail);
+        if (btnVehicleDetail != null) {
+            btnVehicleDetail.setOnClickListener(v -> {
+                if (vehicleDetailClickListener != null) {
+                    vehicleDetailClickListener.onVehicleDetailClick();
+                }
+            });
         }
         
-        btnLockUnlock.setOnClickListener(v -> {
-            boolean isLocked = Boolean.TRUE.equals(imgLockUnlock.getTag());
-            boolean targetLocked = !isLocked;
-            // 不先切换图标：由车机回读的真实状态决定，避免控制失败时误导用户
-            if (doorLockClickListener != null) {
-                doorLockClickListener.onDoorLockClick(targetLocked);
-            }
-        });
-        
-        btnTrunk.setOnClickListener(v -> {
-            boolean isTrunkOpen = imgTrunk.getTag() != null && (boolean) imgTrunk.getTag();
-            boolean targetOpen = !isTrunkOpen;
-            if (targetOpen) {
-                // 打开属于高风险动作，先二次确认，避免误触
-                new AlertDialog.Builder(activity)
-                        .setTitle("打开后备箱")
-                        .setMessage("确定要打开后备箱吗？")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("打开", (dialog, which) -> {
-                            if (trunkClickListener != null) {
-                                trunkClickListener.onTrunkClick(true);
-                            }
-                        })
-                        .show();
-                return;
-            }
-            // 图标等车机返回成功后再切换，避免控制失败时误导
-            if (trunkClickListener != null) {
-                trunkClickListener.onTrunkClick(false);
-            }
-        });
-        
-        imgTrunk.setTag(false);
+        refreshQuickControls(false);
     }
 
-    public void setOnDoorLockClickListener(OnDoorLockClickListener listener) {
-        this.doorLockClickListener = listener;
+    /** 点击车辆图标进入/退出车辆详情（控车卡片随之显示/隐藏） */
+    public interface OnVehicleDetailClickListener {
+        void onVehicleDetailClick();
     }
 
-    public void setOnTrunkClickListener(OnTrunkClickListener listener) {
-        this.trunkClickListener = listener;
+    /** 打开地图（相当于退出车辆详情） */
+    public interface OnShowMapListener {
+        void onShowMap();
     }
 
-    /** 后备箱控制成功后再更新图标状态 */
-    public void updateTrunkState(boolean open) {
+    private OnVehicleDetailClickListener vehicleDetailClickListener;
+    private OnShowMapListener showMapListener;
+
+    public void setOnVehicleDetailClickListener(OnVehicleDetailClickListener listener) {
+        this.vehicleDetailClickListener = listener;
+    }
+
+    public void setOnShowMapListener(OnShowMapListener listener) {
+        this.showMapListener = listener;
+    }
+
+    public void setOnQuickControlClickListener(OnQuickControlClickListener listener) {
+        this.quickControlClickListener = listener;
+    }
+
+    /** 刷新车辆卡片上的快捷控制按钮；expanded=false 时只显示前 2 个 */
+    public void refreshQuickControls(boolean expanded) {
         if (vehicleControlCard == null) {
             return;
         }
-        ImageView imgTrunk = vehicleControlCard.findViewById(R.id.img_trunk);
-        if (imgTrunk == null) {
+        LinearLayout container = vehicleControlCard.findViewById(R.id.container_quick_controls);
+        if (container == null) {
             return;
         }
-        try {
-            InputStream is = activity.getAssets().open(open
-                    ? "webui/img/widget/control_trunck1.png"
-                    : "webui/img/widget/control_trunck0.png");
-            Bitmap bitmap = BitmapFactory.decodeStream(is);
-            imgTrunk.setImageBitmap(bitmap);
-            applyMonochromeTint(imgTrunk);
-            imgTrunk.setTag(open);
-            is.close();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-    }
-
-    /**
-     * 更新车门锁状态：1=已上锁 0=已解锁 -1=未知
-     */
-    public void updateDoorLock(int lockState) {
-        if (vehicleControlCard == null) {
-            return;
-        }
-        ImageView imgLockUnlock = vehicleControlCard.findViewById(R.id.img_lock_unlock);
-        if (imgLockUnlock == null) {
-            return;
-        }
-        if (lockState < 0) {
-            imgLockUnlock.setAlpha(0.35f);
-            return;
-        }
-        imgLockUnlock.setAlpha(1f);
-        setVehicleLockIcon(imgLockUnlock, lockState == 1);
-    }
-
-    private void setVehicleLockIcon(ImageView imageView, boolean locked) {
-        try {
-            InputStream is = activity.getAssets().open(locked
-                    ? "webui/img/widget/car_lock1.png"
-                    : "webui/img/widget/car_lock2.png");
-            Bitmap bitmap = BitmapFactory.decodeStream(is);
-            imageView.setImageBitmap(bitmap);
-            applyMonochromeTint(imageView);
-            imageView.setTag(locked);
-            is.close();
-        } catch (IOException e) {
-            e.printStackTrace();
+        List<CarCard> cards = CarCardStore.quickControls(activity);
+        int count = expanded ? cards.size() : Math.min(2, cards.size());
+        container.removeAllViews();
+        container.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+        LayoutInflater inflater = LayoutInflater.from(activity);
+        for (int i = 0; i < count; i++) {
+            final CarCard card = cards.get(i);
+            View item = inflater.inflate(R.layout.item_quick_control, container, false);
+            ImageView icon = item.findViewById(R.id.img_quick_control_icon);
+            TextView label = item.findViewById(R.id.text_quick_control_label);
+            label.setText(card.label);
+            try {
+                InputStream is = activity.getAssets().open("webui/img/widget/" + card.icon);
+                Bitmap bitmap = BitmapFactory.decodeStream(is);
+                icon.setImageBitmap(bitmap);
+                applyMonochromeTint(icon);
+                is.close();
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+            item.setOnClickListener(v -> {
+                if (quickControlClickListener != null) {
+                    quickControlClickListener.onQuickControlClick(card);
+                }
+            });
+            container.addView(item);
         }
     }
     

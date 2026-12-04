@@ -75,6 +75,20 @@
                 android:paddingEnd="20dp" />
 
             <RadioButton
+                android:id="@+id/radio_quick_control"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:text="快捷控制"
+                android:textSize="17sp"
+                android:textColor="@color/settings_tab_text"
+                android:fontFamily="sans-serif-medium"
+                android:button="@null"
+                android:background="@drawable/tab_item_selector"
+                android:gravity="center_vertical"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp" />
+
+            <RadioButton
                 android:id="@+id/radio_system"
                 android:layout_width="match_parent"
                 android:layout_height="56dp"

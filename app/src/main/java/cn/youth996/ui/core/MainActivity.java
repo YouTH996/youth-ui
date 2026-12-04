@@ -48,6 +48,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.RoundedBitmapDrawable;
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 
@@ -65,6 +67,10 @@ import java.util.Set;
 
 import cn.youth996.ui.R;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
+import cn.youth996.ui.carcontrol.CarCard;
+import cn.youth996.ui.carcontrol.CarCardController;
+import cn.youth996.ui.carcontrol.CarCardGridAdapter;
+import cn.youth996.ui.carcontrol.CarCardStore;
 import cn.youth996.ui.carcontrol.CarSdkHelper;
 import cn.youth996.ui.manager.CardManager;
 import cn.youth996.ui.manager.MusicPlayerManager;
@@ -108,6 +114,13 @@ public class MainActivity extends AppCompatActivity {
     private MusicPlayerManager musicPlayerManager;
     private LinearLayout desktopMainLayout;
     private LinearLayout centerArea;
+
+    // 桌面控车卡片
+    private RecyclerView recyclerCarCards;
+    private CarCardGridAdapter carCardAdapter;
+    private BroadcastReceiver carCardsReceiver;
+    /** 是否处于车辆详情（点击车辆图标后显示控车卡片） */
+    private boolean vehicleDetailVisible;
 
     // 当前已用画中画窗口替代卡片的包名（用于设置变更时切换/关闭）
     private String appliedMusicPipPackage;
@@ -290,6 +303,8 @@ public class MainActivity extends AppCompatActivity {
         loadInstalledApps();
         setupTimeUpdater();
         initWeatherWidget();
+        initCarCardGrid();
+        registerCarCardsReceiver();
         registerDesktopWidgetsReceiver();
         applyDesktopWidgetSettings();
         setupClickListeners();
@@ -499,7 +514,6 @@ public class MainActivity extends AppCompatActivity {
 
         View timeWidget = findViewById(R.id.layout_time_widget);
         if (timeWidget != null) {
-            timeWidget.setVisibility(timeWidgetMode == 0 ? View.GONE : View.VISIBLE);
             FrameLayout.LayoutParams params =
                     (FrameLayout.LayoutParams) timeWidget.getLayoutParams();
             float density = getResources().getDisplayMetrics().density;
@@ -519,6 +533,7 @@ public class MainActivity extends AppCompatActivity {
             params.setMarginEnd(timeRight ? marginEnd : 0);
             timeWidget.setLayoutParams(params);
         }
+        applyTimeWidgetVisibility();
         if (timeWidgetMode == 1) {
             scheduleTimeWidgetAutoHide();
         } else {
@@ -534,6 +549,152 @@ public class MainActivity extends AppCompatActivity {
         if (cardManager != null) {
             cardManager.setTireCardVisible(tireVisible);
         }
+        applyCarCardLayout();
+    }
+
+    /** 控车卡片是否正在显示（车辆详情模式且总开关开启） */
+    private boolean isVehicleCardsShowing() {
+        return vehicleDetailVisible
+                && CarCardStore.isShowCards(this)
+                && carCardAdapter != null
+                && carCardAdapter.getItemCount() > 0;
+    }
+
+    /** 控车卡片显示时隐藏时间组件，退出车辆详情后按设置恢复 */
+    private void applyTimeWidgetVisibility() {
+        View timeWidget = findViewById(R.id.layout_time_widget);
+        if (timeWidget == null) {
+            return;
+        }
+        if (timeWidgetMode == 0) {
+            timeWidget.setVisibility(View.GONE);
+            return;
+        }
+        if (isVehicleCardsShowing()) {
+            timeWidget.setVisibility(View.GONE);
+            widgetHandler.removeCallbacks(timeWidgetAutoHideRunnable);
+            return;
+        }
+        timeWidget.setVisibility(View.VISIBLE);
+        if (timeWidgetMode == 1) {
+            scheduleTimeWidgetAutoHide();
+        }
+    }
+
+    /** 进入/退出车辆详情：联动控车卡片、快捷控制按钮与时间组件显示 */
+    private void setVehicleDetailVisible(boolean visible) {
+        vehicleDetailVisible = visible;
+        if (cardManager != null) {
+            cardManager.refreshQuickControls(visible);
+        }
+        applyTimeWidgetVisibility();
+        applyCarCardLayout();
+    }
+
+    // ==================== 桌面控车卡片 ====================
+
+    private void initCarCardGrid() {
+        recyclerCarCards = findViewById(R.id.recycler_car_cards);
+        if (recyclerCarCards == null) {
+            return;
+        }
+        recyclerCarCards.setLayoutManager(new GridLayoutManager(this, 3));
+        recyclerCarCards.setClipChildren(false);
+        carCardAdapter = new CarCardGridAdapter(this, this::onCarCardClicked);
+        recyclerCarCards.setAdapter(carCardAdapter);
+        reloadCarCards();
+    }
+
+    /** 注册「桌面卡片」设置变更广播 */
+    private void registerCarCardsReceiver() {
+        if (carCardsReceiver != null) {
+            return;
+        }
+        carCardsReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                reloadCarCards();
+            }
+        };
+        ContextCompat.registerReceiver(this, carCardsReceiver,
+                new IntentFilter(CarCardStore.ACTION_CARDS_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /** 重新加载已启用卡片（含样式变化） */
+    private void reloadCarCards() {
+        if (carCardAdapter == null) {
+            return;
+        }
+        carCardAdapter.submit(CarCardStore.enabled(this));
+        if (cardManager != null) {
+            cardManager.refreshQuickControls(vehicleDetailVisible);
+        }
+        applyTimeWidgetVisibility();
+        applyCarCardLayout();
+    }
+
+    private void onCarCardClicked(CarCard card) {
+        CarCardController.perform(this, card, (success, message) -> {
+            if (!success) {
+                Toast.makeText(this, message != null ? message : "操作失败",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    /** 把控车卡片网格定位到左上方（叠在时间组件之上），并按剩余空间限制高度 */
+    private void applyCarCardLayout() {
+        if (recyclerCarCards == null || carCardAdapter == null) {
+            return;
+        }
+        boolean show = isVehicleCardsShowing();
+        recyclerCarCards.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) {
+            return;
+        }
+        View clock = findViewById(R.id.layout_time_widget);
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        boolean clockVisible = clock != null && clock.getVisibility() == View.VISIBLE;
+        boolean clockOnLeft = clockVisible && clock.getLeft() < screenWidth / 2;
+        if (clockVisible && clock.getWidth() == 0) {
+            // 首次布局尚未完成，等下一帧再定位
+            recyclerCarCards.post(this::applyCarCardLayout);
+            return;
+        }
+        View bottom = findViewById(R.id.card_scroll_view);
+        float density = getResources().getDisplayMetrics().density;
+        int gap = Math.round(4 * density);
+        int columns = CarCardStore.getColumns(this);
+        if (recyclerCarCards.getLayoutManager() instanceof GridLayoutManager) {
+            ((GridLayoutManager) recyclerCarCards.getLayoutManager()).setSpanCount(columns);
+        }
+        // 列数越多卡片越窄，避免网格过宽压到中间天气区域
+        int itemWidth = Math.round((columns == 3 ? 96 : columns == 4 ? 84 : 72) * density);
+        int itemHeight = Math.round(72 * density);
+        int rows = (carCardAdapter.getItemCount() + columns - 1) / columns;
+        int width = columns * (itemWidth + 2 * gap);
+        int contentHeight = rows * (itemHeight + 2 * gap);
+
+        // 与时间组件左对齐，显示在状态栏下方、时间组件之上
+        int left = clockOnLeft ? clock.getLeft() : Math.round(96 * density);
+        View statusBar = findViewById(R.id.status_bar);
+        int statusBarHeight = statusBar != null ? statusBar.getHeight() : 0;
+        if (statusBarHeight <= 0) {
+            statusBarHeight = Math.round(28 * density);
+        }
+        int top = statusBarHeight + gap * 2;
+
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int limit = bottom != null && bottom.getTop() > 0 ? bottom.getTop() - gap : screenHeight;
+        int maxHeight = Math.max(itemHeight + 2 * gap, limit - top);
+        int height = Math.min(contentHeight, maxHeight);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(width, height);
+        params.gravity = Gravity.START | Gravity.TOP;
+        params.setMarginStart(left);
+        params.topMargin = top;
+        recyclerCarCards.setLayoutParams(params);
     }
 
     /** 动态显示模式：重置计时，闲置 30 秒后隐藏时间组件 */
@@ -544,8 +705,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        // 动态显示模式下，触摸桌面重新显示时间组件并重新计时
-        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && timeWidgetMode == 1) {
+        // 动态显示模式下，触摸桌面重新显示时间组件并重新计时（车辆详情中不显示时间）
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && timeWidgetMode == 1
+                && !isVehicleCardsShowing()) {
             View timeWidget = findViewById(R.id.layout_time_widget);
             if (timeWidget != null && timeWidget.getVisibility() != View.VISIBLE) {
                 timeWidget.setVisibility(View.VISIBLE);
@@ -945,29 +1107,17 @@ public class MainActivity extends AppCompatActivity {
         if (cardContainer != null && cardScrollView != null) {
             cardManager = new CardManager(this, cardContainer, cardScrollView);
             cardManager.initializeCards();
-            cardManager.setOnDoorLockClickListener(locked -> {
-                doorLockOverrideUntil = System.currentTimeMillis() + 8000L;
-                AcCoreBridge.get().setDoorLock(this, locked, (success, message) -> {
-                    // 命令结束后按车机真实状态刷新，避免一直显示乐观状态
-                    doorLockOverrideUntil = 0L;
-                    Toast.makeText(this,
-                            success ? (locked ? "车门已上锁" : "车门已解锁")
-                                    : "车门控制失败：该车型不允许第三方上锁/解锁",
-                            Toast.LENGTH_SHORT).show();
-                    handler.postDelayed(this::refreshVehicleState, success ? 800 : 300);
-                });
+            // 车辆卡片上的快捷控制按钮复用桌面卡片的点击逻辑
+            cardManager.setOnQuickControlClickListener(this::onCarCardClicked);
+            // 车辆图标：进入/退出车辆详情，控车卡片只在详情状态下显示
+            cardManager.setOnVehicleDetailClickListener(
+                    () -> setVehicleDetailVisible(!vehicleDetailVisible));
+            // 打开地图相当于取消车辆详情
+            cardManager.setOnShowMapListener(() -> {
+                if (vehicleDetailVisible) {
+                    setVehicleDetailVisible(false);
+                }
             });
-            cardManager.setOnTrunkClickListener(open ->
-                AcCoreBridge.get().controlTrunk(this, open, (success, message) -> {
-                    if (success) {
-                        cardManager.updateTrunkState(open);
-                        Toast.makeText(this, open ? "后备箱已打开" : "后备箱已关闭",
-                                Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(this, "后备箱控制失败：" + message,
-                                Toast.LENGTH_SHORT).show();
-                    }
-                }));
         }
     }
 
@@ -2342,7 +2492,14 @@ public class MainActivity extends AppCompatActivity {
         // 返回按钮
         View btnBack = findViewById(R.id.btn_back);
         if (btnBack != null) {
-            btnBack.setOnClickListener(v -> finish());
+            btnBack.setOnClickListener(v -> {
+                // 车辆详情打开时，返回先退出详情并隐藏控车卡片
+                if (vehicleDetailVisible) {
+                    setVehicleDetailVisible(false);
+                } else {
+                    finish();
+                }
+            });
         }
 
         // 首页按钮
@@ -2841,10 +2998,6 @@ public class MainActivity extends AppCompatActivity {
                         state.tpRl >= 0 ? state.tpRl / 100f : -1f,
                         state.tpRr >= 0 ? state.tpRr / 100f : -1f);
             }
-            // 车门锁：外部上锁/解锁随每秒 VEHICLE 轮询实时同步
-            if (state.lock >= 0 && System.currentTimeMillis() >= doorLockOverrideUntil) {
-                cardManager.updateDoorLock(state.lock);
-            }
         }
     }
 
@@ -3208,6 +3361,10 @@ public class MainActivity extends AppCompatActivity {
             unregisterReceiver(desktopWidgetsReceiver);
             desktopWidgetsReceiver = null;
         }
+        if (carCardsReceiver != null) {
+            unregisterReceiver(carCardsReceiver);
+            carCardsReceiver = null;
+        }
         widgetHandler.removeCallbacks(timeWidgetAutoHideRunnable);
         // 只有仍是当前宿主时才释放，避免旧实例销毁误杀新实例重建的画中画
         PipDisplayManager.get().detach(this);
@@ -3235,6 +3392,11 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        // 车辆详情打开时，返回先退出详情并隐藏控车卡片
+        if (vehicleDetailVisible) {
+            setVehicleDetailVisible(false);
+            return;
+        }
         super.onBackPressed();
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_HOME);

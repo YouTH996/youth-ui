@@ -137,6 +137,8 @@ public class SettingsDialogFragment extends DialogFragment {
                     showContent(1);
                 } else if (checkedId == R.id.radio_cards) {
                     showContent(2);
+                } else if (checkedId == R.id.radio_quick_control) {
+                    showContent(5);
                 } else if (checkedId == R.id.radio_system) {
                     showContent(3);
                 } else if (checkedId == R.id.radio_about) {
@@ -186,6 +188,10 @@ public class SettingsDialogFragment extends DialogFragment {
             case 3:
                 fragment = new SettingsSystemFragment();
                 tag = "system";
+                break;
+            case 5:
+                fragment = new SettingsQuickControlFragment();
+                tag = "quick_control";
                 break;
             case 4:
             default:

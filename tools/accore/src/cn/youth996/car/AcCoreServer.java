@@ -13,6 +13,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -44,6 +45,9 @@ import java.util.Map;
  *   SET ventilation 0|1    -> OK ventilation=1
  *   SET separate 0|1       -> OK separate=1
  *   SET airClean 0|1       -> OK airClean=1
+ *   GETF <特性名>          -> VAL <特性名>=<值>（如 GETF BODYWORK_MOON_ROOF）
+ *   SETF <特性名> <值>     -> OK SETF <特性名>=<值>（如 SETF SET_INSIDE_LIGHT_STATE_SET 2）
+ *   WINDOWS v1,v2,v3,v4    -> OK WINDOWS（一键控制四个车窗，2=全关 4=半开 5=通风）
  *   失败时返回 ERR <原因>
  */
 public final class AcCoreServer {
@@ -59,6 +63,9 @@ public final class AcCoreServer {
     private static Class<?> managerClass;
     private static Method managerGetInt;
     private static Method managerSetInt;
+    /** 部分车机提供不带设备模块的 2 参/1 参重载，能自动路由特性 */
+    private static Method managerGetInt1;
+    private static Method managerSetInt2;
     private static boolean managerReady;
 
     /** 档位设备 */
@@ -76,6 +83,10 @@ public final class AcCoreServer {
     /** 系统设置设备（行车记录仪状态兜底） */
     private static Object settingDevice;
     private static Class<?> settingClass;
+
+    /** 车身设备（一键车窗） */
+    private static Object bodyworkDevice;
+    private static Class<?> bodyworkClass;
 
     /** 胎压设备 */
     private static Object tyreDevice;
@@ -162,6 +173,7 @@ public final class AcCoreServer {
         initDevice(context);
         initManager(context);
         initVehicleDevices(context);
+        initBodyworkDevice(context);
         loadFeatureIds();
         Thread serverThread = new Thread(new Runnable() {
             @Override
@@ -219,6 +231,16 @@ public final class AcCoreServer {
             managerGetInt.setAccessible(true);
             managerSetInt = managerClass.getDeclaredMethod("setInt", int.class, int.class, int.class);
             managerSetInt.setAccessible(true);
+            try {
+                managerGetInt1 = managerClass.getDeclaredMethod("getInt", int.class);
+                managerGetInt1.setAccessible(true);
+            } catch (NoSuchMethodException ignored) {
+            }
+            try {
+                managerSetInt2 = managerClass.getDeclaredMethod("setInt", int.class, int.class);
+                managerSetInt2.setAccessible(true);
+            } catch (NoSuchMethodException ignored) {
+            }
             if (context != null) {
                 autoManager = context.getSystemService("auto");
             }
@@ -295,18 +317,26 @@ public final class AcCoreServer {
     private static void loadFeatureIds() {
         try {
             Class<?> cls = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds");
-            for (Field field : cls.getFields()) {
-                if (field.getType() != int.class) {
-                    continue;
-                }
-                try {
-                    FEATURE_IDS.put(field.getName(), field.getInt(null));
-                } catch (Throwable ignored) {
-                }
+            collectFeatureIds(cls);
+            // 特性常量分散在 BYDAutoFeatureIds$Setting / $Ota / $Adas 等内部类中
+            for (Class<?> inner : cls.getDeclaredClasses()) {
+                collectFeatureIds(inner);
             }
             Log.i(TAG, "BYDAutoFeatureIds 加载数量: " + FEATURE_IDS.size());
         } catch (Throwable e) {
             Log.w(TAG, "BYDAutoFeatureIds 不可用，使用兜底 ID: " + e);
+        }
+    }
+
+    private static void collectFeatureIds(Class<?> cls) {
+        for (Field field : cls.getFields()) {
+            if (field.getType() != int.class) {
+                continue;
+            }
+            try {
+                FEATURE_IDS.put(field.getName(), field.getInt(null));
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -394,6 +424,39 @@ public final class AcCoreServer {
             }
             try {
                 return controlTrunk(Integer.parseInt(parts[1]));
+            } catch (NumberFormatException e) {
+                return "ERR VALUE";
+            }
+        }
+        if (command.toUpperCase().startsWith("WINDOWS ")) {
+            String[] parts = command.substring(8).split(",");
+            if (parts.length != 4) {
+                return "ERR FORMAT";
+            }
+            int[] values = new int[4];
+            try {
+                for (int i = 0; i < 4; i++) {
+                    values[i] = Integer.parseInt(parts[i].trim());
+                }
+            } catch (NumberFormatException e) {
+                return "ERR VALUE";
+            }
+            return controlAllWindows(values);
+        }
+        if (command.toUpperCase().startsWith("GETF ")) {
+            String[] parts = command.split("\\s+");
+            if (parts.length != 2) {
+                return "ERR FORMAT";
+            }
+            return getFeatureValue(parts[1]);
+        }
+        if (command.toUpperCase().startsWith("SETF ")) {
+            String[] parts = command.split("\\s+");
+            if (parts.length != 3) {
+                return "ERR FORMAT";
+            }
+            try {
+                return setFeatureValue(parts[1], Integer.parseInt(parts[2]));
             } catch (NumberFormatException e) {
                 return "ERR VALUE";
             }
@@ -621,8 +684,198 @@ public final class AcCoreServer {
         }
     }
 
-    private static int readManagerInt(int deviceId, int featureId) {
+    /** 通用特性读写使用的模块（设备类型）候选 */
+    private static final int[] FEATURE_MODULES = {1000, 1001, 1002, 1003, 1023, 1032, 1041, 1042, 1043, 0};
+
+    /** 按名称获取特性 ID：先查已加载的表，再扫描 BYDAutoFeatureIds 及其内部类 */
+    private static Integer featureIdAnywhere(String name) {
+        Integer id = FEATURE_IDS.get(name);
+        if (id != null && id > 0) {
+            return id;
+        }
+        try {
+            Class<?> cls = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds");
+            return findStaticInt(cls, name, 2);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static Integer findStaticInt(Class<?> cls, String name, int depth) {
+        try {
+            Field field = cls.getField(name);
+            if (field.getType() == int.class) {
+                int value = field.getInt(null);
+                if (value > 0) {
+                    return value;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (depth > 0) {
+            for (Class<?> inner : cls.getDeclaredClasses()) {
+                Integer value = findStaticInt(inner, name, depth - 1);
+                if (value != null) {
+                    return value;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 读取任意特性值（GETF）。不同特性归属不同设备模块，逐个尝试，返回首个有效值。
+     */
+    private static String getFeatureValue(String name) {
         if (autoManager == null || managerGetInt == null) {
+            return "ERR NO_MANAGER";
+        }
+        Integer id = featureIdAnywhere(name);
+        if (id == null) {
+            return "ERR NO_FEATURE";
+        }
+        for (int module : FEATURE_MODULES) {
+            int value = readManagerInt(module, id);
+            if (value != Integer.MIN_VALUE && value >= 0) {
+                Log.i(TAG, "特性读取: " + name + "=" + value + ", module=" + module);
+                return "VAL " + name + "=" + value;
+            }
+        }
+        if (managerGetInt1 != null) {
+            try {
+                Object result = managerGetInt1.invoke(autoManager, id);
+                int value = result instanceof Number ? ((Number) result).intValue() : -1;
+                if (value >= 0) {
+                    Log.i(TAG, "特性读取(自动路由): " + name + "=" + value);
+                    return "VAL " + name + "=" + value;
+                }
+            } catch (Throwable e) {
+                Log.d(TAG, "特性读取(自动路由)失败: " + name + ", " + e);
+            }
+        }
+        return "ERR READ_FAIL";
+    }
+
+    /**
+     * 写入任意特性值（SETF）。与 GETF 对称，依次尝试各设备模块，
+     * 同一值重复下发是幂等的，不会造成开关反复切换。
+     */
+    private static String setFeatureValue(String name, int value) {
+        if (autoManager == null || managerSetInt == null) {
+            return "ERR NO_MANAGER";
+        }
+        Integer id = featureIdAnywhere(name);
+        if (id == null) {
+            return "ERR NO_FEATURE";
+        }
+        ensureCallable();
+        boolean success = false;
+        int lastRet = Integer.MIN_VALUE;
+        for (int module : FEATURE_MODULES) {
+            try {
+                Object result = managerSetInt.invoke(autoManager, module, id, value);
+                int ret = result instanceof Number ? ((Number) result).intValue() : Integer.MIN_VALUE;
+                lastRet = ret;
+                if (ret == 0) {
+                    success = true;
+                    Log.i(TAG, "特性写入成功: " + name + "=" + value + ", module=" + module);
+                }
+            } catch (Throwable e) {
+                Log.d(TAG, "特性写入失败: " + name + "=" + value + ", module=" + module + ", " + e);
+            }
+        }
+        if (!success && managerSetInt2 != null) {
+            try {
+                Object result = managerSetInt2.invoke(autoManager, id, value);
+                int ret = result instanceof Number ? ((Number) result).intValue() : Integer.MIN_VALUE;
+                lastRet = ret;
+                if (ret == 0) {
+                    success = true;
+                    Log.i(TAG, "特性写入成功(自动路由): " + name + "=" + value);
+                }
+            } catch (Throwable e) {
+                Log.d(TAG, "特性写入(自动路由)失败: " + name + "=" + value + ", " + e);
+            }
+        }
+        return success ? "OK SETF " + name + "=" + value : "ERR SETF " + lastRet;
+    }
+
+    private static void initBodyworkDevice(Context context) {
+        try {
+            bodyworkClass = Class.forName("android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice");
+            bodyworkDevice = getInstance(bodyworkClass, context);
+            Log.i(TAG, "BYDAutoBodyworkDevice 初始化"
+                    + (bodyworkDevice != null ? "成功" : "失败"));
+        } catch (Throwable e) {
+            bodyworkDevice = null;
+            bodyworkClass = null;
+            Log.w(TAG, "BYDAutoBodyworkDevice 不可用: " + e);
+        }
+    }
+
+    /**
+     * 一键车窗：优先 setAllWindowState，其次逐窗 setWindowState(area, value)
+     * area：1=左前 2=右前 3=左后 4=右后
+     */
+    private static String controlAllWindows(int[] values) {
+        if (bodyworkClass == null || bodyworkDevice == null) {
+            return "ERR NO_BODYWORK";
+        }
+        try {
+            for (Method method : bodyworkClass.getMethods()) {
+                if (!"setAllWindowState".equals(method.getName())) {
+                    continue;
+                }
+                Class<?>[] types = method.getParameterTypes();
+                if (types.length == 4 && types[0] == int.class && types[1] == int.class
+                        && types[2] == int.class && types[3] == int.class) {
+                    method.setAccessible(true);
+                    method.invoke(bodyworkDevice, values[0], values[1], values[2], values[3]);
+                    Log.i(TAG, "一键车窗(4参): " + Arrays.toString(values));
+                    return "OK WINDOWS";
+                }
+                if (types.length == 1 && types[0] == int[].class) {
+                    method.setAccessible(true);
+                    method.invoke(bodyworkDevice, (Object) values);
+                    Log.i(TAG, "一键车窗(数组): " + Arrays.toString(values));
+                    return "OK WINDOWS";
+                }
+            }
+            Method perWindow = findMethod(bodyworkClass,
+                    new String[]{"setWindowState", "setWindow"}, 2);
+            if (perWindow != null) {
+                perWindow.setAccessible(true);
+                for (int i = 0; i < 4; i++) {
+                    perWindow.invoke(bodyworkDevice, i + 1, windowPercent(values[i]));
+                }
+                Log.i(TAG, "一键车窗(逐窗): " + Arrays.toString(values));
+                return "OK WINDOWS";
+            }
+            return "ERR NO_WINDOW_API";
+        } catch (Throwable e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            Log.w(TAG, "一键车窗失败", cause);
+            return "ERR WINDOWS " + cause.getClass().getSimpleName();
+        }
+    }
+
+    /** 逐窗 API 一般使用 0-100 百分比，把全窗控制码换算成百分比 */
+    private static int windowPercent(int code) {
+        switch (code) {
+            case 1:
+                return 100;
+            case 2:
+                return 0;
+            case 4:
+                return 50;
+            case 5:
+                return 25;
+            default:
+                return code;
+        }
+    }
+
+    private static int readManagerInt(int deviceId, int featureId) {        if (autoManager == null || managerGetInt == null) {
             return Integer.MIN_VALUE;
         }
         try {

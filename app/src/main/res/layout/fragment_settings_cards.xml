@@ -60,11 +60,11 @@
                 android:layout_height="1dp"
                 android:background="@color/settings_divider" />
 
-            <!-- 可用卡片列表 -->
+            <!-- 可用卡片列表：勾选表示已启用 -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="可用卡片"
+                android:text="点击选择要显示的卡片："
                 android:textSize="16sp"
                 android:textColor="@color/dark_tech_accent"
                 android:textStyle="bold"
@@ -73,27 +73,6 @@
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recycler_available_cards"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/settings_divider"
-                android:layout_marginVertical="16dp" />
-
-            <!-- 已启用卡片 -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="已启用卡片"
-                android:textSize="16sp"
-                android:textColor="@color/dark_tech_accent"
-                android:textStyle="bold"
-                android:paddingBottom="12dp" />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_enabled_cards"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content" />
 
@@ -163,6 +142,27 @@
                     android:progress="80"
                     android:progressTint="@color/dark_tech_accent"
                     android:thumbTint="@color/dark_tech_accent" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="卡片列数"
+                    android:textSize="17sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/dark_tech_text" />
+
+                <include
+                    android:id="@+id/stepper_card_columns"
+                    layout="@layout/layout_map_custom_stepper" />
             </LinearLayout>
 
             <LinearLayout
