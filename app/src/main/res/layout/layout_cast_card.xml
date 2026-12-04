@@ -1,134 +1,153 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 手机投屏卡片：标题栏显示连接状态，正文为手机镜像画面 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 手机投屏卡片：画面铺满卡片，顶部悬浮控制条（与画中画卡片一致的三点拖动样式） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
     android:background="@drawable/pip_card_background"
     android:clipToOutline="true"
     android:elevation="12dp">
 
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000" />
+
+    <TextureView
+        android:id="@+id/cast_card_texture"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- 未连接 / 等待投屏时的居中提示 -->
     <LinearLayout
+        android:id="@+id/cast_card_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingHorizontal="16dp">
+
+        <TextView
+            android:id="@+id/cast_card_hint_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="等待手机投屏"
+            android:textSize="14sp"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/cast_card_hint_desc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="车机地址"
+            android:textSize="12sp"
+            android:textColor="#B0B0B0" />
+    </LinearLayout>
+
+    <!-- 顶部悬浮控制条：透明背景，左侧投屏图标，中间三点拖动，右侧全屏与关闭 -->
+    <FrameLayout
         android:id="@+id/cast_card_header"
         android:layout_width="match_parent"
         android:layout_height="36dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="10dp"
-        android:paddingEnd="4dp"
-        android:background="@color/pip_float_bg_night">
-
-        <TextView
-            android:id="@+id/cast_card_title"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:text="手机投屏"
-            android:textSize="12sp"
-            android:textColor="@color/dark_tech_text"
-            android:fontFamily="sans-serif-medium" />
-
-        <TextView
-            android:id="@+id/cast_card_status"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:singleLine="true"
-            android:text="等待连接"
-            android:textSize="11sp"
-            android:textColor="@color/pip_text_secondary_night" />
-
-        <TextView
-            android:id="@+id/cast_card_fullscreen"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:gravity="center"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="全屏"
-            android:textSize="11sp"
-            android:textColor="@color/pip_text_secondary_night"
-            android:clickable="true"
-            android:focusable="true" />
-
-        <TextView
-            android:id="@+id/cast_card_close"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:gravity="center"
-            android:text="✕"
-            android:textSize="14sp"
-            android:textColor="@color/pip_text_secondary_night"
-            android:clickable="true"
-            android:focusable="true" />
-    </LinearLayout>
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="#000000">
-
-        <TextureView
-            android:id="@+id/cast_card_texture"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-
-        <TextView
-            android:id="@+id/cast_card_fullscreen_exit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="12dp"
-            android:background="@drawable/pip_card_background"
-            android:paddingStart="14dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="8dp"
-            android:text="退出全屏"
-            android:textSize="12sp"
-            android:textColor="@color/dark_tech_text"
-            android:clickable="true"
-            android:focusable="true"
-            android:visibility="gone" />
+        android:layout_gravity="top"
+        android:background="@android:color/transparent">
 
         <ImageView
-            android:id="@+id/cast_card_resize"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_gravity="bottom|end"
-            android:padding="4dp"
-            android:src="@drawable/pip_resize_grip" />
+            android:id="@+id/cast_card_icon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="10dp"
+            android:src="@drawable/ic_nav_cast"
+            android:contentDescription="手机投屏" />
+
+        <!-- 拖动把手：顶部居中的三个白色小圆点 -->
+        <LinearLayout
+            android:id="@+id/cast_card_drag_handle"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <View
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:background="@drawable/pip_drag_dot" />
+
+            <View
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/pip_drag_dot" />
+
+            <View
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/pip_drag_dot" />
+        </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/cast_card_hint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingHorizontal="16dp">
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingEnd="4dp">
+
+            <ImageView
+                android:id="@+id/cast_card_fullscreen"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="7dp"
+                android:src="@drawable/ic_fullscreen"
+                android:tint="#CCFFFFFF"
+                android:scaleType="centerInside"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="全屏" />
 
             <TextView
-                android:id="@+id/cast_card_hint_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:id="@+id/cast_card_close"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:gravity="center"
-                android:text="等待手机投屏"
+                android:text="✕"
                 android:textSize="14sp"
-                android:textColor="@color/dark_tech_text" />
-
-            <TextView
-                android:id="@+id/cast_card_hint_desc"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center"
-                android:text="请在手机端连接车机热点后发起投屏"
-                android:textSize="12sp"
-                android:textColor="@color/dark_tech_text_secondary" />
+                android:textColor="#CCFFFFFF"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="关闭" />
         </LinearLayout>
     </FrameLayout>
-</LinearLayout>
+
+    <ImageView
+        android:id="@+id/cast_card_fullscreen_exit"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="12dp"
+        android:background="@drawable/cast_overlay_button_bg"
+        android:padding="9dp"
+        android:src="@drawable/ic_fullscreen_exit"
+        android:tint="#FFFFFF"
+        android:scaleType="centerInside"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="退出全屏"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/cast_card_resize"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="bottom|end"
+        android:padding="4dp"
+        android:src="@drawable/pip_resize_grip" />
+</FrameLayout>

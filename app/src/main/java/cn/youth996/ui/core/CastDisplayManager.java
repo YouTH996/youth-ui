@@ -20,7 +20,7 @@ import cn.youth996.ui.service.CastReceiverService;
 /**
  * 手机投屏卡片管理器
  *
- * 在三栏布局的中间栏位置显示一张投屏卡片：标题栏展示连接状态，
+ * 在三栏布局的中间栏位置显示一张投屏卡片：
  * 正文用 TextureView 承载手机镜像画面（由 {@link CastReceiverManager} 的 MediaCodec 输出）。
  */
 public final class CastDisplayManager {
@@ -55,7 +55,6 @@ public final class CastDisplayManager {
     private View exitFullscreenView;
     private View resizeView;
     private TextureView textureView;
-    private TextView statusText;
     private TextView hintTitle;
     private TextView hintDesc;
     private Surface surface;
@@ -84,24 +83,19 @@ public final class CastDisplayManager {
         }
         switch (state) {
             case CastReceiverManager.STATE_LISTENING:
-                setStatus("等待连接");
                 showHint("等待手机投屏", "车机地址 " + info);
                 break;
             case CastReceiverManager.STATE_CONNECTED:
-                setStatus("已连接");
                 showHint("已连接手机", "正在协商画面…");
                 break;
             case CastReceiverManager.STATE_STREAMING:
-                setStatus("投屏中");
                 showHint(null, null);
                 updateVideoSize(info);
                 break;
             case CastReceiverManager.STATE_ERROR:
-                setStatus("连接失败");
                 showHint("投屏不可用", info);
                 break;
             default:
-                setStatus("未启动");
                 showHint("等待手机投屏", "请在手机端连接车机热点后发起投屏");
                 break;
         }
@@ -180,7 +174,6 @@ public final class CastDisplayManager {
             resizeView = card.findViewById(R.id.cast_card_resize);
             View close = card.findViewById(R.id.cast_card_close);
             View fullscreenBtn = card.findViewById(R.id.cast_card_fullscreen);
-            statusText = card.findViewById(R.id.cast_card_status);
             hintTitle = card.findViewById(R.id.cast_card_hint_title);
             hintDesc = card.findViewById(R.id.cast_card_hint_desc);
             textureView = card.findViewById(R.id.cast_card_texture);
@@ -229,7 +222,6 @@ public final class CastDisplayManager {
             CastReceiverManager.get().setDisplayConfigListener(displayConfigListener);
             displayAspect = CastReceiverManager.get().getDisplayAspect();
             fillMode = CastReceiverManager.get().getFillMode();
-            setStatus("启动中");
             showHint("等待手机投屏", "正在启动投屏服务…");
             if (textureView.getSurfaceTexture() != null) {
                 attachSurface(textureView.getSurfaceTexture());
@@ -430,7 +422,6 @@ public final class CastDisplayManager {
         exitFullscreenView = null;
         resizeView = null;
         textureView = null;
-        statusText = null;
         hintTitle = null;
         hintDesc = null;
         fullscreen = false;
@@ -440,6 +431,24 @@ public final class CastDisplayManager {
         CastReceiverManager.get().setListener(null);
         CastReceiverManager.get().setDisplayConfigListener(null);
         Log.i(TAG, "投屏卡片已关闭");
+    }
+
+    private void showHint(String title, String desc) {
+        if (hintTitle == null || hintDesc == null) {
+            return;
+        }
+        View hint = card == null ? null : card.findViewById(R.id.cast_card_hint);
+        if (title == null) {
+            if (hint != null) {
+                hint.setVisibility(View.GONE);
+            }
+            return;
+        }
+        if (hint != null) {
+            hint.setVisibility(View.VISIBLE);
+        }
+        hintTitle.setText(title);
+        hintDesc.setText(desc);
     }
 
     private void attachSurface(SurfaceTexture surfaceTexture) {
@@ -539,27 +548,4 @@ public final class CastDisplayManager {
         textureView.setTransform(matrix);
     }
 
-    private void setStatus(String text) {
-        if (statusText != null) {
-            statusText.setText(text);
-        }
-    }
-
-    private void showHint(String title, String desc) {
-        if (hintTitle == null || hintDesc == null) {
-            return;
-        }
-        View hint = card == null ? null : card.findViewById(R.id.cast_card_hint);
-        if (title == null) {
-            if (hint != null) {
-                hint.setVisibility(View.GONE);
-            }
-            return;
-        }
-        if (hint != null) {
-            hint.setVisibility(View.VISIBLE);
-        }
-        hintTitle.setText(title);
-        hintDesc.setText(desc);
-    }
 }
