@@ -658,6 +658,10 @@ public class GlobalBarService extends Service {
             } else if (!FloatingWindowManager.isAmapInstalled(this)) {
                 toast("请先安装高德地图车机版");
                 return;
+            } else if (!MainActivity.canShowFloatMap()) {
+                // 桌面不在前台/被遮挡时不允许开启，避免悬浮地图出现在其它应用之上
+                toast("请回到桌面后再开启悬浮地图");
+                return;
             } else {
                 FloatingWindowManager.showAmapFloatMap(this);
                 toast("悬浮地图已显示");

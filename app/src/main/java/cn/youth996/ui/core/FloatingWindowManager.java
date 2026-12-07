@@ -751,6 +751,12 @@ public class FloatingWindowManager {
             Log.d(TAG, "【高德悬浮窗】悬浮窗已在显示，无需恢复");
             return;
         }
+        // 悬浮地图是系统级悬浮窗，只有桌面窗口真正可见且未失焦时才允许恢复，
+        // 避免主题切换 recreate、设置弹窗、其它应用前台等场景把地图浮在非桌面内容之上
+        if (!MainActivity.canShowFloatMap()) {
+            Log.d(TAG, "【高德悬浮窗】桌面当前不可见或被遮挡，暂不恢复");
+            return;
+        }
         Log.i(TAG, "【高德悬浮窗】应用回到桌面，自动恢复显示悬浮窗");
         showAmapFloatMap(context);
     }

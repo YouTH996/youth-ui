@@ -103,6 +103,16 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
     private static MainActivity instance;
 
+    /** 设置弹窗在 FragmentManager 中的 tag */
+    private static final String SETTINGS_DIALOG_TAG = "settings";
+
+    /**
+     * 桌面窗口当前是否拥有输入焦点。
+     * 悬浮地图是系统级悬浮窗（层级高于所有应用窗口），只有在桌面窗口真正拥有焦点、
+     * 没有被设置弹窗/其它窗口遮挡时才允许显示，否则会浮在非桌面内容之上。
+     */
+    private boolean desktopWindowFocused = false;
+
     // ==================== 视图组件声明 ====================
     private FrameLayout desktopContainer;
     private LinearLayout statusBar;
@@ -692,6 +702,8 @@ public class MainActivity extends AppCompatActivity {
         }
         boolean show = isVehicleCardsShowing();
         recyclerCarCards.setVisibility(show ? View.VISIBLE : View.GONE);
+        // 车机卡片显示时联动隐藏悬浮地图；退出卡片后按原开启状态恢复
+        syncFloatingMapVisibility();
         if (!show) {
             return;
         }
@@ -2742,6 +2754,22 @@ public class MainActivity extends AppCompatActivity {
         View btnFloatingMap = findViewById(R.id.btn_floating_map);
         if (btnFloatingMap != null) {
             btnFloatingMap.setOnClickListener(v -> {
+                // 车机卡片显示中：先退出车辆详情（退出会自动恢复此前开启的悬浮地图），
+                // 避免悬浮地图与车机卡片同时显示
+                if (vehicleDetailVisible) {
+                    setVehicleDetailVisible(false);
+                    if (!cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)
+                            && !cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()) {
+                        if (cn.youth996.ui.core.FloatingWindowManager.isAmapInstalled(this)) {
+                            cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(this);
+                            Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, "请先安装高德地图车机版", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                    refreshFloatingMapButtonIcon();
+                    return;
+                }
                 if (cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)) {
                     toggleEmbeddedPipMap();
                 } else if (cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()) {
@@ -3264,7 +3292,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSettingsDialog() {
         SettingsDialogFragment settingsDialog = new SettingsDialogFragment();
-        settingsDialog.show(getSupportFragmentManager(), "settings");
+        settingsDialog.show(getSupportFragmentManager(), SETTINGS_DIALOG_TAG);
     }
 
     private void updateTaskbar() {
@@ -3368,7 +3396,9 @@ public class MainActivity extends AppCompatActivity {
         }
         
         // 回到桌面时，如果用户开启了悬浮地图，自动恢复显示
-        cn.youth996.ui.core.FloatingWindowManager.resumeAmapFloatMap(this);
+        // 注意：onResume 时窗口可能还没拿到焦点（如主题切换 recreate、设置弹窗恢复），
+        // 这里只做一次同步，真正显示统一由 onWindowFocusChanged 驱动
+        syncFloatingMapVisibility();
         // 画中画地图/音乐：重新绑定画面，并把被系统挪回主屏的应用任务拉回虚拟屏
         PipDisplayManager.get().resumeAll(this);
         
@@ -3388,8 +3418,52 @@ public class MainActivity extends AppCompatActivity {
         }
         wallpaperRotateHandler.removeCallbacks(wallpaperRotateTask);
         stopVehicleStatePolling();
+        desktopWindowFocused = false;
         // 切换到其他应用时，自动隐藏悬浮地图（保留用户开启状态，回桌面会自动恢复）
         cn.youth996.ui.core.FloatingWindowManager.pauseAmapFloatMap(this);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 悬浮地图是系统级悬浮窗，只有桌面窗口真正拥有焦点时才允许显示。
+        // 这样在切换主题 recreate、设置弹窗、系统下拉面板等场景下不会浮在非桌面内容之上。
+        desktopWindowFocused = hasFocus;
+        syncFloatingMapVisibility();
+    }
+
+    /**
+     * 按桌面当前实际可见状态同步悬浮地图显隐：
+     * 只在「窗口有焦点 + 无设置弹窗」时显示，其余情况一律隐藏。
+     */
+    private void syncFloatingMapVisibility() {
+        if (canShowFloatMap()) {
+            FloatingWindowManager.resumeAmapFloatMap(this);
+        } else {
+            FloatingWindowManager.pauseAmapFloatMap(this);
+        }
+        // 自动显隐后同步 taskbar 上的地图状态图标
+        refreshFloatingMapButtonIcon();
+    }
+
+    /**
+     * 桌面当前是否适合显示悬浮地图。
+     *
+     * 供 {@link FloatingWindowManager#resumeAmapFloatMap(Context)} 等恢复入口统一判断，
+     * 避免在非桌面界面（设置弹窗、车机卡片、主题切换重建中、其它 Activity）
+     * 把悬浮地图显示出来。
+     */
+    public static boolean canShowFloatMap() {
+        MainActivity activity = instance;
+        return activity != null
+                && activity.desktopWindowFocused
+                && !activity.isSettingsDialogShowing()
+                && !activity.isVehicleCardsShowing();
+    }
+
+    /** 设置弹窗是否正在显示（含主题切换 recreate 后被 FragmentManager 恢复的弹窗） */
+    private boolean isSettingsDialogShowing() {
+        return getSupportFragmentManager().findFragmentByTag(SETTINGS_DIALOG_TAG) != null;
     }
 
     @Override
@@ -3478,7 +3552,10 @@ public class MainActivity extends AppCompatActivity {
             handler.removeCallbacks(timeUpdateRunnable);
         }
         stopNavMonitor();
-        instance = null;
+        // 只有仍是当前宿主时才清空，避免主题切换 recreate 时旧实例误清新实例
+        if (instance == this) {
+            instance = null;
+        }
     }
 
     @Override
