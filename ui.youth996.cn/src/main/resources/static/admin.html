@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#05070b">
+  <title>轻语桌面 · 官网控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffb457'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%23120900'%3E%E8%BD%BB%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/shared.css">
+  <link rel="stylesheet" href="/vendor/quill.snow.css">
+  <link rel="stylesheet" href="/assets/admin.css">
+</head>
+<body>
+<div id="app" v-cloak>
+  <!-- 登录 -->
+  <div v-if="!token" class="login-shell">
+    <section class="login-art">
+      <div class="art-grid"></div>
+      <div class="art-glow"></div>
+      <div class="art-top">
+        <span class="art-mark">轻</span>
+        <span class="art-meta">YOUTH996 / UI SITE CONSOLE</span>
+      </div>
+      <div class="art-main">
+        <h1>轻语桌面<br><em>官网控制台</em></h1>
+        <p>维护产品介绍、页面文案与版本发布，保存后官网即时生效。</p>
+      </div>
+      <div class="art-readout">
+        <div><span>MODULE</span><strong>ui.youth996.cn</strong></div>
+        <div><span>STACK</span><strong>Spring Boot · Vue 2</strong></div>
+        <div><span>AUTH</span><strong>TOKEN</strong></div>
+      </div>
+      <a class="art-back" href="/">← 返回产品官网</a>
+    </section>
+
+    <section class="login-panel">
+      <form class="login-card" @submit.prevent="login">
+        <span class="eyebrow">ADMIN ACCESS</span>
+        <h2>管理员登录</h2>
+        <p class="login-hint">请输入配置的管理员账号与密码。</p>
+        <label class="field">
+          <span>账号</span>
+          <input v-model.trim="loginForm.username" autocomplete="username" placeholder="admin">
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input type="password" v-model="loginForm.password" autocomplete="current-password" placeholder="••••••••">
+        </label>
+        <p class="form-error" v-if="loginError">{{ loginError }}</p>
+        <button class="btn-primary" type="submit" :disabled="loggingIn">
+          {{ loggingIn ? '登录中…' : '进入控制台' }}
+        </button>
+        <p class="login-tip">默认账号可通过 SITE_ADMIN_USERNAME / SITE_ADMIN_PASSWORD 环境变量修改。</p>
+      </form>
+    </section>
+  </div>
+
+  <!-- 控制台 -->
+  <div v-else class="console">
+    <aside class="sidebar">
+      <a class="side-brand" href="/">
+        <span class="brand-mark">轻</span>
+        <span class="side-brand-text">
+          <strong>{{ settings.siteName || '轻语桌面' }}</strong>
+          <small>ui.youth996.cn</small>
+        </span>
+      </a>
+      <nav class="side-nav">
+        <button
+          v-for="item in tabs"
+          :key="item.key"
+          :class="{ active: tab === item.key }"
+          @click="tab = item.key"
+        >
+          <span class="side-code">{{ item.code }}</span>
+          <span>{{ item.label }}</span>
+        </button>
+      </nav>
+      <div class="side-foot">
+        <div class="side-status"><span class="dot"></span> 已连接</div>
+        <button class="side-logout" @click="logout">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <span class="crumb">CONSOLE / {{ activeTabMeta.code }}</span>
+          <h1>{{ activeTabMeta.label }}</h1>
+        </div>
+        <a class="top-link" href="/" target="_blank" rel="noopener">查看官网 ↗</a>
+      </header>
+
+      <div v-if="loading" class="loading-state">
+        <span class="spinner"></span> 正在加载站点数据…
+      </div>
+
+      <template v-else>
+        <!-- 基础设置 -->
+        <section v-show="tab === 'settings'" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>基础信息</h2>
+              <p>维护品牌名称、首页文案、仓库链接与页脚信息。</p>
+            </div>
+            <button class="btn-primary" @click="saveSettings" :disabled="savingSettings">
+              {{ savingSettings ? '保存中…' : '保存设置' }}
+            </button>
+          </div>
+          <div class="form-grid">
+            <label class="field">
+              <span>站点名称</span>
+              <input v-model="settings.siteName" placeholder="轻语桌面">
+            </label>
+            <label class="field">
+              <span>首页标语</span>
+              <input v-model="settings.slogan" placeholder="把地图、音乐与车况，放在同一块屏幕上">
+            </label>
+            <label class="field">
+              <span>首页角标</span>
+              <input v-model="settings.heroBadge" placeholder="开源 · Android 车机桌面">
+            </label>
+            <label class="field">
+              <span>下载地址</span>
+              <input v-model="settings.downloadUrl" placeholder="留空则使用最新版本下载地址">
+            </label>
+            <label class="field">
+              <span>代码仓库</span>
+              <input v-model="settings.githubUrl" placeholder="https://gitee.com/...">
+            </label>
+            <label class="field">
+              <span>问题反馈</span>
+              <input v-model="settings.issueUrl" placeholder="https://gitee.com/.../issues">
+            </label>
+            <label class="field span-2">
+              <span>页脚说明</span>
+              <input v-model="settings.footerText" placeholder="一句话介绍">
+            </label>
+            <label class="field">
+              <span>版权信息</span>
+              <input v-model="settings.copyright" placeholder="© 2026 youth996">
+            </label>
+          </div>
+        </section>
+
+        <!-- 页面内容 -->
+        <section v-show="tab === 'contents'" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>页面内容</h2>
+              <p>使用富文本编辑器维护首页各区块文案，保存后官网立即生效。</p>
+            </div>
+          </div>
+          <div class="content-list">
+            <article class="content-item" v-for="content in contents" :key="content.key">
+              <div class="content-icon">{{ content.key.slice(0, 1).toUpperCase() }}</div>
+              <div class="content-info">
+                <div class="content-title-row">
+                  <h3>{{ content.title }}</h3>
+                  <code>{{ content.key }}</code>
+                </div>
+                <p>{{ excerpt(content.html) }}</p>
+              </div>
+              <button class="btn-outline" @click="openContent(content)">编辑</button>
+            </article>
+          </div>
+        </section>
+
+        <!-- 版本管理 -->
+        <section v-show="tab === 'versions'" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>版本管理</h2>
+              <p>发布车机端与手机端版本更新，支持富文本更新日志。</p>
+            </div>
+            <button class="btn-primary" @click="openVersion()">+ 新建版本</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+              <tr>
+                <th>平台</th>
+                <th>版本</th>
+                <th>构建号</th>
+                <th>发布日期</th>
+                <th>下载地址</th>
+                <th class="right">操作</th>
+              </tr>
+              </thead>
+              <tbody>
+              <tr v-for="version in versions" :key="version.id">
+                <td>
+                  <span class="platform-tag" :class="version.platform === 'SENDER' ? 'sender' : 'car'">
+                    {{ version.platform === 'SENDER' ? '手机端' : '车机端' }}
+                  </span>
+                </td>
+                <td class="strong">v{{ version.versionName }}</td>
+                <td class="mono">{{ version.versionCode || '—' }}</td>
+                <td class="mono">{{ version.publishedAt || '—' }}</td>
+                <td class="url-cell">{{ version.downloadUrl || '—' }}</td>
+                <td class="right actions">
+                  <button @click="openVersion(version)">编辑</button>
+                  <button class="danger" @click="removeVersion(version)">删除</button>
+                </td>
+              </tr>
+              <tr v-if="!versions.length">
+                <td colspan="6" class="empty-cell">暂无版本记录，点击右上角新建。</td>
+              </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </template>
+    </main>
+  </div>
+
+  <!-- 内容编辑弹窗 -->
+  <div v-if="contentModal.open" class="modal-mask" @click.self="closeContent">
+    <div class="modal">
+      <header class="modal-head">
+        <div>
+          <span class="crumb">EDIT CONTENT / {{ contentModal.key }}</span>
+          <h2>{{ contentModal.title || '编辑内容' }}</h2>
+        </div>
+        <button class="modal-close" @click="closeContent">×</button>
+      </header>
+      <div class="modal-body">
+        <label class="field">
+          <span>区块标题</span>
+          <input v-model="contentModal.title" placeholder="区块标题">
+        </label>
+        <label class="field">
+          <span>正文内容</span>
+        </label>
+        <rich-editor v-model="contentModal.html" placeholder="输入产品介绍内容…"></rich-editor>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn-ghost" @click="closeContent">取消</button>
+        <button class="btn-primary" @click="saveContent" :disabled="savingContent">
+          {{ savingContent ? '保存中…' : '保存内容' }}
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 版本编辑弹窗 -->
+  <div v-if="versionModal.open" class="modal-mask" @click.self="closeVersion">
+    <div class="modal wide">
+      <header class="modal-head">
+        <div>
+          <span class="crumb">{{ versionModal.id ? 'EDIT VERSION / ' + versionModal.id : 'NEW VERSION' }}</span>
+          <h2>{{ versionModal.id ? '编辑版本' : '新建版本' }}</h2>
+        </div>
+        <button class="modal-close" @click="closeVersion">×</button>
+      </header>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="field">
+            <span>发布平台</span>
+            <select v-model="versionModal.form.platform">
+              <option value="CAR">车机端 · 轻语桌面</option>
+              <option value="SENDER">手机端 · 轻语投屏</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>版本号</span>
+            <input v-model.trim="versionModal.form.versionName" placeholder="1.0.0">
+          </label>
+          <label class="field">
+            <span>构建号</span>
+            <input type="number" v-model.number="versionModal.form.versionCode" placeholder="100">
+          </label>
+          <label class="field">
+            <span>发布日期</span>
+            <input type="date" v-model="versionModal.form.publishedAt">
+          </label>
+          <label class="field">
+            <span>文件大小</span>
+            <input v-model.trim="versionModal.form.fileSize" placeholder="例如 23.4 MB">
+          </label>
+          <label class="field">
+            <span>下载地址</span>
+            <input v-model.trim="versionModal.form.downloadUrl" placeholder="APK / Release 链接">
+          </label>
+          <label class="field span-2">
+            <span>更新日志</span>
+          </label>
+        </div>
+        <rich-editor v-model="versionModal.form.changelogHtml" placeholder="填写本次版本的更新内容…"></rich-editor>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn-ghost" @click="closeVersion">取消</button>
+        <button class="btn-primary" @click="saveVersion" :disabled="savingVersion">
+          {{ savingVersion ? '保存中…' : '保存版本' }}
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <transition name="toast">
+    <div v-if="toast.message" class="toast" :class="toast.type">{{ toast.message }}</div>
+  </transition>
+</div>
+
+<script src="/vendor/vue.min.js"></script>
+<script src="/vendor/axios.min.js"></script>
+<script src="/vendor/quill.min.js"></script>
+<script src="/assets/admin.js"></script>
+</body>
+</html>

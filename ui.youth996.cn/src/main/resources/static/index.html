@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="轻语桌面：面向 Android 车机（重点适配比亚迪 DiLink）的开源第三方桌面系统，地图、音乐、车况同屏，支持手机投屏、画中画与多栏布局。">
+  <meta name="theme-color" content="#05070b">
+  <title>轻语桌面 · 开源 Android 车机桌面</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2343e6ff'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%23041018'%3E%E8%BD%BB%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/shared.css">
+  <link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<div id="app" v-cloak>
+  <div class="boot" :class="{ done: loaded }">
+    <div class="boot-mark">轻</div>
+    <div class="boot-name">轻语桌面</div>
+    <div class="boot-bar"><span></span></div>
+  </div>
+
+  <header class="nav" :class="{ 'is-scrolled': scrolled }">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark">轻</span>
+        <span class="brand-name">{{ settings.siteName || '轻语桌面' }}</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#intro">产品介绍</a>
+        <a href="#features">功能特点</a>
+        <a href="#screens">界面预览</a>
+        <a href="#versions">版本更新</a>
+        <a href="#about">开源</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-ghost" :href="settings.githubUrl || '#'" target="_blank" rel="noopener">代码仓库</a>
+        <a class="btn btn-primary" :href="downloadLink" target="_blank" rel="noopener">下载体验</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" id="top">
+      <div class="hero-bg"></div>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="badge hero-enter" style="--delay:.05s">{{ settings.heroBadge || '开源 · Android 车机桌面' }}</span>
+          <h1 class="hero-enter" style="--delay:.12s">{{ settings.siteName || '轻语桌面' }}</h1>
+          <p class="slogan hero-enter" style="--delay:.18s">{{ settings.slogan }}</p>
+          <div class="rich hero-desc hero-enter" style="--delay:.24s" v-html="content('hero')"></div>
+          <div class="hero-actions hero-enter" style="--delay:.3s">
+            <a class="btn btn-primary btn-lg" :href="downloadLink" target="_blank" rel="noopener">
+              下载车机版
+              <span class="btn-arrow">→</span>
+            </a>
+            <a class="btn btn-outline btn-lg" :href="settings.githubUrl || '#'" target="_blank" rel="noopener">查看源码</a>
+          </div>
+          <ul class="hero-stats hero-enter" style="--delay:.36s">
+            <li><strong>7.1+</strong><span>最低 Android 版本</span></li>
+            <li><strong>双端</strong><span>车机 + 手机投屏</span></li>
+            <li><strong>100%</strong><span>源码开源可构建</span></li>
+          </ul>
+        </div>
+        <div class="hero-visual hero-enter" style="--delay:.24s">
+          <div class="device">
+            <div class="device-screen">
+              <img src="/images/desktop-home.jpg" alt="轻语桌面主页界面">
+            </div>
+          </div>
+          <div class="float-card float-a">
+            <span>58% / 258km</span>
+            <small>电量与续航</small>
+          </div>
+          <div class="float-card float-b">
+            <span>MAP + MUSIC</span>
+            <small>双栏信息同屏</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="telemetry" aria-hidden="true">
+      <div class="telemetry-track">
+        <span>BYD DILINK</span><span>ANDROID 7.1+</span><span>MAP / MUSIC / CAR</span><span>OPEN SOURCE</span><span>SCREEN CAST</span><span>PICTURE IN PICTURE</span>
+        <span>BYD DILINK</span><span>ANDROID 7.1+</span><span>MAP / MUSIC / CAR</span><span>OPEN SOURCE</span><span>SCREEN CAST</span><span>PICTURE IN PICTURE</span>
+      </div>
+    </div>
+
+    <section class="section" id="intro">
+      <div class="container section-split reveal">
+        <div class="section-label">
+          <span class="eyebrow">01 / Product</span>
+          <h2>{{ title('intro', '产品介绍') }}</h2>
+          <p class="section-lead">不是把手机桌面搬到车上，而是围绕驾驶场景重新组织信息。</p>
+        </div>
+        <div class="content-panel">
+          <div class="rich" v-html="content('intro')"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="features">
+      <div class="container">
+        <div class="section-head-wide reveal">
+          <div>
+            <span class="eyebrow">02 / Capability</span>
+            <h2>{{ title('features', '功能特点') }}</h2>
+          </div>
+          <p class="section-lead">从桌面信息组织、多栏布局到车机能力接入，轻语桌面把高频操作留在第一屏。</p>
+        </div>
+        <div class="feature-rich rich reveal" v-html="content('features')"></div>
+      </div>
+    </section>
+
+    <section class="section" id="screens">
+      <div class="container">
+        <div class="section-head-wide reveal">
+          <div>
+            <span class="eyebrow">03 / Preview</span>
+            <h2>界面预览</h2>
+          </div>
+          <p class="section-lead">点击任意截图查看大图。界面会根据壁纸、布局与卡片配置实时变化。</p>
+        </div>
+        <div class="screenshot-grid">
+          <figure
+            v-for="(shot, index) in screenshots"
+            :key="shot.src"
+            class="shot reveal"
+            :style="{ '--delay': (index * 0.05) + 's' }"
+            @click="openLightbox(shot)"
+          >
+            <img :src="shot.src" :alt="shot.title" loading="lazy">
+            <figcaption>
+              <span class="shot-index">{{ String(index + 1).padStart(2, '0') }}</span>
+              <span class="shot-title">{{ shot.title }}</span>
+              <span class="shot-caption">{{ shot.caption }}</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="versions">
+      <div class="container">
+        <div class="section-head-wide reveal">
+          <div>
+            <span class="eyebrow">04 / Release</span>
+            <h2>版本更新</h2>
+          </div>
+          <div class="version-tabs">
+            <button :class="{ active: versionTab === 'CAR' }" @click="versionTab = 'CAR'">
+              车机端 <em>{{ countByPlatform('CAR') }}</em>
+            </button>
+            <button :class="{ active: versionTab === 'SENDER' }" @click="versionTab = 'SENDER'">
+              手机端 <em>{{ countByPlatform('SENDER') }}</em>
+            </button>
+          </div>
+        </div>
+
+        <div class="version-list">
+          <article
+            v-for="(version, index) in filteredVersions"
+            :key="version.id"
+            class="version-item reveal"
+            :class="{ latest: index === 0 }"
+          >
+            <div class="version-meta">
+              <span class="version-tag" :class="version.platform.toLowerCase()">
+                {{ version.platform === 'SENDER' ? '轻语投屏' : '轻语桌面' }}
+              </span>
+              <h3>v{{ version.versionName }}</h3>
+              <time>{{ version.publishedAt }}</time>
+              <span v-if="version.fileSize" class="version-size">{{ version.fileSize }}</span>
+            </div>
+            <div class="version-body">
+              <div class="rich version-rich" v-html="version.changelogHtml"></div>
+              <a v-if="version.downloadUrl" class="btn btn-outline btn-small" :href="version.downloadUrl" target="_blank" rel="noopener">下载此版本</a>
+            </div>
+          </article>
+          <div v-if="!filteredVersions.length" class="empty-state">还没有发布记录</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="about">
+      <div class="container about-grid">
+        <div class="reveal">
+          <span class="eyebrow">05 / Open Source</span>
+          <h2>{{ title('about', '开源与说明') }}</h2>
+          <div class="rich" v-html="content('about')"></div>
+        </div>
+        <aside class="repo-card reveal">
+          <span class="repo-label">REPOSITORY</span>
+          <h3>{{ repoHost }}</h3>
+          <p>完整源码、构建方式与更新日志均可在仓库中查看。欢迎 Star、提交 Issue 或参与改进。</p>
+          <a class="repo-link" :href="settings.githubUrl || '#'" target="_blank" rel="noopener">
+            <span>前往代码仓库</span>
+            <span class="repo-arrow">↗</span>
+          </a>
+          <a v-if="settings.issueUrl" class="repo-issue" :href="settings.issueUrl" target="_blank" rel="noopener">提交问题反馈</a>
+          <div class="repo-specs">
+            <div><span>LICENSE</span><strong>开源许可</strong></div>
+            <div><span>STACK</span><strong>Java 17 · Android</strong></div>
+            <div><span>STATUS</span><strong class="ok">持续维护</strong></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark small">轻</span>
+        <div>
+          <strong>{{ settings.siteName || '轻语桌面' }}</strong>
+          <p>{{ settings.footerText }}</p>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a :href="settings.githubUrl || '#'" target="_blank" rel="noopener">代码仓库</a>
+        <a :href="settings.issueUrl || '#'" target="_blank" rel="noopener">问题反馈</a>
+        <a href="/admin">管理后台</a>
+      </div>
+      <span class="copyright">{{ settings.copyright }}</span>
+    </div>
+  </footer>
+
+  <div v-if="activeShot" class="lightbox" @click="closeLightbox">
+    <img :src="activeShot.src" :alt="activeShot.title">
+    <div class="lightbox-caption">
+      <strong>{{ activeShot.title }}</strong>
+      <span>{{ activeShot.caption }}</span>
+      <em>点击任意位置关闭</em>
+    </div>
+  </div>
+
+  <div v-if="loadError" class="load-error">{{ loadError }}</div>
+</div>
+
+<script src="/vendor/vue.min.js"></script>
+<script src="/vendor/axios.min.js"></script>
+<script src="/assets/site.js"></script>
+</body>
+</html>
