@@ -4,11 +4,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -16,6 +18,7 @@ import androidx.fragment.app.Fragment;
 
 import cn.youth996.ui.R;
 import cn.youth996.ui.core.MainActivity;
+import cn.youth996.ui.service.GlobalBarService;
 
 /**
  * 基本设置：桌面组件显示/位置开关
@@ -43,8 +46,12 @@ public class SettingsBasicFragment extends Fragment {
     private TextView segTimeRight;
     private Switch switchTireCard;
     private Switch switchWeather;
+    private Switch switchShowStatusbar;
+    private Switch switchShowNavbar;
 
     private SharedPreferences prefs;
+    /** 显示栏设置与桌面/全局栏共用 */
+    private SharedPreferences barPrefs;
 
     @Nullable
     @Override
@@ -57,6 +64,7 @@ public class SettingsBasicFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        barPrefs = requireContext().getSharedPreferences(GlobalBarService.PREFS_NAME, Context.MODE_PRIVATE);
         initViews(view);
         loadSettings();
         setupListeners();
@@ -70,6 +78,8 @@ public class SettingsBasicFragment extends Fragment {
         segTimeRight = view.findViewById(R.id.seg_time_right);
         switchTireCard = view.findViewById(R.id.switch_tire_card);
         switchWeather = view.findViewById(R.id.switch_weather);
+        switchShowStatusbar = view.findViewById(R.id.switch_show_statusbar);
+        switchShowNavbar = view.findViewById(R.id.switch_show_navbar);
     }
 
     private void loadSettings() {
@@ -78,6 +88,8 @@ public class SettingsBasicFragment extends Fragment {
         setSegmentSelection(timeRight ? 1 : 0, segTimeLeft, segTimeRight);
         switchTireCard.setChecked(prefs.getBoolean(KEY_TIRE_VISIBLE, true));
         switchWeather.setChecked(prefs.getBoolean(KEY_WEATHER_VISIBLE, true));
+        switchShowStatusbar.setChecked(barPrefs.getBoolean(GlobalBarService.KEY_SHOW_STATUSBAR, true));
+        switchShowNavbar.setChecked(barPrefs.getBoolean(GlobalBarService.KEY_SHOW_NAVBAR, true));
     }
 
     private void setSegmentSelection(int selected, TextView... items) {
@@ -100,6 +112,23 @@ public class SettingsBasicFragment extends Fragment {
             prefs.edit().putBoolean(KEY_WEATHER_VISIBLE, isChecked).apply();
             notifyDesktopChanged();
         });
+        switchShowStatusbar.setOnCheckedChangeListener((buttonView, isChecked) ->
+                applyBarSwitch(isChecked, GlobalBarService.KEY_SHOW_STATUSBAR));
+        switchShowNavbar.setOnCheckedChangeListener((buttonView, isChecked) ->
+                applyBarSwitch(isChecked, GlobalBarService.KEY_SHOW_NAVBAR));
+    }
+
+    /** 显示栏开关：写入共用偏好并同步全局悬浮栏 */
+    private void applyBarSwitch(boolean isChecked, String key) {
+        if (barPrefs == null || getContext() == null) {
+            return;
+        }
+        barPrefs.edit().putBoolean(key, isChecked).apply();
+        GlobalBarService.sync(requireContext());
+        if (isChecked && !Settings.canDrawOverlays(requireContext())) {
+            Toast.makeText(requireContext(), "已开启；未授权悬浮窗，其他应用上方暂时不显示",
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     /**

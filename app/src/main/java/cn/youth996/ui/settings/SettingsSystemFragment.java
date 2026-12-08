@@ -51,13 +51,7 @@ import cn.youth996.ui.service.MediaNotificationListenerService;
 public class SettingsSystemFragment extends Fragment {
 
     private static final String PREFS_NAME = "system_settings";
-    private static final String KEY_SHOW_STATUSBAR = "show_statusbar";
-    private static final String KEY_SHOW_NAVBAR = "show_navbar";
-    private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
 
-    private Switch switchShowStatusbar;
-    private Switch switchShowNavbar;
-    private Switch switchKeepScreenOn;
     private LinearLayout layoutWakeAdbPage;
     private Switch switchAdbAuthorized;
     private TextView textAdbStatus;
@@ -128,9 +122,6 @@ public class SettingsSystemFragment extends Fragment {
     }
 
     private void initViews(View view) {
-        switchShowStatusbar = view.findViewById(R.id.switch_show_statusbar);
-        switchShowNavbar = view.findViewById(R.id.switch_show_navbar);
-        switchKeepScreenOn = view.findViewById(R.id.switch_keep_screen_on);
         layoutWakeAdbPage = view.findViewById(R.id.layout_wake_adb_page);
         switchAdbAuthorized = view.findViewById(R.id.switch_adb_authorized);
         textAdbStatus = view.findViewById(R.id.text_adb_status);
@@ -178,13 +169,6 @@ public class SettingsSystemFragment extends Fragment {
     private void loadSettings() {
         if (prefs == null) return;
 
-        boolean showStatusbar = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
-        boolean showNavbar = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
-        boolean keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false);
-
-        if (switchShowStatusbar != null) switchShowStatusbar.setChecked(showStatusbar);
-        if (switchShowNavbar != null) switchShowNavbar.setChecked(showNavbar);
-        if (switchKeepScreenOn != null) switchKeepScreenOn.setChecked(keepScreenOn);
         if (switchMapPipMode != null && getContext() != null) {
             switchMapPipMode.setChecked(FloatingWindowManager.isMapPipMode(requireContext()));
         }
@@ -659,43 +643,13 @@ public class SettingsSystemFragment extends Fragment {
      * 状态栏 / 导航栏开关同时控制桌面内与其它应用上方的全局悬浮栏：
      * 保存开关状态并同步悬浮窗服务。
      */
-    private void applyBarSwitch(boolean isChecked, String key) {
-        if (prefs == null || getContext() == null) {
-            return;
-        }
-        prefs.edit().putBoolean(key, isChecked).apply();
-        cn.youth996.ui.service.GlobalBarService.sync(requireContext());
-        if (isChecked && !Settings.canDrawOverlays(requireContext())) {
-            Toast.makeText(requireContext(), "已开启；未授权悬浮窗，其他应用上方暂时不显示",
-                    Toast.LENGTH_SHORT).show();
-        }
-    }
-
     private void setupListeners() {
-        if (switchShowStatusbar != null) {
-            switchShowStatusbar.setOnCheckedChangeListener((buttonView, isChecked) ->
-                    applyBarSwitch(isChecked, KEY_SHOW_STATUSBAR));
-        }
-
         if (layoutWakeAdbPage != null) {
             layoutWakeAdbPage.setOnClickListener(v -> wakeAdbPage());
         }
 
         if (layoutNotificationPermission != null) {
             layoutNotificationPermission.setOnClickListener(v -> openNotificationListenerSettings());
-        }
-
-        if (switchShowNavbar != null) {
-            switchShowNavbar.setOnCheckedChangeListener((buttonView, isChecked) ->
-                    applyBarSwitch(isChecked, KEY_SHOW_NAVBAR));
-        }
-
-        if (switchKeepScreenOn != null) {
-            switchKeepScreenOn.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                if (prefs != null) {
-                    prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, isChecked).apply();
-                }
-            });
         }
 
         if (switchAdbAuthorized != null) {

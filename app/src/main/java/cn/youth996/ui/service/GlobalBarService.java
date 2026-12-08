@@ -6,8 +6,10 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
@@ -53,6 +55,7 @@ import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.manager.SurfaceAppearance;
+import cn.youth996.ui.manager.ThemeManager;
 import cn.youth996.ui.ui.AppDrawerActivity;
 import cn.youth996.ui.view.BatteryView;
 import cn.youth996.ui.view.WindLevelView;
@@ -102,6 +105,9 @@ public class GlobalBarService extends Service {
     private View navBarView;
     private boolean statusBarAdded;
     private boolean navBarAdded;
+    /** 按应用昼夜模式创建的资源上下文，保证悬浮栏样式与桌面一致 */
+    private Context themedContext;
+    private BroadcastReceiver appearanceReceiver;
 
     // ==================== 状态栏控件 ====================
     private ImageView imgWifi;
@@ -202,6 +208,7 @@ public class GlobalBarService extends Service {
         handler = new Handler(Looper.getMainLooper());
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         startForegroundCompat();
+        registerAppearanceReceiver();
     }
 
     @Override
@@ -220,7 +227,21 @@ public class GlobalBarService extends Service {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // 系统昼夜切换（自动模式）时重建悬浮栏，避免与桌面样式不一致
+        reloadBars();
+    }
+
+    @Override
     public void onDestroy() {
+        if (appearanceReceiver != null) {
+            try {
+                unregisterReceiver(appearanceReceiver);
+            } catch (Exception ignored) {
+            }
+            appearanceReceiver = null;
+        }
         removeStatusBar();
         removeNavBar();
         // 两个开关都关闭时，恢复原车系统栏
@@ -230,6 +251,33 @@ public class GlobalBarService extends Service {
         handler.removeCallbacksAndMessages(null);
         instance = null;
         super.onDestroy();
+    }
+
+    /** 监听主题 / 界面透明度变化，重建悬浮栏以同步最新样式 */
+    private void registerAppearanceReceiver() {
+        if (appearanceReceiver != null) {
+            return;
+        }
+        appearanceReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                reloadBars();
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ThemeManager.ACTION_THEME_CHANGED);
+        filter.addAction(SurfaceAppearance.ACTION_APPEARANCE_CHANGED);
+        ContextCompat.registerReceiver(this, appearanceReceiver, filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /** 按最新的主题配置重建全局栏 */
+    private void reloadBars() {
+        themedContext = null;
+        removeStatusBar();
+        removeNavBar();
+        updateBars();
+        applySurfaceAppearance();
     }
 
     private boolean isAnyBarEnabled() {
@@ -325,7 +373,7 @@ public class GlobalBarService extends Service {
             return;
         }
         try {
-            statusBarView = LayoutInflater.from(this)
+            statusBarView = LayoutInflater.from(themeContext())
                     .inflate(R.layout.view_status_bar, null);
             bindStatusBarViews(statusBarView);
 
@@ -414,7 +462,7 @@ public class GlobalBarService extends Service {
             return;
         }
         try {
-            navBarView = LayoutInflater.from(this)
+            navBarView = LayoutInflater.from(themeContext())
                     .inflate(R.layout.view_taskbar, null);
             bindTaskbar(navBarView);
 
@@ -463,21 +511,15 @@ public class GlobalBarService extends Service {
     /** 应用全局状态栏 / 导航栏的半透明背景（浅色 / 深色自适应） */
     private void applySurfaceAppearance() {
         if (statusBarView != null) {
-            statusBarView.setBackground(SurfaceAppearance.buildBarDrawable(this));
+            statusBarView.setBackground(SurfaceAppearance.buildBarDrawable(themeContext()));
         }
         if (navBarView != null) {
-            navBarView.setBackground(SurfaceAppearance.buildBarDrawable(this));
+            navBarView.setBackground(SurfaceAppearance.buildBarDrawable(themeContext()));
         }
     }
 
     /** 绑定与桌面共用的任务栏控件与交互 */
     private void bindTaskbar(View root) {
-        // 悬浮在其他应用上时，用更实的底色保证任务栏清晰可辨
-        int taskbarColor = getResources().getColor(
-                isNightMode() ? R.color.taskbar_overlay_night : R.color.taskbar_overlay_light,
-                getTheme());
-        root.setBackgroundColor(taskbarColor);
-
         acTempText = root.findViewById(R.id.ac_temp_text);
         imgAcPower = root.findViewById(R.id.img_ac_power);
         imgDefrostFront = root.findViewById(R.id.img_defrost_front);
@@ -824,10 +866,12 @@ public class GlobalBarService extends Service {
         if (temp != null) {
             if (isAcOn) {
                 temp.setText(String.valueOf(currentTemp));
-                temp.setTextColor(getResources().getColor(R.color.dark_tech_text, getTheme()));
+                temp.setTextColor(themeContext().getResources()
+                        .getColor(R.color.dark_tech_text, themeContext().getTheme()));
             } else {
                 temp.setText("--");
-                temp.setTextColor(getResources().getColor(R.color.text_hint, getTheme()));
+                temp.setTextColor(themeContext().getResources()
+                        .getColor(R.color.text_hint, themeContext().getTheme()));
             }
         }
         if (power != null) {
@@ -844,7 +888,8 @@ public class GlobalBarService extends Service {
             return;
         }
         imageView.setColorFilter(active
-                        ? getResources().getColor(R.color.dark_tech_accent, getTheme())
+                        ? themeContext().getResources()
+                                .getColor(R.color.dark_tech_accent, themeContext().getTheme())
                         : iconTint(),
                 PorterDuff.Mode.SRC_IN);
     }
@@ -1061,10 +1106,10 @@ public class GlobalBarService extends Service {
             return;
         }
         boolean isNight = isNightMode();
-        int activeColor = getResources().getColor(isNight
-                ? R.color.accent_green_dark : R.color.accent_green_light, getTheme());
-        int dimmed = getResources().getColor(isNight
-                ? R.color.gear_dim_dark : R.color.gear_dim_light, getTheme());
+        int activeColor = themeContext().getResources().getColor(isNight
+                ? R.color.accent_green_dark : R.color.accent_green_light, themeContext().getTheme());
+        int dimmed = themeContext().getResources().getColor(isNight
+                ? R.color.gear_dim_dark : R.color.gear_dim_light, themeContext().getTheme());
 
         TextView gearP = statusBarView.findViewById(R.id.text_gear_p);
         TextView gearR = statusBarView.findViewById(R.id.text_gear_r);
@@ -1079,8 +1124,8 @@ public class GlobalBarService extends Service {
     // ==================== 通用工具 ====================
 
     private int iconTint() {
-        return getResources().getColor(isNightMode()
-                ? R.color.icon_tint_dark : R.color.icon_tint_light, getTheme());
+        return themeContext().getResources().getColor(isNightMode()
+                ? R.color.icon_tint_dark : R.color.icon_tint_light, themeContext().getTheme());
     }
 
     /** 加载 assets 图标并按日夜模式染色 */
@@ -1108,8 +1153,30 @@ public class GlobalBarService extends Service {
     }
 
     private boolean isNightMode() {
-        return (getResources().getConfiguration().uiMode
+        return (themeContext().getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * 获取与当前应用主题（浅色 / 深色 / 跟随系统）一致的资源上下文。
+     *
+     * Service 自身的资源配置只跟随系统 uiMode，不会应用 AppCompatDelegate 的
+     * 主题覆盖；直接用 this 加载布局会导致全局栏与桌面在昼夜样式上不一致。
+     */
+    private Context themeContext() {
+        if (themedContext == null) {
+            Configuration config = new Configuration(getResources().getConfiguration());
+            int mode = new ThemeManager(this).getThemeMode();
+            if (mode == ThemeManager.ThemeMode.LIGHT) {
+                config.uiMode = (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                        | Configuration.UI_MODE_NIGHT_NO;
+            } else if (mode == ThemeManager.ThemeMode.DARK) {
+                config.uiMode = (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                        | Configuration.UI_MODE_NIGHT_YES;
+            }
+            themedContext = createConfigurationContext(config);
+        }
+        return themedContext;
     }
 
     private int dp(int value) {

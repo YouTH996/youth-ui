@@ -180,6 +180,8 @@ public class SettingsThemeFragment extends Fragment {
                 }
                 ThemeManager previous = themeManager;
                 getThemeManager().setThemeMode(mode);
+                // 通知全局状态栏/导航栏按新昼夜模式重建，避免与桌面样式不一致
+                ThemeManager.notifyThemeChanged(requireContext());
                 Toast.makeText(requireContext(), "主题模式已切换", Toast.LENGTH_SHORT).show();
                 // setThemeMode 内部已调用 AppCompatDelegate.setDefaultNightMode，
                 // recreate 之后 Activity 会从 values / values-night 里拿到对应配色
