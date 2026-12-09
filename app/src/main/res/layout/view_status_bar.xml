@@ -82,7 +82,7 @@
         <cn.youth996.ui.view.BatteryView
             android:id="@+id/battery_view"
             android:layout_width="150dp"
-            android:layout_height="32dp" />
+            android:layout_height="28dp" />
 
         <!-- 灵动岛：固定歌名 + 波形动画 + 当前歌词（有音乐时显示） -->
         <LinearLayout

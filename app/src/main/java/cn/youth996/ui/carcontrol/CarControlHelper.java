@@ -3,6 +3,7 @@ package cn.youth996.ui.carcontrol;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
@@ -14,6 +15,9 @@ import java.util.List;
 
 public class CarControlHelper {
     private static final String TAG = "CarControlHelper";
+    private static final String AC_PACKAGE = "com.byd.airconditioning";
+    private static final String AC_MAIN_ACTIVITY =
+            AC_PACKAGE + ".mainactivity.FullScreenMainActivity";
     private Context context;
     private static CarControlHelper instance;
 
@@ -42,6 +46,30 @@ public class CarControlHelper {
             Log.d(TAG, "【车辆控制辅助】返回现有实例");
         }
         return instance;
+    }
+
+    /** 打开原车空调界面 */
+    public static boolean openOriginalAcInterface(Context context) {
+        try {
+            Intent intent = new Intent("OPEN_AIR_CONDITIONING");
+            intent.setPackage(AC_PACKAGE);
+            intent.addCategory(Intent.CATEGORY_DEFAULT);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "打开原车空调界面失败，尝试显式组件: " + e.getMessage());
+        }
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName(AC_PACKAGE, AC_MAIN_ACTIVITY));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "打开原车空调界面失败: " + e.getMessage());
+            return false;
+        }
     }
 
     public void setListener(CarControlListener listener) {

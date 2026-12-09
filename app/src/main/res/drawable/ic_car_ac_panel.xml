@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 空调面板外框：与右侧悬浮地图图标保持一致的圆角矩形描边 -->
+    <path
+        android:pathData="M6.5,5 H17.5 A2.5,2.5 0 0 1 20,7.5 V16.5 A2.5,2.5 0 0 1 17.5,19 H6.5 A2.5,2.5 0 0 1 4,16.5 V7.5 A2.5,2.5 0 0 1 6.5,5 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round" />
+
+    <!-- 面板内雪花：细描边，与悬浮地图图标线宽统一 -->
+    <path
+        android:pathData="M12,8.2 L12,15.8 M8.7,10.1 L15.3,13.9 M8.7,13.9 L15.3,10.1"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round" />
+</vector>

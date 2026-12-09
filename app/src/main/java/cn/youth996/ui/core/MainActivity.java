@@ -76,6 +76,7 @@ import cn.youth996.ui.carcontrol.CarCardController;
 import cn.youth996.ui.carcontrol.CarCardGridAdapter;
 import cn.youth996.ui.carcontrol.CarCardState;
 import cn.youth996.ui.carcontrol.CarCardStore;
+import cn.youth996.ui.carcontrol.CarControlHelper;
 import cn.youth996.ui.carcontrol.CarFeatureBridge;
 import cn.youth996.ui.carcontrol.CarSdkHelper;
 import cn.youth996.ui.manager.CardManager;
@@ -2199,6 +2200,16 @@ public class MainActivity extends AppCompatActivity {
         loadUiIcon("webui/img/navbar/sys_nav_bar_home.png", imgHome);
         loadUiIcon("webui/img/navbar/sys_nav_bar_recents.png", imgRecent);
         
+        // 打开原车空调界面图标
+        ImageView imgCarAc = findViewById(R.id.img_car_ac);
+        if (imgCarAc != null) {
+            imgCarAc.setImageResource(R.drawable.ic_car_ac_panel);
+            imgCarAc.setColorFilter(isNightMode()
+                ? getResources().getColor(R.color.icon_tint_dark, getTheme())
+                : getResources().getColor(R.color.icon_tint_light, getTheme()),
+                PorterDuff.Mode.SRC_IN);
+        }
+
         // 空调控制图标
         loadUiIcon("webui/img/navbar/ac_bar_power0.png", imgAcPower);
         loadUiIcon("webui/img/navbar/air_control_jian.png", imgAcMinus);
@@ -2749,6 +2760,16 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        // 打开原车空调界面
+        View btnCarAc = findViewById(R.id.btn_car_ac);
+        if (btnCarAc != null) {
+            btnCarAc.setOnClickListener(v -> {
+                if (!CarControlHelper.openOriginalAcInterface(this)) {
+                    Toast.makeText(this, "未找到原车空调应用", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
         // 空调开关
         View btnAcPower = findViewById(R.id.btn_ac_power);
         if (btnAcPower != null) {
@@ -2831,6 +2852,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // 空调区按钮按下缩放反馈（参考叁迪UI :active scale，加减键放大更明显）
+        applyPressScale(findViewById(R.id.btn_car_ac), 1.2f);
         applyPressScale(findViewById(R.id.btn_ac_power), 1.2f);
         applyPressScale(findViewById(R.id.btn_ac_minus), 1.5f);
         applyPressScale(findViewById(R.id.btn_ac_plus), 1.5f);

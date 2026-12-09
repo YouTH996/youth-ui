@@ -3,127 +3,142 @@ package cn.youth996.ui.view;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.util.AttributeSet;
+import android.util.TypedValue;
 import android.view.View;
 import androidx.annotation.Nullable;
 
 import cn.youth996.ui.R;
 
 public class BatteryView extends View {
-    
-    private Paint borderPaint;
-    private Paint fillPaint;
+
+    private Paint barPaint;
+    private Paint trackPaint;
     private Paint textPaint;
-    private RectF batteryRect;
-    
+    private RectF barRect;
+    private Path trackPath;
+
     /** -1 表示车机暂未提供数据 */
     private int batteryLevel = -1;
     private int range = -1;
-    private static final int BORDER_WIDTH = 3;
-    
+
+    private static final float BAR_HEIGHT_DP = 3f;
+    private static final float TEXT_SIZE_SP = 13f;
+    private static final float TEXT_RANGE_GAP_DP = 8f;
+    private static final float TEXT_BAR_GAP_DP = 2f;
+
     public BatteryView(Context context) {
         super(context);
         init();
     }
-    
+
     public BatteryView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
         init();
     }
-    
+
     public BatteryView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         init();
     }
-    
+
     private void init() {
         // 随日/夜间模式取色：日间深色文字保证浅色状态栏上的可读性，夜间保持白色
         int foregroundColor = getContext().getResources()
             .getColor(R.color.statusbar_text, getContext().getTheme());
-        int fillColor = getContext().getResources()
-            .getColor(R.color.accent_green_light, getContext().getTheme());
+        int barColor = getContext().getResources()
+            .getColor(R.color.statusbar_battery_green, getContext().getTheme());
 
-        borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        borderPaint.setStyle(Paint.Style.STROKE);
-        borderPaint.setStrokeWidth(BORDER_WIDTH);
-        borderPaint.setColor(foregroundColor);
+        barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        barPaint.setStyle(Paint.Style.FILL);
+        barPaint.setColor(barColor);
 
-        fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fillPaint.setStyle(Paint.Style.FILL);
-        fillPaint.setColor(fillColor);
+        trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        trackPaint.setStyle(Paint.Style.FILL);
+        trackPaint.setColor(foregroundColor);
+        trackPaint.setAlpha(80);
 
+        // 百分比与续航使用同一套文字样式
         textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         textPaint.setColor(foregroundColor);
-        textPaint.setTextSize(28);
+        textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
 
-        batteryRect = new RectF();
+        barRect = new RectF();
+        trackPath = new Path();
     }
-    
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        
-        int width = getWidth();
+
         int height = getHeight();
-        
-        int batteryWidth = 60;
-        int batteryHeight = 30;
-        int tipWidth = 4;
-        int tipHeight = 10;
-        
-        int batteryLeft = 0;
-        int batteryTop = (height - batteryHeight) / 2;
-        
-        float fillPercent = batteryLevel < 0 ? 0f : batteryLevel / 100f;
-        int fillWidth = (int) ((batteryWidth - BORDER_WIDTH * 2) * fillPercent);
-        
-        batteryRect.set(batteryLeft, batteryTop, batteryLeft + batteryWidth, batteryTop + batteryHeight);
-        canvas.drawRoundRect(batteryRect, 4, 4, borderPaint);
-        
-        if (fillWidth > 0) {
-            RectF fillRect = new RectF(
-                batteryLeft + BORDER_WIDTH,
-                batteryTop + BORDER_WIDTH,
-                batteryLeft + BORDER_WIDTH + fillWidth,
-                batteryTop + batteryHeight - BORDER_WIDTH
-            );
-            canvas.drawRoundRect(fillRect, 2, 2, fillPaint);
-        }
-        
-        int tipLeft = batteryLeft + batteryWidth;
-        int tipTop = batteryTop + (batteryHeight - tipHeight) / 2;
-        RectF tipRect = new RectF(tipLeft, tipTop, tipLeft + tipWidth, tipTop + tipHeight);
-        canvas.drawRoundRect(tipRect, 2, 2, borderPaint);
-        
-        textPaint.setTextSize(28);
-        String rangeText = range < 0 ? "--km" : range + "km";
-        float textX = batteryLeft + batteryWidth + tipWidth + 10;
-        float textY = height / 2 + textPaint.getTextSize() / 3;
-        canvas.drawText(rangeText, textX, textY, textPaint);
-        
+        float textSize = sp(TEXT_SIZE_SP);
+        textPaint.setTextSize(textSize);
+
         String percentText = batteryLevel < 0 ? "--%" : batteryLevel + "%";
-        float percentTextSize = 18;
-        textPaint.setTextSize(percentTextSize);
-        float percentX = batteryLeft + (batteryWidth - textPaint.measureText(percentText)) / 2;
-        float percentY = batteryTop + (batteryHeight + percentTextSize) / 2 - 2;
-        canvas.drawText(percentText, percentX, percentY, textPaint);
+        String rangeText = range < 0 ? "" : range + "km";
+        float percentWidth = textPaint.measureText(percentText);
+        float rangeWidth = rangeText.isEmpty() ? 0 : textPaint.measureText(rangeText);
+        float textWidth = percentWidth
+                + (rangeText.isEmpty() ? 0 : dp(TEXT_RANGE_GAP_DP) + rangeWidth);
+
+        float textHeight = textPaint.descent() - textPaint.ascent();
+        float barHeight = dp(BAR_HEIGHT_DP);
+        float gap = dp(TEXT_BAR_GAP_DP);
+        float contentHeight = textHeight + gap + barHeight;
+        float contentTop = (height - contentHeight) / 2f;
+
+        // 文字：百分比与续航同字号、同字重、同颜色
+        float textBaseline = contentTop - textPaint.ascent();
+        canvas.drawText(percentText, 0, textBaseline, textPaint);
+        if (!rangeText.isEmpty()) {
+            canvas.drawText(rangeText, percentWidth + dp(TEXT_RANGE_GAP_DP),
+                    textBaseline, textPaint);
+        }
+
+        // 进度条：底层灰色轨道 + 绿色电量，右端随轨道圆角裁切
+        float barTop = contentTop + textHeight + gap;
+        barRect.set(0, barTop, textWidth, barTop + barHeight);
+        float radius = barHeight / 2f;
+        trackPath.reset();
+        trackPath.addRoundRect(barRect, radius, radius, Path.Direction.CW);
+        canvas.drawPath(trackPath, trackPaint);
+
+        float fillWidth = textWidth * (batteryLevel < 0 ? 0f : batteryLevel / 100f);
+        if (fillWidth > 0) {
+            canvas.save();
+            canvas.clipPath(trackPath);
+            canvas.drawRect(0, barTop, fillWidth, barTop + barHeight, barPaint);
+            canvas.restore();
+        }
     }
-    
+
+    private float dp(float value) {
+        return value * getResources().getDisplayMetrics().density;
+    }
+
+    private float sp(float value) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value,
+                getResources().getDisplayMetrics());
+    }
+
     public void setBatteryLevel(int level) {
         this.batteryLevel = level < 0 ? -1 : Math.max(0, Math.min(100, level));
         invalidate();
     }
-    
+
     public int getBatteryLevel() {
         return batteryLevel;
     }
-    
+
     public void setRange(int range) {
         this.range = range < 0 ? -1 : Math.max(0, range);
         invalidate();
     }
-    
+
     public int getRange() {
         return range;
     }

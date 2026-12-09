@@ -48,6 +48,7 @@ import java.util.Locale;
 import cn.youth996.ui.R;
 import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
+import cn.youth996.ui.carcontrol.CarControlHelper;
 import cn.youth996.ui.carcontrol.CarSdkHelper;
 import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.CastDisplayManager;
@@ -540,6 +541,11 @@ public class GlobalBarService extends Service {
         setTintedIcon(root.findViewById(R.id.img_recent),
                 "webui/img/navbar/sys_nav_bar_recents.png");
         setTintedIcon(imgAcPower, "webui/img/navbar/ac_bar_power0.png");
+        ImageView imgCarAc = root.findViewById(R.id.img_car_ac);
+        if (imgCarAc != null) {
+            imgCarAc.setImageResource(R.drawable.ic_car_ac_panel);
+            imgCarAc.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+        }
         setTintedIcon(root.findViewById(R.id.img_ac_minus),
                 "webui/img/navbar/air_control_jian.png");
         setTintedIcon(root.findViewById(R.id.img_ac_plus),
@@ -559,6 +565,11 @@ public class GlobalBarService extends Service {
         updateAcTempDisplay(root);
 
         // 空调控制
+        bindButton(root.findViewById(R.id.btn_car_ac), () -> {
+            if (!CarControlHelper.openOriginalAcInterface(this)) {
+                toast("未找到原车空调应用");
+            }
+        });
         bindButton(root.findViewById(R.id.btn_ac_power),
                 () -> sendAcCommand("power", isAcOn ? 0 : 1));
         bindButton(root.findViewById(R.id.btn_ac_minus), () -> {

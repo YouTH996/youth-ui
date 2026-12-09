@@ -77,6 +77,7 @@
     <color name="icon_tint_dark">#FFFFFFFF</color>
     <color name="accent_green_light">#00A05A</color>
     <color name="accent_green_dark">#00FF88</color>
+    <color name="statusbar_battery_green">#46B04C</color>
     <color name="gear_dim_light">#661A1A1A</color>
     <color name="gear_dim_dark">#B0FFFFFF</color>
 
