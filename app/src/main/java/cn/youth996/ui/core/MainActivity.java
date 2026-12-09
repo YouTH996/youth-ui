@@ -915,11 +915,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 应用用户自定义的音乐卡片位置/尺寸/圆角。
+     * 应用音乐卡片的位置/尺寸/圆角。
      *
      * 生效条件：音乐卡当前 VISIBLE（即非音乐画中画模式）。
-     * 如果用户没启用自定义（isMusicCustomizeEnabled=false）或值等于默认值，不做任何 LayoutParams 修改
-     * （避免每次 setVisibility 都改 margin 造成布局抖动）。
+     * 未启用自定义时使用 {@link FloatingWindowManager#getDefaultMusicCustomize} 的默认值。
      *
      * 调用时机：首次布局完成 / 音乐卡显隐切换 / 设置返回。
      */
@@ -933,23 +932,9 @@ public class MainActivity extends AppCompatActivity {
             Log.d(TAG, "[MusicCustomize] card not VISIBLE, skip (vis=" + musicCard.getVisibility() + ")");
             return;
         }
-        boolean enabled = cn.youth996.ui.core.FloatingWindowManager.isMusicCustomizeEnabled(this);
-        Log.d(TAG, "[MusicCustomize] enabled=" + enabled);
-        if (!enabled) {
-            // 未启用自定义：恢复 XML 初始 gravity（end|center_vertical）+ marginEnd=16dp
-            ViewGroup.LayoutParams lp = musicCard.getLayoutParams();
-            if (lp instanceof FrameLayout.LayoutParams) {
-                FrameLayout.LayoutParams mlp = (FrameLayout.LayoutParams) lp;
-                mlp.width = (int) (300 * getResources().getDisplayMetrics().density);
-                mlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                mlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-                musicCard.setLayoutParams(mlp);
-                musicCard.setTranslationX(0);
-                musicCard.setTranslationY(0);
-            }
-            return;
-        }
 
+        // 未启用自定义时 getMusicCustomize 返回默认值，这里统一按默认/自定义布局应用
+        boolean enabled = cn.youth996.ui.core.FloatingWindowManager.isMusicCustomizeEnabled(this);
         cn.youth996.ui.core.FloatingWindowManager.MapCustomize c =
                 cn.youth996.ui.core.FloatingWindowManager.getMusicCustomize(this);
         float density = getResources().getDisplayMetrics().density;
@@ -992,7 +977,11 @@ public class MainActivity extends AppCompatActivity {
         View scrim = findViewById(R.id.music_card_scrim);
         if (scrim != null) {
             scrim.setVisibility(View.VISIBLE);
-            scrim.setBackground(SurfaceAppearance.buildCardDrawable(this, c.cornerDp));
+            if (enabled) {
+                scrim.setBackground(SurfaceAppearance.buildCardDrawable(this, c.cornerDp));
+            } else {
+                scrim.setBackgroundResource(R.drawable.music_card_blur_scrim);
+            }
         }
         musicCard.setBackgroundResource(R.drawable.card_background_transparent_rounded);
         musicCard.setClipToOutline(true);

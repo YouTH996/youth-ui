@@ -163,27 +163,7 @@ public class FloatingWindowManager {
      * 用于设置页"重置"和预览初始值。
      */
     public static MapCustomize getDefaultCustomize(Context context) {
-        float density = context.getResources().getDisplayMetrics().density;
-        int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
-        int screenHeight = context.getResources().getDisplayMetrics().heightPixels;
-        int systemStatusBarPx = getSystemStatusBarHeightPx(context);
-
-        int topPx = systemStatusBarPx + (int) (16 * density);
-        int leftPx = (int) (20 * density);
-        int musicCardWidthPx = (int) (300 * density);
-        int gapPx = (int) (8 * density);
-        int rightPaddingPx = (int) (16 * density);
-        int widthPx = screenWidth - leftPx - musicCardWidthPx - gapPx - rightPaddingPx;
-        int heightPx = (int) (screenHeight * 0.68f);
-
-        return new MapCustomize(
-                true,
-                Math.round(topPx / density),
-                Math.round(leftPx / density),
-                Math.round(widthPx / density),
-                Math.round(heightPx / density),
-                16
-        );
+        return new MapCustomize(true, 20, 10, 906, 520, 16);
     }
 
     /** 读取悬浮地图窗口自定义值（未启用时返回默认值快照但 enabled=false） */
@@ -229,33 +209,11 @@ public class FloatingWindowManager {
     /**
      * 音乐卡片默认位置/尺寸（dp）。
      *
-     * 原生 activity_main.xml 里 music_player_card 是：
-     *   - width = 300dp (@dimen/music_card_width)
-     *   - height = match_parent（与屏幕等高）
-     *   - gravity = end|center_vertical，marginEnd = 16dp → left = 屏宽 - 16dp - 300dp
-     *   - 没有 marginTop，top = 0
+     * 默认值：top=20、left=964、350x560、圆角 16dp。
+     * left 为期望坐标，实际渲染时由 {@link #getMusicCardRect} 限制在屏幕内。
      */
     public static MapCustomize getDefaultMusicCustomize(Context context) {
-        float density = context.getResources().getDisplayMetrics().density;
-        int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
-        int screenHeight = context.getResources().getDisplayMetrics().heightPixels;
-        int musicCardWidthPx = (int) (300 * density);
-
-        int rightPaddingPx = (int) (16 * density);
-        int leftPx = screenWidth - rightPaddingPx - musicCardWidthPx;
-
-        // 原生卡片 height=match_parent、无 marginTop，直接贴满整个屏幕高度
-        int heightPx = screenHeight;
-        int topPx = 0;
-
-        return new MapCustomize(
-                true,
-                Math.round(topPx / density),
-                Math.round(leftPx / density),
-                Math.round(musicCardWidthPx / density),
-                Math.round(heightPx / density),
-                16   // 原生 card_background_transparent_rounded 默认圆角 16dp
-        );
+        return new MapCustomize(true, 20, 964, 350, 560, 16);
     }
 
     /** 读取音乐卡片自定义值（未启用时返回默认值快照，enabled=false） */
@@ -309,8 +267,7 @@ public class FloatingWindowManager {
 
         int minMargin = (int) (8 * density);
         int x = Math.max(minMargin, Math.round(c.leftDp * density));
-        int y = Math.max(getSystemStatusBarHeightPx(context) + minMargin,
-                Math.round(c.topDp * density));
+        int y = Math.max(minMargin, Math.round(c.topDp * density));
         int width = Math.min(screenWidth - x - minMargin,
                 Math.max((int) (200 * density), Math.round(c.widthDp * density)));
         int height = Math.min(screenHeight - y - minMargin,
@@ -574,42 +531,14 @@ public class FloatingWindowManager {
             return;
         }
 
-        float density = context.getResources().getDisplayMetrics().density;
+        // 未启用自定义时 getMapCustomize 返回默认值，这里统一按默认/自定义参数计算
+        MapCustomize c = getMapCustomize(context);
+        // 最小安全限制：宽度不能小于 200dp、高度不能小于 150dp、不能超出屏幕
+        int[] rect = getMapFloatRect(context, c);
 
-        // 悬浮大面板模式：优先使用用户自定义窗口参数（若已启用）
-        if (isMapCustomizeEnabled(context)) {
-            MapCustomize c = getMapCustomize(context);
-            // 最小安全限制：宽度不能小于 200dp、高度不能小于 150dp、不能超出屏幕
-            int[] rect = getMapFloatRect(context, c);
-
-            Log.i(TAG, "【悬浮窗口自定义】使用自定义参数: top=" + c.topDp + "dp, left=" + c.leftDp
-                    + "dp, " + c.widthDp + "x" + c.heightDp + "dp, corner=" + c.cornerDp + "dp");
-            showAmapFloatMap(context, rect[0], rect[1], rect[2], rect[3]);
-            return;
-        }
-
-        // 默认（未自定义）：按原有逻辑计算位置
-        int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
-        int screenHeight = context.getResources().getDisplayMetrics().heightPixels;
-
-        // 顶部留出真实 statusBar 高度（系统可能切了刘海/挖孔，固定 32dp 不准）
-        int systemStatusBarPx = getSystemStatusBarHeightPx(context);
-
-        // 尺寸与删除前的「左侧导航卡片」完全对齐：
-        //   - 顶部 = statusBar(真实高度) + centerArea_marginTop(8dp)
-        //   - 高度 = 屏幕 70%（比 80% 更小，避开下方 taskbar 安全区）
-        //   - 左边 = centerArea_padding_h(16dp)
-        //   - 右边与音乐卡(300dp)对齐：宽度 = 屏宽 - 左边 - 音乐卡(300dp) - 间隙(8dp) - 右边距(16dp)
-        int topMarginPx = systemStatusBarPx + (int) (16 * density);
-        int y = topMarginPx;
-        int x = (int) (20 * density);                              // 16dp 左边距
-        int musicCardWidthPx = (int) (300 * density);              // 音乐卡片宽度 300dp
-        int gapPx = (int) (8 * density);                           // 中间间隙 8dp
-        int rightPaddingPx = (int) (16 * density);                 // 右边距 16dp
-        int width = screenWidth - x - musicCardWidthPx - gapPx - rightPaddingPx;
-        int height = (int) (screenHeight * 0.68f);                 // 70% 屏幕高度（与原导航卡大致一致且更紧凑）
-
-        showAmapFloatMap(context, x, y, width, height);
+        Log.i(TAG, "【悬浮窗口自定义】使用参数: top=" + c.topDp + "dp, left=" + c.leftDp
+                + "dp, " + c.widthDp + "x" + c.heightDp + "dp, corner=" + c.cornerDp + "dp");
+        showAmapFloatMap(context, rect[0], rect[1], rect[2], rect[3]);
     }
 
     /**

@@ -1054,7 +1054,7 @@ public class SettingsSystemFragment extends Fragment {
             textMapFloatCustomStatus.setText("已启用：top=" + c.topDp + "dp  left=" + c.leftDp
                     + "dp  " + c.widthDp + "x" + c.heightDp + "dp");
         } else {
-            textMapFloatCustomStatus.setText("未启用：使用默认位置，点击自定义");
+            textMapFloatCustomStatus.setText("未启用：使用默认位置和大小，点击自定义");
         }
     }
 
@@ -1069,7 +1069,7 @@ public class SettingsSystemFragment extends Fragment {
             textMusicCardCustomStatus.setText("已启用：top=" + c.topDp + "dp  left=" + c.leftDp
                     + "dp  " + c.widthDp + "x" + c.heightDp + "dp");
         } else {
-            textMusicCardCustomStatus.setText("未启用：使用默认位置（紧贴悬浮地图右侧）");
+            textMusicCardCustomStatus.setText("未启用：使用默认位置和大小");
         }
     }
 
