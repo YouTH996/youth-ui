@@ -38,7 +38,9 @@ import java.util.Set;
 
 import cn.youth996.ui.R;
 import cn.youth996.ui.carcontrol.CarCard;
+import cn.youth996.ui.carcontrol.CarCardState;
 import cn.youth996.ui.carcontrol.CarCardStore;
+import cn.youth996.ui.carcontrol.PressFeedback;
 import cn.youth996.ui.core.AppInfo;
 import cn.youth996.ui.core.FloatingWindowManager;
 
@@ -382,10 +384,21 @@ public class CardManager {
             TextView label = item.findViewById(R.id.text_quick_control_label);
             label.setText(card.label);
             try {
-                InputStream is = activity.getAssets().open("webui/img/widget/" + card.icon);
+                InputStream is = activity.getAssets().open("webui/img/widget/" + CarCardState.iconFor(card));
                 Bitmap bitmap = BitmapFactory.decodeStream(is);
                 icon.setImageBitmap(bitmap);
-                applyMonochromeTint(icon);
+                // 已开启的卡片用主题色高亮，弥补开/关图标差异不明显的问题
+                if (CarCardState.isActive(card)) {
+                    icon.setColorFilter(activity.getResources().getColor(R.color.dark_tech_accent),
+                            PorterDuff.Mode.SRC_IN);
+                } else {
+                    applyMonochromeTint(icon);
+                }
+                icon.setScaleX(0.7f);
+                icon.setScaleY(0.7f);
+                icon.setAlpha(0.35f);
+                icon.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(200).start();
                 is.close();
             } catch (IOException e) {
                 e.printStackTrace();
@@ -395,6 +408,7 @@ public class CardManager {
                     quickControlClickListener.onQuickControlClick(card);
                 }
             });
+            PressFeedback.attach(item);
             container.addView(item);
         }
     }

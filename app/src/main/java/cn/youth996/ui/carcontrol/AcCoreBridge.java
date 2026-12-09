@@ -14,6 +14,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -187,6 +189,10 @@ public final class AcCoreBridge {
         void onResult(boolean success, int value, String message);
     }
 
+    public interface FeatureValuesCallback {
+        void onResult(boolean success, Map<String, Integer> values);
+    }
+
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean serviceReady;
@@ -282,6 +288,52 @@ public final class AcCoreBridge {
     }
 
     /**
+     * 批量读取特性状态（STATES），用于桌面卡片图标随车辆状态切换。
+     */
+    public void getFeatures(Context context, final String[] featureNames,
+                            final FeatureValuesCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            if (!transportSkipped() && featureNames != null && featureNames.length > 0) {
+                try {
+                    ensureStartedSync(appContext);
+                    StringBuilder command = new StringBuilder("STATES ");
+                    for (int i = 0; i < featureNames.length; i++) {
+                        if (i > 0) {
+                            command.append(',');
+                        }
+                        command.append(featureNames[i]);
+                    }
+                    response = requestWithRetry(command.toString());
+                } catch (Exception e) {
+                    Log.e(TAG, "批量读取车辆特性失败: " + e.getMessage());
+                }
+                transportCooldownUntil = response == null
+                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+            }
+            final Map<String, Integer> values = new HashMap<>();
+            boolean success = response != null && response.startsWith("STATES");
+            if (success) {
+                String[] tokens = response.substring(6).trim().split("\\s+");
+                for (String token : tokens) {
+                    int eq = token.lastIndexOf('=');
+                    if (eq <= 0) {
+                        continue;
+                    }
+                    try {
+                        values.put(token.substring(0, eq),
+                                Integer.parseInt(token.substring(eq + 1).trim()));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            final boolean result = success;
+            main.post(() -> callback.onResult(result, values));
+        });
+    }
+
+    /**
      * 写入任意 BYD 特性值（SETF），用于车窗、天窗、遮阳帘、座椅、灯光等。
      */
     public void setFeature(Context context, final String featureName, final int value,
@@ -295,6 +347,37 @@ public final class AcCoreBridge {
                     response = requestWithRetry("SETF " + featureName + " " + value);
                 } catch (Exception e) {
                     Log.e(TAG, "下发车辆特性失败: " + e.getMessage());
+                }
+                transportCooldownUntil = response == null
+                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+            }
+            final String result = response;
+            final boolean success = result != null && result.startsWith("OK");
+            main.post(() -> callback.onResult(success, success ? null : describeError(result)));
+        });
+    }
+
+    /**
+     * 开关类特性：服务端先读状态再决定下发值，读不到时写 fallback（1024）。
+     * 语义与叁迪助手一致，避免 UI 侧反复连接 ADB 读取状态。
+     */
+    public void toggleFeature(Context context, final String stateFeature, final String cmdFeature,
+                              final int fallbackValue, final SimpleCommandCallback callback) {
+        if (cmdFeature == null) {
+            main.post(() -> callback.onResult(false, "该卡片不支持此操作"));
+            return;
+        }
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            if (!transportSkipped()) {
+                try {
+                    ensureStartedSync(appContext);
+                    response = requestWithRetry("TOGGLE "
+                            + (stateFeature != null && !stateFeature.isEmpty() ? stateFeature : "-")
+                            + " " + cmdFeature + " " + fallbackValue);
+                } catch (Exception e) {
+                    Log.e(TAG, "切换车辆特性失败: " + e.getMessage());
                 }
                 transportCooldownUntil = response == null
                         ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;

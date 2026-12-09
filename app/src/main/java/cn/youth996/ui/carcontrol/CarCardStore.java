@@ -217,87 +217,114 @@ public final class CarCardStore {
         // 灯光 / 充电
         list.add(new CarCard("inside_light", "室内灯", "control_inside_light2.png",
                 CarCard.Action.TOGGLE_PAIR, "SET_INSIDE_LIGHT_STATE",
-                "SET_INSIDE_LIGHT_STATE_SET", 1024, new int[]{2, 1}));
+                "SET_INSIDE_LIGHT_STATE_SET", 1024, new int[]{2, 1})
+                .onIcon("control_inside_light1.png"));
         // 车窗
         list.add(new CarCard("window_all", "全车窗", "control_window_all_open.png",
                 CarCard.Action.TOGGLE_ALL_WINDOWS, "BODYWORK_LEFT_FRONT_WINDOW",
-                "ALL_WINDOW_CTL_SET", 1024, new int[]{1, 1, 1, 1}));
+                "ALL_WINDOW_CTL_SET", 1024, new int[]{1, 1, 1, 1})
+                .onIcon("control_window_all_close.png"));
         list.add(new CarCard("window_all_half", "全窗半开", "control_window_all_open.png",
                 CarCard.Action.MULTI, null, "ALL_WINDOW_CTL_SET", -1, new int[]{4, 4, 4, 4}));
         list.add(new CarCard("window_all_vent", "全窗通风", "control_window_all_close.png",
                 CarCard.Action.MULTI, null, "ALL_WINDOW_CTL_SET", -1, new int[]{5, 5, 5, 5}));
         list.add(new CarCard("window_lf", "左前车窗", "control_window_lf0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_LEFT_FRONT_WINDOW",
-                "BODYWORK_LF_WINDOW_CTRL_SET", -1, null));
+                "BODYWORK_LF_WINDOW_CTRL_SET", -1, null)
+                .onIcon("control_window_lf1.png"));
         list.add(new CarCard("window_lr", "左后车窗", "control_window_lr0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_LEFT_REAR_WINDOW",
-                "BODYWORK_LR_WINDOW_CTRL_SET", -1, null));
+                "BODYWORK_LR_WINDOW_CTRL_SET", -1, null)
+                .onIcon("control_window_lr1.png"));
         list.add(new CarCard("window_rf", "右前车窗", "control_window_rf0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_RIGHT_FRONT_WINDOW",
-                "BODYWORK_RF_WINDOW_CTRL_SET", -1, null));
+                "BODYWORK_RF_WINDOW_CTRL_SET", -1, null)
+                .onIcon("control_window_rf1.png"));
         list.add(new CarCard("window_rr", "右后车窗", "control_window_rr0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_RIGHT_REAR_WINDOW",
-                "BODYWORK_RR_WINDOW_CTRL_SET", -1, null));
-        list.add(new CarCard("moonroof", "天窗", "control_sunshade0.png",
+                "BODYWORK_RR_WINDOW_CTRL_SET", -1, null)
+                .onIcon("control_window_rr1.png"));
+        // 天窗/遮阳帘：状态用 0/1 表示开合，命令走百分比 100=全开 0=全关
+        list.add(new CarCard("moonroof", "天窗", "control_moonroof1.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_MOON_ROOF",
-                "BODYWORK_MOON_ROOF_CTL_SET", -1, null));
-        list.add(new CarCard("sunshade", "遮阳帘", "control_moonroof0.png",
+                "BODYWORK_MOON_ROOF_OPEN_PERCENT_SET", -1, new int[]{100, 0})
+                .onIcon("control_moonroof0.png"));
+        list.add(new CarCard("sunshade", "遮阳帘", "control_sunshade1.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_SUNSHADE_PANEL_PERCENT",
-                "BODYWORK_SUNSHADE_PANEL_CTL_SET", -1, null));
+                "BODYWORK_SUNSHADE_PANEL_PERCENT_SET", -1, new int[]{100, 0})
+                .onIcon("control_sunshade0.png"));
         // 灯光 / 门锁 / 后备箱
-        list.add(new CarCard("daylight", "日间行车灯", "control_daylight2.png",
-                CarCard.Action.TOGGLE_BOOL, "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE",
-                "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", 1024, null));
-        list.add(new CarCard("door_lock", "主驾锁", "car_lock1.png",
-                CarCard.Action.DOOR_LOCK, "OTA_LF_DOOR_LOCK", null, -1, null));
+        // 日间行车灯：实测 1=开 2=关（2 不是 0/1 布尔语义）
+        list.add(new CarCard("daylight", "日间行车灯", "control_daylight1.png",
+                CarCard.Action.TOGGLE_PAIR, "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE",
+                "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", 1024, new int[]{1, 2})
+                .onIcon("control_daylight2.png"));
+        list.add(new CarCard("door_lock", "主驾锁", "car_lock2.png",
+                CarCard.Action.DOOR_LOCK, "OTA_LF_DOOR_LOCK", null, -1, null)
+                .onIcon("car_lock1.png"));
         list.add(new CarCard("trunk", "后备箱", "control_trunck1.png",
-                CarCard.Action.TRUNK, "BODYWORK_LUGGAGE_DOOR", null, -1, null));
+                CarCard.Action.TRUNK, "BODYWORK_LUGGAGE_DOOR", null, -1, null)
+                .onIcon("control_trunck0.png"));
         // 空调
         list.add(new CarCard("ac_power", "空调开关", "control_ac_power0.png",
-                CarCard.Action.TOGGLE_BOOL, "AC_POWER_STATE", "AC_POWER_STATE_SET", 1024, null));
+                CarCard.Action.TOGGLE_BOOL, "AC_POWER_STATE", "AC_POWER_STATE_SET", 1024, null)
+                .onIcon("control_ac_power1.png"));
         list.add(new CarCard("ac_compressor", "空调A/C", "control_ac_ac0.png",
                 CarCard.Action.TOGGLE_BOOL, "AC_COMPRESSOR_MODE",
-                "AC_COMPRESSOR_MODE_SET", 1024, null));
+                "AC_COMPRESSOR_MODE_SET", 1024, null)
+                .onIcon("control_ac_ac1.png"));
         list.add(new CarCard("ac_cycle", "内循环", "control_ac_cycle0.png",
-                CarCard.Action.TOGGLE_BOOL, "AC_CYCLE_MODE", "AC_CYCLE_MODE_SET", 1024, null));
+                CarCard.Action.TOGGLE_BOOL, "AC_CYCLE_MODE", "AC_CYCLE_MODE_SET", 1024, null)
+                .onIcon("control_ac_cycle1.png"));
         list.add(new CarCard("ac_defrost_front", "前除霜", "control_ac_qcs0.png",
                 CarCard.Action.TOGGLE_BOOL, "AC_DEFROST_FRONT_STATE",
-                "AC_DEFROST_FRONT_STATE_SET", 1024, null));
+                "AC_DEFROST_FRONT_STATE_SET", 1024, null)
+                .onIcon("control_ac_qcs1.png"));
         list.add(new CarCard("ac_defrost_rear", "后除霜", "control_ac_hcs0.png",
                 CarCard.Action.TOGGLE_BOOL, "AC_DEFROST_REAR_STATE",
-                "AC_DEFROST_REAR_STATE_SET", 1024, null));
+                "AC_DEFROST_REAR_STATE_SET", 1024, null)
+                .onIcon("control_ac_hcs1.png"));
         list.add(new CarCard("ac_ventilation", "空调通风", "control_ac_vent0.png",
                 CarCard.Action.TOGGLE_BOOL, "AC_VENTILATION_STATE",
-                "AC_VENTILATION_STATE_SET", 1024, null));
+                "AC_VENTILATION_STATE_SET", 1024, null)
+                .onIcon("control_ac_vent1.png"));
         // 座椅
+        // 座椅：实测 1=关，2=低档（3=高档）
         list.add(new CarCard("seat_vent_driver", "主驾通风", "control_seat_vent1.png",
                 CarCard.Action.TOGGLE_LEVEL, "SET_DRIVER_SEAT_VENTILATING_STATE",
-                "SET_DRIVER_SEAT_VENTILATING_STATE_SET", 1024, null));
+                "SET_DRIVER_SEAT_VENTILATING_STATE_SET", 1024, new int[]{2, 1}));
         list.add(new CarCard("seat_heat_driver", "主驾加热", "control_seat_vent2.png",
                 CarCard.Action.TOGGLE_LEVEL, "SET_DRIVER_SEAT_HEATING_STATE",
-                "SET_DRIVER_SEAT_HEATING_STATE_SET", 1024, null));
+                "SET_DRIVER_SEAT_HEATING_STATE_SET", 1024, new int[]{2, 1}));
         list.add(new CarCard("seat_vent_passenger", "副驾通风", "control_seat_vent3.png",
                 CarCard.Action.TOGGLE_LEVEL, "SET_PASSENGER_SEAT_VENTILATING_STATE",
-                "SET_PASSENGER_SEAT_VENTILATING_STATE_SET", 1024, null));
+                "SET_PASSENGER_SEAT_VENTILATING_STATE_SET", 1024, new int[]{2, 1}));
         list.add(new CarCard("seat_heat_passenger", "副驾加热", "control_seat_vent3.png",
                 CarCard.Action.TOGGLE_LEVEL, "SET_PASSENGER_SEAT_HEATING_STATE",
-                "SET_PASSENGER_SEAT_HEATING_STATE_SET", 1024, null));
+                "SET_PASSENGER_SEAT_HEATING_STATE_SET", 1024, new int[]{2, 1}));
         // 其他
+        // 无线充电：实测 1=开 2=关（与日间行车灯相同，不是 0/1 布尔语义）
         list.add(new CarCard("wireless_charge", "无线充电", "control_wirecharge1.png",
-                CarCard.Action.TOGGLE_BOOL, "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH",
-                "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET", 1024, null));
+                CarCard.Action.TOGGLE_PAIR, "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH",
+                "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET", 1024, new int[]{1, 2})
+                .onIcon("control_wirecharge2.png"));
         list.add(new CarCard("slope_descent", "陡坡缓降", "control_slope_descent0.png",
                 CarCard.Action.TOGGLE_BOOL, "ADAS_CMD_HDC_STATE",
-                "ADAS_CMD_HDC_SWITCH_SET", 1024, null));
+                "ADAS_CMD_HDC_SWITCH_SET", 1024, new int[]{2, 1})
+                .onIcon("control_slope_descent1.png"));
         list.add(new CarCard("energy_feedback", "能量回馈", "control_energy_recycle1.png",
                 CarCard.Action.TOGGLE_BOOL, "SET_DR_ENERGY_FB",
-                "SET_DR_ENERGY_FB_SET", 1024, null));
+                "SET_DR_ENERGY_FB_SET", 1024, new int[]{2, 1})
+                .onIcon("control_energy_recycle2.png"));
+        // 儿童锁：2=锁止 1=解锁；该车型状态特性不回读，按本地操作状态显示
         list.add(new CarCard("child_lock_left", "左儿童锁", "control_child_lock_left1.png",
-                CarCard.Action.TOGGLE_BOOL, "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_LEFT",
-                "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_LEFT_SET", 1024, null));
+                CarCard.Action.TOGGLE_PAIR, "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_LEFT",
+                "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_LEFT_SET", 1024, new int[]{2, 1})
+                .onIcon("control_child_lock_left2.png"));
         list.add(new CarCard("child_lock_right", "右儿童锁", "control_child_lock_right1.png",
-                CarCard.Action.TOGGLE_BOOL, "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_RIGHT",
-                "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_RIGHT_SET", 1024, null));
+                CarCard.Action.TOGGLE_PAIR, "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_RIGHT",
+                "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_RIGHT_SET", 1024, new int[]{2, 1})
+                .onIcon("control_child_lock_right2.png"));
         return list;
     }
 }

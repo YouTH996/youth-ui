@@ -45,8 +45,10 @@ import java.util.Map;
  *   SET ventilation 0|1    -> OK ventilation=1
  *   SET separate 0|1       -> OK separate=1
  *   SET airClean 0|1       -> OK airClean=1
- *   GETF <特性名>          -> VAL <特性名>=<值>（如 GETF BODYWORK_MOON_ROOF）
+ *   GETF <特性名>          -> VAL <特性名>=<值>
+ *   STATES f1,f2,...       -> STATES f1=v1 f2=v2 ...（批量查询，-1 表示读取失败）（如 GETF BODYWORK_MOON_ROOF）
  *   SETF <特性名> <值>     -> OK SETF <特性名>=<值>（如 SETF SET_INSIDE_LIGHT_STATE_SET 2）
+ *   TOGGLE <状态特性|-> <命令特性> <兜底值> -> OK TOGGLE ...
  *   WINDOWS v1,v2,v3,v4    -> OK WINDOWS（一键控制四个车窗，2=全关 4=半开 5=通风）
  *   失败时返回 ERR <原因>
  */
@@ -66,6 +68,8 @@ public final class AcCoreServer {
     /** 部分车机提供不带设备模块的 2 参/1 参重载，能自动路由特性 */
     private static Method managerGetInt1;
     private static Method managerSetInt2;
+    /** 数组特性读写：一键车窗等场景 */
+    private static Method managerSetIntArray;
     private static boolean managerReady;
 
     /** 档位设备 */
@@ -239,6 +243,12 @@ public final class AcCoreServer {
             try {
                 managerSetInt2 = managerClass.getDeclaredMethod("setInt", int.class, int.class);
                 managerSetInt2.setAccessible(true);
+            } catch (NoSuchMethodException ignored) {
+            }
+            try {
+                managerSetIntArray = managerClass.getDeclaredMethod("setIntArray",
+                        int.class, int[].class, int[].class);
+                managerSetIntArray.setAccessible(true);
             } catch (NoSuchMethodException ignored) {
             }
             if (context != null) {
@@ -443,6 +453,21 @@ public final class AcCoreServer {
             }
             return controlAllWindows(values);
         }
+        if (command.toUpperCase().startsWith("STATES ")) {
+            String rest = command.substring(7).trim();
+            StringBuilder builder = new StringBuilder("STATES");
+            if (!rest.isEmpty()) {
+                for (String name : rest.split(",")) {
+                    String feature = name.trim();
+                    if (feature.isEmpty()) {
+                        continue;
+                    }
+                    builder.append(' ').append(feature).append('=')
+                            .append(readFeatureValue(feature));
+                }
+            }
+            return builder.toString();
+        }
         if (command.toUpperCase().startsWith("GETF ")) {
             String[] parts = command.split("\\s+");
             if (parts.length != 2) {
@@ -457,6 +482,18 @@ public final class AcCoreServer {
             }
             try {
                 return setFeatureValue(parts[1], Integer.parseInt(parts[2]));
+            } catch (NumberFormatException e) {
+                return "ERR VALUE";
+            }
+        }
+        if (command.toUpperCase().startsWith("TOGGLE ")) {
+            String[] parts = command.split("\\s+");
+            if (parts.length != 4) {
+                return "ERR FORMAT";
+            }
+            try {
+                String state = "-".equals(parts[1]) ? null : parts[1];
+                return toggleFeatureValue(state, parts[2], Integer.parseInt(parts[3]));
             } catch (NumberFormatException e) {
                 return "ERR VALUE";
             }
@@ -687,6 +724,55 @@ public final class AcCoreServer {
     /** 通用特性读写使用的模块（设备类型）候选 */
     private static final int[] FEATURE_MODULES = {1000, 1001, 1002, 1003, 1023, 1032, 1041, 1042, 1043, 0};
 
+    /** 一键车窗的四个特性号（叁迪助手 z0.f 反编译所得） */
+    private static final int[] WINDOW_FEATURE_IDS = {
+            1125122104, 1125122112, 1125122107, 1125122115
+    };
+
+    /** 这些开关在车机里的“开”值是 2，其余为 0（叁迪助手 z0.j 的特例表） */
+    private static final java.util.Set<String> TOGGLE_TO_TWO =
+            new java.util.HashSet<>(Arrays.asList(
+                    "BODYWORK_SUNSHADE_PANEL_CTL_SET",
+                    "CHARGING_SOC_SAVE_SWITCH_SET",
+                    "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET",
+                    "SET_DR_ENERGY_FB_SET",
+                    "ADAS_CMD_HDC_SWITCH_SET",
+                    "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_LEFT_SET",
+                    "DOOR_LOCK_COMMAND_AREA_CHILDLOCK_RIGHT_SET"
+            ));
+
+    /** 模块号映射，与叁迪助手 z0.g.h 一致 */
+    private static int moduleForFeature(String featureName) {
+        if (featureName == null) {
+            return -1;
+        }
+        int index = featureName.indexOf('_');
+        String prefix = index > 0 ? featureName.substring(0, index) : featureName;
+        switch (prefix) {
+            case "AC":
+                return 1000;
+            case "BODYWORK":
+                return 1001;
+            case "LIGHT":
+                return 1004;
+            case "INSTRUMENT":
+                return 1007;
+            case "PM2P5":
+                return 1008;
+            case "CHARGING":
+                return 1009;
+            case "SET":
+                return 1023;
+            case "ADAS":
+                return 1038;
+            case "DOOR":
+                return 1041;
+            default:
+                return -1;
+        }
+    }
+
+
     /** 按名称获取特性 ID：先查已加载的表，再扫描 BYDAutoFeatureIds 及其内部类 */
     private static Integer featureIdAnywhere(String name) {
         Integer id = FEATURE_IDS.get(name);
@@ -724,21 +810,90 @@ public final class AcCoreServer {
     }
 
     /**
+     * 开关类特性：读取状态特性后下发目标值，读不到时写 fallback（通常 1024）。
+     * 语义与叁迪助手 z0.j.b 一致。
+     */
+    private static String toggleFeatureValue(String stateName, String cmdName, int fallback) {
+        Integer cmdId = featureIdAnywhere(cmdName);
+        if (cmdId == null) {
+            return "ERR NO_FEATURE";
+        }
+        String actualState = stateName != null && !stateName.isEmpty()
+                ? stateName : stripSetSuffix(cmdName);
+        Integer stateId = featureIdAnywhere(actualState);
+        int stateValue = -1;
+        int module = moduleForFeature(cmdName);
+        if (stateId != null && module >= 0) {
+            stateValue = readManagerInt(module, stateId);
+        }
+        int target;
+        if (stateId != null && stateValue >= 0) {
+            target = 0;
+            if (TOGGLE_TO_TWO.contains(cmdName) || cmdId == 1125122118) {
+                target = 2;
+            }
+            if ("ADAS_TJA_ICA_SWITCH_SET".equals(cmdName)) {
+                target++;
+            }
+            if ("SET_VOICE_CTRL_BACK_DOOR_SET".equals(cmdName) && target == 0) {
+                target = 3;
+            }
+            if ("OTA_LF_DOOR_LOCK".equals(cmdName)) {
+                target++;
+            }
+        } else {
+            target = fallback >= 0 ? fallback : 1024;
+        }
+        String result = setFeatureValue(cmdName, target);
+        if (result.startsWith("OK")) {
+            Log.i(TAG, "特性切换: " + cmdName + " -> " + target
+                    + " (state=" + stateValue + ")");
+            return "OK TOGGLE " + cmdName + "=" + target;
+        }
+        return result;
+    }
+
+    private static String stripSetSuffix(String name) {
+        if (name != null && name.endsWith("_SET")) {
+            return name.substring(0, name.length() - 4);
+        }
+        return name;
+    }
+
+    /**
      * 读取任意特性值（GETF）。不同特性归属不同设备模块，逐个尝试，返回首个有效值。
      */
     private static String getFeatureValue(String name) {
         if (autoManager == null || managerGetInt == null) {
             return "ERR NO_MANAGER";
         }
-        Integer id = featureIdAnywhere(name);
-        if (id == null) {
+        if (featureIdAnywhere(name) == null) {
             return "ERR NO_FEATURE";
         }
+        int value = readFeatureValue(name);
+        return value >= 0 ? "VAL " + name + "=" + value : "ERR READ_FAIL";
+    }
+
+    /** 只读特性，失败返回 -1；用于 GETF 与批量状态查询 */
+    private static int readFeatureValue(String name) {
+        Integer id = featureIdAnywhere(name);
+        if (id == null) {
+            return -1;
+        }
+        int primary = moduleForFeature(name);
+        if (primary >= 0) {
+            int value = readManagerInt(primary, id);
+            if (value >= 0) {
+                return value;
+            }
+        }
         for (int module : FEATURE_MODULES) {
+            if (module == primary) {
+                continue;
+            }
             int value = readManagerInt(module, id);
-            if (value != Integer.MIN_VALUE && value >= 0) {
-                Log.i(TAG, "特性读取: " + name + "=" + value + ", module=" + module);
-                return "VAL " + name + "=" + value;
+            if (value >= 0) {
+                return value;
             }
         }
         if (managerGetInt1 != null) {
@@ -746,14 +901,13 @@ public final class AcCoreServer {
                 Object result = managerGetInt1.invoke(autoManager, id);
                 int value = result instanceof Number ? ((Number) result).intValue() : -1;
                 if (value >= 0) {
-                    Log.i(TAG, "特性读取(自动路由): " + name + "=" + value);
-                    return "VAL " + name + "=" + value;
+                    return value;
                 }
             } catch (Throwable e) {
                 Log.d(TAG, "特性读取(自动路由)失败: " + name + ", " + e);
             }
         }
-        return "ERR READ_FAIL";
+        return -1;
     }
 
     /**
@@ -771,17 +925,36 @@ public final class AcCoreServer {
         ensureCallable();
         boolean success = false;
         int lastRet = Integer.MIN_VALUE;
-        for (int module : FEATURE_MODULES) {
+        int primary = moduleForFeature(name);
+        if (primary >= 0) {
             try {
-                Object result = managerSetInt.invoke(autoManager, module, id, value);
+                Object result = managerSetInt.invoke(autoManager, primary, id, value);
                 int ret = result instanceof Number ? ((Number) result).intValue() : Integer.MIN_VALUE;
                 lastRet = ret;
                 if (ret == 0) {
                     success = true;
-                    Log.i(TAG, "特性写入成功: " + name + "=" + value + ", module=" + module);
+                    Log.i(TAG, "特性写入成功: " + name + "=" + value + ", module=" + primary);
                 }
             } catch (Throwable e) {
-                Log.d(TAG, "特性写入失败: " + name + "=" + value + ", module=" + module + ", " + e);
+                Log.d(TAG, "特性写入失败: " + name + "=" + value + ", module=" + primary + ", " + e);
+            }
+        }
+        if (!success) {
+            for (int module : FEATURE_MODULES) {
+                if (module == primary) {
+                    continue;
+                }
+                try {
+                    Object result = managerSetInt.invoke(autoManager, module, id, value);
+                    int ret = result instanceof Number ? ((Number) result).intValue() : Integer.MIN_VALUE;
+                    lastRet = ret;
+                    if (ret == 0) {
+                        success = true;
+                        Log.i(TAG, "特性写入成功: " + name + "=" + value + ", module=" + module);
+                    }
+                } catch (Throwable e) {
+                    Log.d(TAG, "特性写入失败: " + name + "=" + value + ", module=" + module + ", " + e);
+                }
             }
         }
         if (!success && managerSetInt2 != null) {
@@ -818,6 +991,20 @@ public final class AcCoreServer {
      * area：1=左前 2=右前 3=左后 4=右后
      */
     private static String controlAllWindows(int[] values) {
+        // 与叁迪助手一致：优先用 BYDAutoManager.setIntArray 一次下发四个车窗
+        if (autoManager != null && managerSetIntArray != null) {
+            try {
+                ensureCallable();
+                Object result = managerSetIntArray.invoke(autoManager, 1001, WINDOW_FEATURE_IDS, values);
+                int ret = result instanceof Number ? ((Number) result).intValue() : 0;
+                Log.i(TAG, "一键车窗(Manager) " + Arrays.toString(values) + " -> " + ret);
+                if (ret >= 0) {
+                    return "OK WINDOWS";
+                }
+            } catch (Throwable e) {
+                Log.w(TAG, "一键车窗(Manager)失败: " + e);
+            }
+        }
         if (bodyworkClass == null || bodyworkDevice == null) {
             return "ERR NO_BODYWORK";
         }

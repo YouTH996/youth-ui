@@ -17,9 +17,9 @@ public final class CarCard {
         TOGGLE_PAIR,
         /** 全车窗：有窗未关则全关，否则全开 */
         TOGGLE_ALL_WINDOWS,
-        /** 读取状态特性，>0 关到 0，否则开到 100 */
+        /** 读取状态特性，>0 关到 0，否则开到 100（multiValues[0]=开, [1]=关） */
         TOGGLE_PERCENT,
-        /** 读取状态特性，>0 关到 0，否则开到 1 档 */
+        /** 读取状态特性，>1 关到 1，否则开到 2（multiValues[0]=开, [1]=关） */
         TOGGLE_LEVEL,
         /** 一次下发多个车窗数值（全开/全关/半开/通风） */
         MULTI,
@@ -31,8 +31,10 @@ public final class CarCard {
 
     public final String id;
     public final String label;
-    /** assets/webui/img/widget/ 下的图标文件名 */
+    /** assets/webui/img/widget/ 下的图标文件名（当前为关闭/未激活时显示的操作图标） */
     public final String icon;
+    /** 开启/激活状态下显示的操作图标（如开窗后显示“关闭车窗”） */
+    public String iconOn;
     public final Action action;
     /** 状态特性名，可为 null */
     public final String stateFeature;
@@ -48,10 +50,17 @@ public final class CarCard {
         this.id = id;
         this.label = label;
         this.icon = icon;
+        this.iconOn = icon;
         this.action = action;
         this.stateFeature = stateFeature;
         this.cmdFeature = cmdFeature;
         this.cmdValue = cmdValue;
         this.multiValues = multiValues;
+    }
+
+    /** 设置开启/激活状态下显示的操作图标 */
+    public CarCard onIcon(String iconOn) {
+        this.iconOn = iconOn;
+        return this;
     }
 }

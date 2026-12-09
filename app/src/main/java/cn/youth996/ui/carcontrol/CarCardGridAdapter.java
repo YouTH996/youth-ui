@@ -1,10 +1,13 @@
 package cn.youth996.ui.carcontrol;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +15,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.InputStream;
@@ -37,10 +41,13 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
     private final Context context;
     private final OnCardClickListener listener;
     private final List<CarCard> items = new ArrayList<>();
+    /** 激活状态图标使用主题高亮色，弥补部分卡片开/关图标几乎相同的问题 */
+    private final int activeTint;
 
     public CarCardGridAdapter(Context context, OnCardClickListener listener) {
         this.context = context;
         this.listener = listener;
+        this.activeTint = ContextCompat.getColor(context, R.color.dark_tech_accent);
     }
 
     public void submit(List<CarCard> cards) {
@@ -53,6 +60,7 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(context).inflate(R.layout.item_car_card, parent, false);
+        PressFeedback.attach(view);
         return new Holder(view);
     }
 
@@ -60,13 +68,30 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         CarCard card = items.get(position);
         holder.textLabel.setText(card.label);
-        Bitmap icon = loadIcon(card.icon);
+        String iconName = CarCardState.iconFor(card);
+        Bitmap icon = loadIcon(iconName);
         if (icon != null) {
             holder.imgIcon.setImageBitmap(icon);
             holder.imgIcon.setVisibility(View.VISIBLE);
         } else {
             holder.imgIcon.setImageDrawable(null);
             holder.imgIcon.setVisibility(View.INVISIBLE);
+        }
+        // 已开启的卡片用主题色高亮，状态变化更直观
+        if (CarCardState.isActive(card)) {
+            holder.imgIcon.setColorFilter(activeTint, PorterDuff.Mode.SRC_IN);
+        } else {
+            holder.imgIcon.clearColorFilter();
+        }
+        // 图标切换（打开/关闭）时做一次弹出动画，让状态变化可见
+        Object lastIcon = holder.imgIcon.getTag(R.id.img_car_card_icon);
+        if (!iconName.equals(lastIcon)) {
+            holder.imgIcon.setTag(R.id.img_car_card_icon, iconName);
+            holder.imgIcon.setScaleX(0.7f);
+            holder.imgIcon.setScaleY(0.7f);
+            holder.imgIcon.setAlpha(0.35f);
+            holder.imgIcon.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(200).start();
         }
         applyCardStyle(holder.itemView);
         holder.itemView.setOnClickListener(v -> {
@@ -95,6 +120,13 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
         itemView.setBackground(background);
         itemView.setClipToOutline(true);
         itemView.setElevation(CarCardStore.isShadowEnabled(context) ? 4 * density : 0f);
+        // 圆角水波纹，点击时叠加在卡片底色之上
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setCornerRadius(radius);
+        mask.setColor(Color.WHITE);
+        itemView.setForeground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(0x40, 0xFF, 0xFF, 0xFF)), null, mask));
     }
 
     private Bitmap loadIcon(String name) {

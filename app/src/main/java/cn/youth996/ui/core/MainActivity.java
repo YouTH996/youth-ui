@@ -25,6 +25,7 @@ import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.telephony.TelephonyManager;
 import android.util.Log;
@@ -65,6 +66,7 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import cn.youth996.ui.R;
@@ -72,7 +74,9 @@ import cn.youth996.ui.carcontrol.AcCoreBridge;
 import cn.youth996.ui.carcontrol.CarCard;
 import cn.youth996.ui.carcontrol.CarCardController;
 import cn.youth996.ui.carcontrol.CarCardGridAdapter;
+import cn.youth996.ui.carcontrol.CarCardState;
 import cn.youth996.ui.carcontrol.CarCardStore;
+import cn.youth996.ui.carcontrol.CarFeatureBridge;
 import cn.youth996.ui.carcontrol.CarSdkHelper;
 import cn.youth996.ui.manager.CardManager;
 import cn.youth996.ui.manager.MusicPlayerManager;
@@ -274,6 +278,10 @@ public class MainActivity extends AppCompatActivity {
     private static final long VEHICLE_POLL_INTERVAL_MS = 1000L;
     private boolean vehicleStatePolling = false;
     private Runnable vehicleStatePollRunnable;
+    /** 控车卡片状态（图标）上一次刷新时间，避免每秒都走一次批量查询 */
+    private long lastCardStateRefreshAt;
+    private boolean cardStateRefreshing;
+    private boolean cardStateRefreshPending;
 
     // ==================== 应用数据管理 ====================
     private Set<String> pinnedApps = new HashSet<>();
@@ -328,6 +336,8 @@ public class MainActivity extends AppCompatActivity {
 
         // 空调改为与千古桌面一致：app_process 特权服务内调用 BYD SDK
         AcCoreBridge.get().ensureStarted(this);
+        // 桌面卡片/快捷控制优先使用应用进程内的 BYDAutoManager，提前初始化
+        CarFeatureBridge.get().isAvailable(this);
         refreshAcStateFromCar();
 
         // 启动悬浮窗权限检查（参考BYD Launcher）
@@ -648,14 +658,17 @@ public class MainActivity extends AppCompatActivity {
         }
         applyTimeWidgetVisibility();
         applyCarCardLayout();
+        refreshCarCardStates(true);
     }
 
     private void onCarCardClicked(CarCard card) {
         // 打开后备箱属于高风险操作，先确认；关闭则直接执行
         if (card.action == CarCard.Action.TRUNK) {
+            // 状态回读必须走 accore：应用进程内通道缺少 BODYWORK 权限，读不到后备箱状态
             AcCoreBridge.get().getFeature(this, card.stateFeature,
                     (success, value, message) -> {
-                        boolean willOpen = !(success && value == 2);
+                        // 后备箱：0=关闭，1=打开
+                        boolean willOpen = !(success && value > 0);
                         if (willOpen) {
                             showTrunkConfirm(() -> performCarCard(card));
                         } else {
@@ -668,12 +681,114 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void performCarCard(CarCard card) {
+        Log.i("CarCard", "点击卡片: " + card.id + ", action=" + card.action);
         CarCardController.perform(this, card, (success, message) -> {
             if (!success) {
+                Log.w("CarCard", card.id + " 操作失败: " + message);
                 Toast.makeText(this, message != null ? message : "操作失败",
                         Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Log.i("CarCard", card.id + " 操作成功");
+            // 下发成功后控制器已按目标值更新图标，这里立即刷新显示
+            refreshCarCardUi();
+            if (handler != null) {
+                handler.postDelayed(() -> {
+                    refreshCarCardStates(true);
+                    refreshVehicleState();
+                }, 800);
             }
         });
+    }
+
+    /** 四扇车窗状态取最大值，用于全车窗卡片 */
+    private int maxWindowValue(Map<String, Integer> values) {
+        String[] windows = {
+                "BODYWORK_LEFT_FRONT_WINDOW", "BODYWORK_RIGHT_FRONT_WINDOW",
+                "BODYWORK_LEFT_REAR_WINDOW", "BODYWORK_RIGHT_REAR_WINDOW"
+        };
+        int max = -1;
+        for (String window : windows) {
+            Integer value = values.get(window);
+            if (value != null && value > max) {
+                max = value;
+            }
+        }
+        return max;
+    }
+
+    /** 控车卡片图标随开关状态切换（打开后显示关闭类操作图标） */
+    private void refreshCarCardUi() {
+        if (carCardAdapter != null) {
+            carCardAdapter.notifyDataSetChanged();
+        }
+        if (cardManager != null) {
+            cardManager.refreshQuickControls(vehicleDetailVisible);
+        }
+        applyCarCardLayout();
+    }
+
+    /** 批量回读卡片状态（限频），失败时保持当前图标 */
+    private void refreshCarCardStates(boolean force) {
+        long now = SystemClock.elapsedRealtime();
+        if (!force && now - lastCardStateRefreshAt < 2500L) {
+            return;
+        }
+        if (cardStateRefreshing) {
+            if (force) {
+                cardStateRefreshPending = true;
+            }
+            return;
+        }
+        List<CarCard> cards = CarCardStore.all();
+        List<String> features = new ArrayList<>();
+        for (CarCard card : cards) {
+            if (card.stateFeature == null) {
+                continue;
+            }
+            if (card.action == CarCard.Action.DOOR_LOCK
+                    || card.action == CarCard.Action.MULTI
+                    || card.action == CarCard.Action.FIXED) {
+                continue;
+            }
+            // 儿童锁状态特性不回读，图标按本地操作状态显示
+            if (card.id.startsWith("child_lock")) {
+                continue;
+            }
+            features.add(card.stateFeature);
+        }
+        if (features.isEmpty()) {
+            return;
+        }
+        cardStateRefreshing = true;
+        lastCardStateRefreshAt = now;
+        AcCoreBridge.get().getFeatures(this, features.toArray(new String[0]),
+                (success, values) -> {
+                    cardStateRefreshing = false;
+                    if (cardStateRefreshPending) {
+                        cardStateRefreshPending = false;
+                        refreshCarCardStates(true);
+                        return;
+                    }
+                    if (!success) {
+                        return;
+                    }
+                    int before = CarCardState.version();
+                    for (CarCard card : cards) {
+                        Integer value = values.get(card.stateFeature);
+                        if (value != null) {
+                            CarCardState.applyFeatureValue(card, value);
+                        }
+                    }
+                    // 全车窗任意一扇打开即显示“关闭车窗”
+                    int anyWindow = maxWindowValue(values);
+                    if (anyWindow >= 0) {
+                        CarCardState.setActive("window_all", anyWindow > 0);
+                    }
+                    if (CarCardState.version() != before) {
+                        refreshCarCardUi();
+                    }
+                });
     }
 
     private void showTrunkConfirm(Runnable onConfirm) {
@@ -3045,6 +3160,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     refreshSystemStatusIcons();
                     refreshVehicleState();
+                    refreshCarCardStates(false);
                     // 车门锁状态由 accore 接收车机推送事件后随 VEHICLE 一并返回
                     // 空调状态同样每秒回读，外部按键/车机自动调整也能同步
                     if (System.currentTimeMillis() >= acStateCooldownUntil) {
@@ -3057,6 +3173,7 @@ public class MainActivity extends AppCompatActivity {
             };
         }
         vehicleStatePolling = true;
+        refreshCarCardStates(true);
         handler.post(vehicleStatePollRunnable);
     }
 
@@ -3125,6 +3242,14 @@ public class MainActivity extends AppCompatActivity {
                         state.tpFr >= 0 ? state.tpFr / 100f : -1f,
                         state.tpRl >= 0 ? state.tpRl / 100f : -1f,
                         state.tpRr >= 0 ? state.tpRr / 100f : -1f);
+            }
+        }
+        // 主驾锁图标：已锁车时显示“解锁”操作，未锁车时显示“上锁”操作
+        if (state.lock >= 0) {
+            int before = CarCardState.version();
+            CarCardState.setDoorLocked(state.lock == 1);
+            if (CarCardState.version() != before) {
+                refreshCarCardUi();
             }
         }
     }
