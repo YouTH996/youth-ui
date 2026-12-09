@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 车机从后台拉起音乐 App 通常需要“允许出现在其他应用上”，否则可能被后台启动限制拦截 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Android 11+ 包可见性：需要探测目标音乐 App 是否安装 -->
+    <queries>
+        <package android:name="com.tencent.qqmusic" />
+        <package android:name="com.tencent.qqmusiccar" />
+        <package android:name="com.luna.music.car" />
+        <package android:name="com.luna.music" />
+    </queries>
+
+    <application
+        android:name=".BridgeApp"
+        android:allowBackup="false"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 注册给小迪的控制服务（仅用于占位，实际播放由目标音乐 App 负责） -->
+        <service
+            android:name=".BridgeMediaService"
+            android:exported="true" />
+
+        <!-- 小迪第三方音乐协议：点歌 / 播放指令广播 -->
+        <receiver
+            android:name=".VoiceReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.byd.action.AUTOVOICE_SEARCH" />
+                <action android:name="com.byd.action.AUTOVOICE_SEARCH_PLUS" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_RANDOM" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_FAVORITE" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_LATELY" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_DOWNLOAD" />
+                <action android:name="com.byd.action.AUTOVOICE_RECOMMEND" />
+                <action android:name="com.byd.action.AUTOVOICE_JUMP_TO" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

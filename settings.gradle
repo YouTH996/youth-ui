@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 rootProject.name = "YouthUI"
 include ':app'
 include ':sender'
+include ':voicebridge'

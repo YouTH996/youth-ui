@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1419"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="32dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="语音音乐桥接"
+            android:textColor="#E6EDF3"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:lineSpacingExtra="4dp"
+            android:text="把小迪的语音点歌转发给指定的音乐 App。\n安装后请在“你好小迪 → 音乐”里选择本应用（显示为“语音音乐桥接”）。"
+            android:textColor="#8B98A5"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:text="目标音乐 App"
+            android:textColor="#33C3F0"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/radio_group_target"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/radio_auto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="8dp"
+                android:text="自动（优先 QQ 音乐）"
+                android:textColor="#E6EDF3"
+                android:textSize="16sp" />
+
+            <RadioButton
+                android:id="@+id/radio_qq"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="8dp"
+                android:text="QQ 音乐"
+                android:textColor="#E6EDF3"
+                android:textSize="16sp" />
+
+            <RadioButton
+                android:id="@+id/radio_qishui"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="8dp"
+                android:text="汽水音乐"
+                android:textColor="#E6EDF3"
+                android:textSize="16sp" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/text_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:lineSpacingExtra="4dp"
+            android:textColor="#8B98A5"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="授权后台弹出界面" />
+
+        <Button
+            android:id="@+id/btn_register"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="重新注册到小迪" />
+
+        <Button
+            android:id="@+id/btn_test"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="测试点歌（周杰伦 晴天）" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:lineSpacingExtra="4dp"
+            android:text="说明\n· 本应用借用了网易云车机版的包名（com.netease.cloudmusic.iot）才能进入小迪白名单，因此安装前必须先卸载官方网易云车机版，之后也不要再装回。\n· 汽水音乐暂不支持预填关键词，语音点歌会打开搜索页并提示手动输入。\n· 语音“下一首 / 暂停 / 继续”仍由目标 App 自己的媒体会话接收，不受本应用影响。"
+            android:textColor="#5F6B7A"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>
