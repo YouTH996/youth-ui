@@ -443,6 +443,7 @@ public final class PipDisplayManager {
         ImageView icon = card.findViewById(R.id.pip_card_icon);
         TextView close = card.findViewById(R.id.pip_card_close);
         View header = card.findViewById(R.id.pip_card_header);
+        View dragHandle = card.findViewById(R.id.pip_card_drag_handle);
         View resize = card.findViewById(R.id.pip_card_resize);
         TextureView textureView = card.findViewById(R.id.pip_card_texture);
 
@@ -470,7 +471,9 @@ public final class PipDisplayManager {
         session.textureView = textureView;
 
         close.setOnClickListener(v -> hide(session.packageName));
-        setupDrag(session, header);
+        // 仅顶部的三点手柄负责拖动窗口；标题条其余区域不拦截触摸，
+        // 否则应用画面顶部（如地图返回/搜索栏）会被标题条吞掉无法点击
+        setupDrag(session, dragHandle);
         setupResize(session, resize);
         textureView.setOnTouchListener((v, event) -> {
             forwardTouch(session, event);

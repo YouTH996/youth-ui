@@ -2273,7 +2273,10 @@ public class MainActivity extends AppCompatActivity {
         });
         
         desktopContainer.setOnTouchListener((v, event) -> {
-            return gestureDetector.onTouchEvent(event);
+            // 必须先消费 ACTION_DOWN，否则父容器不会把后续 MOVE/UP 继续派发过来，
+            // GestureDetector 收不到完整手势，onFling 永远不会触发（滑动切换壁纸失效）
+            gestureDetector.onTouchEvent(event);
+            return true;
         });
     }
     
