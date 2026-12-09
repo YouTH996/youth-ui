@@ -163,7 +163,7 @@ public class FloatingWindowManager {
      * 用于设置页"重置"和预览初始值。
      */
     public static MapCustomize getDefaultCustomize(Context context) {
-        return new MapCustomize(true, 20, 10, 906, 520, 16);
+        return new MapCustomize(true, 40, 10, 906, 520, 16);
     }
 
     /** 读取悬浮地图窗口自定义值（未启用时返回默认值快照但 enabled=false） */
