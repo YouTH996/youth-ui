@@ -207,6 +207,12 @@ public final class AcCoreBridge {
     private AcCoreBridge() {
     }
 
+    /** 最近一次轮询到的空调状态；尚无数据时返回 null */
+    public AcState getLastState() {
+        AcState state = lastState;
+        return state != null ? state.copy() : null;
+    }
+
     /**
      * 提前部署并启动核心服务（应用启动时调用，避免首次点按钮等待）
      */

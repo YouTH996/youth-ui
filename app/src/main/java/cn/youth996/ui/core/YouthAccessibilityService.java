@@ -6,6 +6,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.List;
 
@@ -108,6 +109,7 @@ public class YouthAccessibilityService extends AccessibilityService {
             info.flags = AccessibilityServiceInfo.DEFAULT |
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
                     AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS |
                     AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE |
                     AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
             info.notificationTimeout = 100;
@@ -160,9 +162,14 @@ public class YouthAccessibilityService extends AccessibilityService {
     @Override
     public boolean onKeyEvent(KeyEvent event) {
         if (event != null) {
-            Log.v(TAG, "【无障碍服务】按键事件: keyCode=" + event.getKeyCode() +
-                      ", action=" + event.getAction() +
-                      ", eventTime=" + event.getEventTime());
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && (SteeringKeyAssistant.isAcModeEnabled(this)
+                        || SteeringKeyAssistant.isAvcModeEnabled(this))) {
+                Log.i(TAG, "【方控按键】" + KeyEvent.keyCodeToString(event.getKeyCode())
+                        + ", 前台=" + (steeringKeyAssistant == null
+                            ? "null" : steeringKeyAssistant.getForegroundPackage())
+                        + ", 活动窗口=" + getActiveWindowPackage());
+            }
             if (steeringKeyAssistant != null && steeringKeyAssistant.handleKeyEvent(event)) {
                 return true;
             }
@@ -514,27 +521,104 @@ public class YouthAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    /**
+     * 在所有无障碍窗口中按 ViewID 查找并点击。
+     *
+     * 全景影像等系统浮层窗口通常不会触发 TYPE_WINDOW_STATE_CHANGED，
+     * 仅靠前台包名判断会漏掉，因此这里直接遍历窗口列表。
+     */
     public boolean clickButtonWithId(String viewId) {
-        Log.d(TAG, "═══════════════════════════════════════════════════════════");
-        Log.d(TAG, "【按ID点击】搜索目标ViewID: \"" + viewId + "\"");
-
-        AccessibilityNodeInfo rootNode = getRootInActiveWindow();
-        if (rootNode == null) {
-            Log.e(TAG, "【按ID点击】✗ 失败 - 根窗口节点为空");
-            return false;
+        List<AccessibilityWindowInfo> windows = null;
+        try {
+            windows = getWindows();
+        } catch (Throwable e) {
+            Log.w(TAG, "【按ID点击】获取窗口列表失败: " + e.getMessage());
+        }
+        if (windows != null) {
+            for (AccessibilityWindowInfo window : windows) {
+                if (window == null) {
+                    continue;
+                }
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null) {
+                    continue;
+                }
+                try {
+                    if (clickNodeByViewId(root, viewId)) {
+                        Log.i(TAG, "【按ID点击】✓ 在窗口 " + root.getPackageName()
+                                + " 中点击了 \"" + viewId + "\"");
+                        return true;
+                    }
+                } finally {
+                    root.recycle();
+                }
+            }
         }
 
+        // 兜底：窗口列表不可用时仍尝试活动窗口
+        AccessibilityNodeInfo rootNode = getRootInActiveWindow();
+        if (rootNode == null) {
+            Log.w(TAG, "【按ID点击】✗ 未找到 \"" + viewId + "\"（无可用窗口）");
+            return false;
+        }
         try {
             boolean found = clickNodeByViewId(rootNode, viewId);
             if (found) {
-                Log.i(TAG, "【按ID点击】✓ 成功 - 找到并点击了ID为 \"" + viewId + "\" 的节点");
+                Log.i(TAG, "【按ID点击】✓ 在活动窗口点击了 \"" + viewId + "\"");
             } else {
-                Log.w(TAG, "【按ID点击】✗ 失败 - 未找到ID为 \"" + viewId + "\" 的节点");
+                Log.w(TAG, "【按ID点击】✗ 未找到 \"" + viewId + "\"");
             }
             return found;
         } finally {
             rootNode.recycle();
-            Log.d(TAG, "═══════════════════════════════════════════════════════════");
+        }
+    }
+
+    /** 当前是否存在指定包名前缀的可见窗口 */
+    public boolean isWindowVisible(String packagePrefix) {
+        if (packagePrefix == null) {
+            return false;
+        }
+        List<AccessibilityWindowInfo> windows = null;
+        try {
+            windows = getWindows();
+        } catch (Throwable e) {
+            Log.w(TAG, "【窗口检测】获取窗口列表失败: " + e.getMessage());
+        }
+        if (windows != null) {
+            for (AccessibilityWindowInfo window : windows) {
+                if (window == null) {
+                    continue;
+                }
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null) {
+                    continue;
+                }
+                try {
+                    CharSequence pkg = root.getPackageName();
+                    if (pkg != null && pkg.toString().startsWith(packagePrefix)) {
+                        return true;
+                    }
+                } finally {
+                    root.recycle();
+                }
+            }
+        }
+        String active = getActiveWindowPackage();
+        return active != null && active.startsWith(packagePrefix);
+    }
+
+    /** 当前活动窗口的包名，失败返回 null */
+    public String getActiveWindowPackage() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            return null;
+        }
+        try {
+            CharSequence pkg = root.getPackageName();
+            return pkg == null ? null : pkg.toString();
+        } finally {
+            root.recycle();
         }
     }
 
