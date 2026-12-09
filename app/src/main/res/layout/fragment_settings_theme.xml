@@ -261,6 +261,72 @@
                 android:background="@color/settings_divider"
                 android:layout_marginVertical="16dp" />
 
+            <!-- 轮播模式：仅静态 / 仅动态 / 组合轮播 -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="轮播模式"
+                android:textSize="16sp"
+                android:textColor="@color/dark_tech_text"
+                android:textStyle="bold"
+                android:paddingBottom="12dp" />
+
+            <RadioGroup
+                android:id="@+id/radio_group_rotate_mode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/radio_rotate_static"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="仅静态"
+                    android:textSize="15sp"
+                    android:textColor="@color/theme_mode_text"
+                    android:button="@null"
+                    android:background="@drawable/radio_button_selector_dark"
+                    android:gravity="center"
+                    android:padding="10dp"
+                    android:layout_marginEnd="4dp" />
+
+                <RadioButton
+                    android:id="@+id/radio_rotate_dynamic"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="仅动态"
+                    android:textSize="15sp"
+                    android:textColor="@color/theme_mode_text"
+                    android:button="@null"
+                    android:background="@drawable/radio_button_selector_dark"
+                    android:gravity="center"
+                    android:padding="10dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp" />
+
+                <RadioButton
+                    android:id="@+id/radio_rotate_mixed"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="组合轮播"
+                    android:textSize="15sp"
+                    android:textColor="@color/theme_mode_text"
+                    android:button="@null"
+                    android:background="@drawable/radio_button_selector_dark"
+                    android:gravity="center"
+                    android:padding="10dp"
+                    android:layout_marginStart="4dp" />
+            </RadioGroup>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/settings_divider"
+                android:layout_marginVertical="16dp" />
+
             <!-- 自动轮播（单位：秒，0 表示关闭） -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -283,6 +349,33 @@
                 <include
                     android:id="@+id/stepper_wallpaper_rotate"
                     layout="@layout/layout_map_custom_stepper" />
+            </LinearLayout>
+
+            <!-- 滑动桌面空白处切换壁纸 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/settings_card_row_bg"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:layout_marginTop="10dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="滑动桌面空白处切换壁纸"
+                    android:textSize="16sp"
+                    android:textColor="@color/dark_tech_text" />
+
+                <Switch
+                    android:id="@+id/switch_wallpaper_swipe"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:thumbTint="@color/switch_thumb_tint"
+                    android:trackTint="@color/switch_track_tint" />
             </LinearLayout>
 
         </LinearLayout>

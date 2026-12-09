@@ -23,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -54,6 +55,11 @@ public class SettingsThemeFragment extends Fragment {
     private RadioButton radioLight;
     private RadioButton radioAuto;
     private RadioButton radioDark;
+    private RadioGroup radioGroupRotateMode;
+    private RadioButton radioRotateStatic;
+    private RadioButton radioRotateDynamic;
+    private RadioButton radioRotateMixed;
+    private Switch switchWallpaperSwipe;
     private LinearLayout stepperWallpaperRotate;
     private SeekBar seekbarSurfaceAlpha;
     private TextView textSurfaceAlpha;
@@ -71,6 +77,8 @@ public class SettingsThemeFragment extends Fragment {
     private WallpaperAdapter adapter;
     /** 已添加到壁纸列表的本地壁纸 */
     private List<Uri> customWallpapers = new ArrayList<>();
+    /** 已添加到壁纸列表的动态壁纸（视频/GIF） */
+    private List<Uri> dynamicWallpapers = new ArrayList<>();
 
     private final ActivityResultLauncher<Intent> galleryLauncher =
         registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -99,6 +107,7 @@ public class SettingsThemeFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
 
         customWallpapers = getThemeManager().getCustomWallpapers();
+        dynamicWallpapers = getThemeManager().getDynamicWallpapers();
         initViews(view);
         setupWallpaperList();
         loadSettings();
@@ -120,6 +129,11 @@ public class SettingsThemeFragment extends Fragment {
         radioLight = view.findViewById(R.id.radio_light);
         radioAuto = view.findViewById(R.id.radio_auto);
         radioDark = view.findViewById(R.id.radio_dark);
+        radioGroupRotateMode = view.findViewById(R.id.radio_group_rotate_mode);
+        radioRotateStatic = view.findViewById(R.id.radio_rotate_static);
+        radioRotateDynamic = view.findViewById(R.id.radio_rotate_dynamic);
+        radioRotateMixed = view.findViewById(R.id.radio_rotate_mixed);
+        switchWallpaperSwipe = view.findViewById(R.id.switch_wallpaper_swipe);
         stepperWallpaperRotate = view.findViewById(R.id.stepper_wallpaper_rotate);
         seekbarSurfaceAlpha = view.findViewById(R.id.seekbar_surface_alpha);
         textSurfaceAlpha = view.findViewById(R.id.text_surface_alpha);
@@ -158,6 +172,23 @@ public class SettingsThemeFragment extends Fragment {
 
         rotateSeconds[0] = getThemeManager().getWallpaperRotateSeconds();
 
+        // 轮播模式回显
+        if (radioRotateStatic != null && radioRotateDynamic != null && radioRotateMixed != null) {
+            int rotateMode = getThemeManager().getWallpaperRotateMode();
+            if (rotateMode == ThemeManager.RotateMode.STATIC_ONLY) {
+                radioRotateStatic.setChecked(true);
+            } else if (rotateMode == ThemeManager.RotateMode.DYNAMIC_ONLY) {
+                radioRotateDynamic.setChecked(true);
+            } else {
+                radioRotateMixed.setChecked(true);
+            }
+        }
+
+        // 滑动桌面空白处切换壁纸开关回显
+        if (switchWallpaperSwipe != null) {
+            switchWallpaperSwipe.setChecked(getThemeManager().isWallpaperSwipeEnabled());
+        }
+
         int surfaceAlpha = SurfaceAppearance.getAlphaPercent(requireContext());
         if (seekbarSurfaceAlpha != null) {
             seekbarSurfaceAlpha.setProgress(surfaceAlpha);
@@ -189,6 +220,29 @@ public class SettingsThemeFragment extends Fragment {
                     getActivity().recreate();
                 }
             });
+        }
+
+        if (radioGroupRotateMode != null) {
+            radioGroupRotateMode.setOnCheckedChangeListener((group, checkedId) -> {
+                int mode;
+                if (checkedId == R.id.radio_rotate_static) {
+                    mode = ThemeManager.RotateMode.STATIC_ONLY;
+                } else if (checkedId == R.id.radio_rotate_dynamic) {
+                    mode = ThemeManager.RotateMode.DYNAMIC_ONLY;
+                } else {
+                    mode = ThemeManager.RotateMode.MIXED;
+                }
+                getThemeManager().setWallpaperRotateMode(mode);
+                // 让桌面按新模式重新计时
+                if (getActivity() instanceof cn.youth996.ui.core.MainActivity) {
+                    ((cn.youth996.ui.core.MainActivity) getActivity()).scheduleWallpaperRotation();
+                }
+            });
+        }
+
+        if (switchWallpaperSwipe != null) {
+            switchWallpaperSwipe.setOnCheckedChangeListener((buttonView, isChecked) ->
+                    getThemeManager().setWallpaperSwipeEnabled(isChecked));
         }
 
         if (seekbarSurfaceAlpha != null) {
@@ -506,6 +560,12 @@ public class SettingsThemeFragment extends Fragment {
                     return;
                 }
                 getThemeManager().setDynamicWallpaper(localUri);
+                // 动态壁纸同样加入壁纸列表，列表里可以点击切换或长按删除
+                getThemeManager().addDynamicWallpaper(localUri);
+                dynamicWallpapers = getThemeManager().getDynamicWallpapers();
+                if (adapter != null) {
+                    adapter.notifyDataSetChanged();
+                }
                 ThemeManager.notifyWallpaperChanged(requireContext());
                 updateWallpaperPreview();
                 Toast.makeText(requireContext(), "动态壁纸已应用", Toast.LENGTH_SHORT).show();
@@ -566,6 +626,37 @@ public class SettingsThemeFragment extends Fragment {
                 .show();
     }
 
+    /** 应用列表中的动态壁纸 */
+    private void applyDynamicWallpaper(Uri uri) {
+        getThemeManager().setDynamicWallpaper(uri);
+        ThemeManager.notifyWallpaperChanged(requireContext());
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        updateWallpaperPreview();
+        Toast.makeText(requireContext(), "动态壁纸已切换", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 长按动态壁纸：确认后从列表和本地目录中删除 */
+    private void showDeleteDynamicWallpaperDialog(Uri uri) {
+        new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                .setMessage("删除这个动态壁纸？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (dialog, which) -> {
+                    boolean wasCurrent = getThemeManager().removeDynamicWallpaper(uri);
+                    dynamicWallpapers = getThemeManager().getDynamicWallpapers();
+                    if (wasCurrent) {
+                        ThemeManager.notifyWallpaperChanged(requireContext());
+                    }
+                    if (adapter != null) {
+                        adapter.notifyDataSetChanged();
+                    }
+                    updateWallpaperPreview();
+                    Toast.makeText(requireContext(), "动态壁纸已删除", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
     /** 应用列表中的本地壁纸 */
     private void applyCustomWallpaper(Uri uri) {
         getThemeManager().clearDynamicWallpaper();
@@ -593,7 +684,8 @@ public class SettingsThemeFragment extends Fragment {
             source = ThemeManager.getBuiltInWallpaperUri(getThemeManager().getWallpaperIndex());
         }
 
-        Glide.with(this).load(source).centerCrop().into(imgCurrentWallpaper);
+        // frame() 让视频壁纸取首帧作为预览图，图片/GIF 会忽略该选项
+        Glide.with(this).load(source).frame(1_000_000L).centerCrop().into(imgCurrentWallpaper);
     }
 
     private int dp(int value) {
@@ -601,6 +693,11 @@ public class SettingsThemeFragment extends Fragment {
     }
 
     private class WallpaperAdapter extends RecyclerView.Adapter<WallpaperAdapter.Holder> {
+
+        /** 标签底色：静态壁纸 */
+        private static final int TAG_BG_STATIC = 0x99000000;
+        /** 标签底色：动态壁纸（强调色） */
+        private static final int TAG_BG_DYNAMIC = 0xCC1E88E5;
 
         @NonNull
         @Override
@@ -629,16 +726,33 @@ public class SettingsThemeFragment extends Fragment {
             check.setLayoutParams(checkParams);
             check.setImageResource(R.drawable.ic_check_circle);
 
+            // 左下角"静态 / 动态"标签
+            TextView tag = new TextView(context);
+            FrameLayout.LayoutParams tagParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+            tagParams.setMargins(dp(5), 0, 0, dp(5));
+            tag.setLayoutParams(tagParams);
+            tag.setTextSize(10);
+            tag.setTextColor(0xFFFFFFFF);
+            tag.setPadding(dp(5), dp(1), dp(5), dp(1));
+            setTagBackground(tag, TAG_BG_STATIC);
+
             container.addView(image);
             container.addView(check);
+            container.addView(tag);
 
-            return new Holder(container, image, check);
+            return new Holder(container, image, check, tag);
         }
 
         @Override
         public void onBindViewHolder(@NonNull Holder holder, int position) {
             int builtInCount = ThemeManager.BUILT_IN_WALLPAPERS.length;
-            int addPosition = builtInCount + customWallpapers.size();
+            int customCount = customWallpapers.size();
+            int dynamicCount = dynamicWallpapers.size();
+            int customStart = builtInCount;
+            int dynamicStart = customStart + customCount;
+            int addPosition = dynamicStart + dynamicCount;
 
             // 末尾的"添加本地壁纸"卡片
             if (position == addPosition) {
@@ -647,6 +761,7 @@ public class SettingsThemeFragment extends Fragment {
                 holder.image.setScaleType(ImageView.ScaleType.CENTER);
                 holder.image.setImageResource(R.drawable.ic_wallpaper_add);
                 holder.check.setVisibility(View.GONE);
+                holder.tag.setVisibility(View.GONE);
                 holder.container.setOnLongClickListener(null);
                 holder.container.setOnClickListener(v ->
                     launchDocumentPicker(galleryLauncher, "image/*"));
@@ -655,16 +770,19 @@ public class SettingsThemeFragment extends Fragment {
 
             holder.image.setPadding(0, 0, 0, 0);
             holder.image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            holder.tag.setVisibility(View.VISIBLE);
 
             if (position < builtInCount) {
-                // 内置壁纸
+                // 内置壁纸（静态）
                 Glide.with(SettingsThemeFragment.this)
                     .load(ThemeManager.getBuiltInWallpaperUri(position))
                     .override(dp(120), dp(68))
                     .centerCrop()
                     .into(holder.image);
 
-                boolean selected = getThemeManager().getWallpaperUri() == null
+                bindStaticTag(holder.tag);
+                boolean selected = getThemeManager().getDynamicWallpaper() == null
+                    && getThemeManager().getWallpaperUri() == null
                     && getThemeManager().getWallpaperIndex() == position;
                 holder.check.setVisibility(selected ? View.VISIBLE : View.GONE);
                 holder.container.setOnLongClickListener(null);
@@ -677,9 +795,9 @@ public class SettingsThemeFragment extends Fragment {
                         notifyDataSetChanged();
                     }
                 });
-            } else {
-                // 本地添加的壁纸
-                int customIndex = position - builtInCount;
+            } else if (position < dynamicStart) {
+                // 本地添加的静态壁纸
+                int customIndex = position - customStart;
                 if (customIndex < 0 || customIndex >= customWallpapers.size()) {
                     return;
                 }
@@ -690,7 +808,9 @@ public class SettingsThemeFragment extends Fragment {
                     .centerCrop()
                     .into(holder.image);
 
-                boolean selected = uri.equals(getThemeManager().getWallpaperUri());
+                bindStaticTag(holder.tag);
+                boolean selected = getThemeManager().getDynamicWallpaper() == null
+                    && uri.equals(getThemeManager().getWallpaperUri());
                 holder.check.setVisibility(selected ? View.VISIBLE : View.GONE);
                 holder.container.setOnClickListener(v -> applyCustomWallpaper(uri));
                 // 长按删除本地壁纸
@@ -698,25 +818,70 @@ public class SettingsThemeFragment extends Fragment {
                     showDeleteWallpaperDialog(uri);
                     return true;
                 });
+            } else {
+                // 动态壁纸（视频 / GIF）
+                int dynamicIndex = position - dynamicStart;
+                if (dynamicIndex < 0 || dynamicIndex >= dynamicWallpapers.size()) {
+                    return;
+                }
+                final Uri uri = dynamicWallpapers.get(dynamicIndex);
+                Glide.with(SettingsThemeFragment.this)
+                    .load(uri)
+                    .frame(1_000_000L)
+                    .override(dp(120), dp(68))
+                    .centerCrop()
+                    .into(holder.image);
+
+                bindDynamicTag(holder.tag);
+                boolean selected = uri.equals(getThemeManager().getDynamicWallpaper());
+                holder.check.setVisibility(selected ? View.VISIBLE : View.GONE);
+                holder.container.setOnClickListener(v -> applyDynamicWallpaper(uri));
+                // 长按删除动态壁纸
+                holder.container.setOnLongClickListener(v -> {
+                    showDeleteDynamicWallpaperDialog(uri);
+                    return true;
+                });
             }
+        }
+
+        /** 统一设置标签圆角背景 */
+        private void setTagBackground(TextView tag, int color) {
+            android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(dp(4));
+            bg.setColor(color);
+            tag.setBackground(bg);
+        }
+
+        private void bindStaticTag(TextView tag) {
+            tag.setText("静态");
+            setTagBackground(tag, TAG_BG_STATIC);
+        }
+
+        private void bindDynamicTag(TextView tag) {
+            tag.setText("动态");
+            setTagBackground(tag, TAG_BG_DYNAMIC);
         }
 
         @Override
         public int getItemCount() {
-            // 内置壁纸 + 本地壁纸 + 末尾添加入口
-            return ThemeManager.BUILT_IN_WALLPAPERS.length + customWallpapers.size() + 1;
+            // 内置壁纸 + 本地静态壁纸 + 动态壁纸 + 末尾添加入口
+            return ThemeManager.BUILT_IN_WALLPAPERS.length
+                + customWallpapers.size() + dynamicWallpapers.size() + 1;
         }
 
         class Holder extends RecyclerView.ViewHolder {
             final FrameLayout container;
             final ImageView image;
             final ImageView check;
+            final TextView tag;
 
-            Holder(FrameLayout container, ImageView image, ImageView check) {
+            Holder(FrameLayout container, ImageView image, ImageView check, TextView tag) {
                 super(container);
                 this.container = container;
                 this.image = image;
                 this.check = check;
+                this.tag = tag;
             }
         }
     }

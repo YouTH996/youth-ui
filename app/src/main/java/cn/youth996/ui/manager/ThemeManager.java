@@ -56,6 +56,15 @@ public class ThemeManager {
     /** 动态壁纸URI键 - 存储视频/GIF 动态壁纸（优先于静态壁纸显示） */
     private static final String KEY_DYNAMIC_WALLPAPER = "dynamic_wallpaper_uri";
 
+    /** 动态壁纸列表键 - 存储已添加到壁纸列表的动态壁纸URI（换行分隔） */
+    private static final String KEY_DYNAMIC_WALLPAPERS = "dynamic_wallpapers";
+
+    /** 壁纸轮播模式键 - 取值见 {@link RotateMode} */
+    private static final String KEY_WALLPAPER_ROTATE_MODE = "wallpaper_rotate_mode";
+
+    /** 滑动桌面空白处切换壁纸开关 */
+    private static final String KEY_WALLPAPER_SWIPE_SWITCH = "wallpaper_swipe_switch";
+
     /** 已使用过的 Bing 壁纸地址键 - 轮换使用，避免每次都是同一张 */
     private static final String KEY_BING_USED_URLS = "bing_used_urls";
 
@@ -224,14 +233,7 @@ public class ThemeManager {
         saveCustomWallpapers(list);
 
         // 删除导入时复制到壁纸目录的本地副本
-        if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
-            File file = new File(uri.getPath());
-            File parent = file.getParentFile();
-            if (parent != null && "wallpapers".equals(parent.getName()) && file.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                file.delete();
-            }
-        }
+        deleteWallpaperFile(uri);
 
         boolean wasCurrent = uri.equals(getWallpaperUri());
         if (wasCurrent) {
@@ -239,6 +241,19 @@ public class ThemeManager {
             setWallpaperIndex(0);
         }
         return wasCurrent;
+    }
+
+    /** 删除壁纸目录下的本地副本文件（仅限 Pictures/wallpapers 目录，避免误删其它文件） */
+    private static void deleteWallpaperFile(Uri uri) {
+        if (uri == null || !"file".equals(uri.getScheme()) || uri.getPath() == null) {
+            return;
+        }
+        File file = new File(uri.getPath());
+        File parent = file.getParentFile();
+        if (parent != null && "wallpapers".equals(parent.getName()) && file.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        }
     }
 
     /** 保存本地壁纸列表 */
@@ -350,6 +365,88 @@ public class ThemeManager {
         return Uri.parse(raw);
     }
 
+    /**
+     * 获取已添加到壁纸列表的动态壁纸（视频/GIF）
+     *
+     * 兼容旧版本：早期只保存当前动态壁纸、没有列表记录，
+     * 读取时把当前动态壁纸补进列表，保证导入过的动态壁纸能在列表里显示。
+     *
+     * @return 动态壁纸URI列表（按添加顺序）
+     */
+    public List<Uri> getDynamicWallpapers() {
+        List<Uri> list = new ArrayList<>();
+        String raw = prefs.getString(KEY_DYNAMIC_WALLPAPERS, null);
+        if (raw != null && !raw.isEmpty()) {
+            for (String item : raw.split("\n")) {
+                if (!item.isEmpty()) {
+                    list.add(Uri.parse(item));
+                }
+            }
+        }
+        Uri current = getDynamicWallpaper();
+        if (current != null && !list.contains(current)) {
+            list.add(current);
+            saveDynamicWallpapers(list);
+        }
+        return list;
+    }
+
+    /**
+     * 添加动态壁纸到壁纸列表（自动去重）
+     *
+     * @param uri 本地动态壁纸URI
+     * @return true 表示新增成功，false 表示已存在或参数为空
+     */
+    public boolean addDynamicWallpaper(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        List<Uri> list = getDynamicWallpapers();
+        if (list.contains(uri)) {
+            return false;
+        }
+        list.add(uri);
+        saveDynamicWallpapers(list);
+        return true;
+    }
+
+    /**
+     * 从壁纸列表中删除一张动态壁纸，同时删除本地副本文件；
+     * 如果删除的是当前正在使用的动态壁纸，则清除动态壁纸标记（回退到静态壁纸）。
+     *
+     * @param uri 动态壁纸URI
+     * @return true 表示删除成功
+     */
+    public boolean removeDynamicWallpaper(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        List<Uri> list = getDynamicWallpapers();
+        if (!list.remove(uri)) {
+            return false;
+        }
+        saveDynamicWallpapers(list);
+        deleteWallpaperFile(uri);
+
+        boolean wasCurrent = uri.equals(getDynamicWallpaper());
+        if (wasCurrent) {
+            prefs.edit().remove(KEY_DYNAMIC_WALLPAPER).apply();
+        }
+        return wasCurrent;
+    }
+
+    /** 保存动态壁纸列表 */
+    private void saveDynamicWallpapers(List<Uri> list) {
+        StringBuilder sb = new StringBuilder();
+        for (Uri item : list) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(item.toString());
+        }
+        prefs.edit().putString(KEY_DYNAMIC_WALLPAPERS, sb.toString()).apply();
+    }
+
     /** 设置动态壁纸（视频/GIF） */
     public void setDynamicWallpaper(Uri uri) {
         if (uri == null) {
@@ -359,18 +456,39 @@ public class ThemeManager {
         prefs.edit().putString(KEY_DYNAMIC_WALLPAPER, uri.toString()).apply();
     }
 
-    /** 清除动态壁纸，同时删除本地副本文件 */
+    /**
+     * 清除当前动态壁纸标记（切回静态壁纸时调用）。
+     * 注意：只清除"当前使用"标记，不删除本地文件，动态壁纸仍保留在列表中。
+     */
     public void clearDynamicWallpaper() {
-        Uri current = getDynamicWallpaper();
         prefs.edit().remove(KEY_DYNAMIC_WALLPAPER).apply();
-        if (current != null && "file".equals(current.getScheme()) && current.getPath() != null) {
-            File file = new File(current.getPath());
-            File parent = file.getParentFile();
-            if (parent != null && "wallpapers".equals(parent.getName()) && file.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                file.delete();
-            }
+    }
+
+    /** 获取壁纸轮播模式，见 {@link RotateMode} */
+    public int getWallpaperRotateMode() {
+        int mode = prefs.getInt(KEY_WALLPAPER_ROTATE_MODE, RotateMode.MIXED);
+        if (mode < RotateMode.STATIC_ONLY || mode > RotateMode.MIXED) {
+            mode = RotateMode.MIXED;
         }
+        return mode;
+    }
+
+    /** 设置壁纸轮播模式 */
+    public void setWallpaperRotateMode(int mode) {
+        if (mode < RotateMode.STATIC_ONLY || mode > RotateMode.MIXED) {
+            mode = RotateMode.MIXED;
+        }
+        prefs.edit().putInt(KEY_WALLPAPER_ROTATE_MODE, mode).apply();
+    }
+
+    /** 是否允许滑动桌面空白处切换壁纸（默认开启） */
+    public boolean isWallpaperSwipeEnabled() {
+        return prefs.getBoolean(KEY_WALLPAPER_SWIPE_SWITCH, true);
+    }
+
+    /** 设置是否允许滑动桌面空白处切换壁纸 */
+    public void setWallpaperSwipeEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_WALLPAPER_SWIPE_SWITCH, enabled).apply();
     }
 
     /** 把输入流写入壁纸目录，返回本地 file URI */
@@ -748,6 +866,22 @@ public class ThemeManager {
 
         /** 自动模式 - 根据系统设置自动切换 */
         public static final int AUTO = 2;
+    }
+
+    /**
+     * 壁纸轮播模式常量
+     *
+     * 定义轮播时参与的壁纸类型
+     */
+    public static class RotateMode {
+        /** 仅静态壁纸（内置 + 本地图片） */
+        public static final int STATIC_ONLY = 0;
+
+        /** 仅动态壁纸（视频 / GIF） */
+        public static final int DYNAMIC_ONLY = 1;
+
+        /** 静态 + 动态组合轮播 */
+        public static final int MIXED = 2;
     }
 
     /**

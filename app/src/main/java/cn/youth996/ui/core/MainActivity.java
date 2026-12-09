@@ -2108,24 +2108,134 @@ public class MainActivity extends AppCompatActivity {
         }
     }
     
-    /**
-     * 设置内置壁纸并持久化
-     */
-    private void setWallpaper(int index) {
-        if (index < 0 || index >= ThemeManager.BUILT_IN_WALLPAPERS.length) {
-            return;
+    // ==================== 壁纸切换序列 ====================
+
+    /** 壁纸条目类型：内置静态壁纸 */
+    private static final int WALLPAPER_TYPE_BUILT_IN = 0;
+    /** 壁纸条目类型：本地导入的静态壁纸 */
+    private static final int WALLPAPER_TYPE_CUSTOM = 1;
+    /** 壁纸条目类型：动态壁纸（视频 / GIF） */
+    private static final int WALLPAPER_TYPE_DYNAMIC = 2;
+
+    /** 轮播 / 滑动切换使用的单个壁纸条目 */
+    private static class WallpaperEntry {
+        final int type;
+        final int builtInIndex;
+        final Uri uri;
+
+        WallpaperEntry(int type, int builtInIndex, Uri uri) {
+            this.type = type;
+            this.builtInIndex = builtInIndex;
+            this.uri = uri;
         }
-        currentWallpaperIndex = index;
+    }
+
+    /**
+     * 按当前轮播模式构建切换序列：
+     * 仅静态 = 内置 + 本地静态；仅动态 = 动态壁纸；组合轮播 = 两者交替。
+     */
+    private List<WallpaperEntry> buildWallpaperSequence(ThemeManager tm) {
+        List<WallpaperEntry> statics = new ArrayList<>();
+        for (int i = 0; i < ThemeManager.BUILT_IN_WALLPAPERS.length; i++) {
+            statics.add(new WallpaperEntry(WALLPAPER_TYPE_BUILT_IN, i, null));
+        }
+        for (Uri uri : tm.getCustomWallpapers()) {
+            statics.add(new WallpaperEntry(WALLPAPER_TYPE_CUSTOM, -1, uri));
+        }
+        List<WallpaperEntry> dynamics = new ArrayList<>();
+        for (Uri uri : tm.getDynamicWallpapers()) {
+            dynamics.add(new WallpaperEntry(WALLPAPER_TYPE_DYNAMIC, -1, uri));
+        }
+
+        int mode = tm.getWallpaperRotateMode();
+        if (mode == ThemeManager.RotateMode.DYNAMIC_ONLY) {
+            // 没有动态壁纸时回退到静态，避免无法切换
+            return dynamics.isEmpty() ? statics : dynamics;
+        }
+        if (mode == ThemeManager.RotateMode.STATIC_ONLY) {
+            return statics;
+        }
+
+        // 组合轮播：静态、动态交替出现
+        List<WallpaperEntry> mixed = new ArrayList<>();
+        int max = Math.max(statics.size(), dynamics.size());
+        for (int i = 0; i < max; i++) {
+            if (i < statics.size()) {
+                mixed.add(statics.get(i));
+            }
+            if (i < dynamics.size()) {
+                mixed.add(dynamics.get(i));
+            }
+        }
+        return mixed;
+    }
+
+    /** 查找当前壁纸在序列中的位置，找不到返回 -1 */
+    private int findCurrentWallpaper(ThemeManager tm, List<WallpaperEntry> sequence) {
+        Uri dynamic = tm.getDynamicWallpaper();
+        if (dynamic != null) {
+            for (int i = 0; i < sequence.size(); i++) {
+                WallpaperEntry entry = sequence.get(i);
+                if (entry.type == WALLPAPER_TYPE_DYNAMIC && dynamic.equals(entry.uri)) {
+                    return i;
+                }
+            }
+        }
+        Uri custom = tm.getWallpaperUri();
+        if (custom != null) {
+            for (int i = 0; i < sequence.size(); i++) {
+                WallpaperEntry entry = sequence.get(i);
+                if (entry.type == WALLPAPER_TYPE_CUSTOM && custom.equals(entry.uri)) {
+                    return i;
+                }
+            }
+        }
+        int builtIn = tm.getWallpaperIndex();
+        for (int i = 0; i < sequence.size(); i++) {
+            WallpaperEntry entry = sequence.get(i);
+            if (entry.type == WALLPAPER_TYPE_BUILT_IN && entry.builtInIndex == builtIn) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 应用一个壁纸条目（内置静态 / 本地静态 / 动态） */
+    private void applyWallpaperEntry(ThemeManager tm, WallpaperEntry entry) {
+        if (entry.type == WALLPAPER_TYPE_DYNAMIC) {
+            tm.setDynamicWallpaper(entry.uri);
+        } else if (entry.type == WALLPAPER_TYPE_CUSTOM) {
+            tm.clearDynamicWallpaper();
+            tm.setWallpaper(entry.uri);
+        } else {
+            tm.clearDynamicWallpaper();
+            tm.clearWallpaperUri();
+            tm.setWallpaperIndex(entry.builtInIndex);
+        }
+        ThemeManager.notifyWallpaperChanged(this);
+    }
+
+    /** 按当前轮播模式切换到上 / 下一张壁纸，返回是否成功切换 */
+    private boolean stepWallpaper(boolean next) {
         if (themeManager == null) {
             themeManager = new ThemeManager(this);
         }
-        // 手动切换内置壁纸时，取消之前从相册选择的自定义壁纸和动态壁纸
-        themeManager.clearDynamicWallpaper();
-        themeManager.clearWallpaperUri();
-        themeManager.setWallpaperIndex(index);
-        applyWallpaper();
+        List<WallpaperEntry> sequence = buildWallpaperSequence(themeManager);
+        if (sequence.size() <= 1) {
+            return false;
+        }
+        int position = findCurrentWallpaper(themeManager, sequence);
+        int target;
+        if (next) {
+            target = position < 0 ? 0 : (position + 1) % sequence.size();
+        } else {
+            target = position < 0 ? sequence.size() - 1
+                : (position - 1 + sequence.size()) % sequence.size();
+        }
+        applyWallpaperEntry(themeManager, sequence.get(target));
+        return true;
     }
-    
+
     /**
      * 设置手势监听支持左右滑动切换壁纸
      */
@@ -2134,6 +2244,13 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
                 if (e1 == null || e2 == null) {
+                    return false;
+                }
+                // 设置里关闭"滑动桌面空白处切换壁纸"后不再响应滑动
+                if (themeManager == null) {
+                    themeManager = new ThemeManager(MainActivity.this);
+                }
+                if (!themeManager.isWallpaperSwipeEnabled()) {
                     return false;
                 }
                 
@@ -2161,23 +2278,21 @@ public class MainActivity extends AppCompatActivity {
     }
     
     /**
-     * 切换到下一个壁纸
+     * 切换到下一个壁纸（按轮播模式在静态 / 动态序列中切换）
      */
     private void nextWallpaper() {
-        int count = ThemeManager.BUILT_IN_WALLPAPERS.length;
-        currentWallpaperIndex = (currentWallpaperIndex + 1) % count;
-        setWallpaper(currentWallpaperIndex);
-        Toast.makeText(this, "壁纸 " + (currentWallpaperIndex + 1) + "/" + count, Toast.LENGTH_SHORT).show();
+        if (stepWallpaper(true)) {
+            Toast.makeText(this, "下一个壁纸", Toast.LENGTH_SHORT).show();
+        }
     }
     
     /**
-     * 切换到上一个壁纸
+     * 切换到上一个壁纸（按轮播模式在静态 / 动态序列中切换）
      */
     private void previousWallpaper() {
-        int count = ThemeManager.BUILT_IN_WALLPAPERS.length;
-        currentWallpaperIndex = (currentWallpaperIndex - 1 + count) % count;
-        setWallpaper(currentWallpaperIndex);
-        Toast.makeText(this, "壁纸 " + (currentWallpaperIndex + 1) + "/" + count, Toast.LENGTH_SHORT).show();
+        if (stepWallpaper(false)) {
+            Toast.makeText(this, "上一个壁纸", Toast.LENGTH_SHORT).show();
+        }
     }
     
     /**
@@ -3463,34 +3578,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 切换到下一张壁纸（内置 + 本地壁纸循环） */
+    /** 自动轮播：按轮播模式切换到下一张（内置 / 本地静态 / 动态） */
     private void rotateWallpaper() {
-        cn.youth996.ui.manager.ThemeManager themeManager =
-                new cn.youth996.ui.manager.ThemeManager(this);
-        int builtInCount = cn.youth996.ui.manager.ThemeManager.BUILT_IN_WALLPAPERS.length;
-        java.util.List<android.net.Uri> customs = themeManager.getCustomWallpapers();
-        int total = builtInCount + customs.size();
-        if (total <= 1) {
-            return;
-        }
-
-        android.net.Uri current = themeManager.getWallpaperUri();
-        int position;
-        if (current == null) {
-            position = themeManager.getWallpaperIndex();
-        } else {
-            int index = customs.indexOf(current);
-            position = index >= 0 ? builtInCount + index : 0;
-        }
-
-        int next = (position + 1) % total;
-        if (next < builtInCount) {
-            themeManager.clearWallpaperUri();
-            themeManager.setWallpaperIndex(next);
-        } else {
-            themeManager.setWallpaper(customs.get(next - builtInCount));
-        }
-        cn.youth996.ui.manager.ThemeManager.notifyWallpaperChanged(this);
+        stepWallpaper(true);
     }
 
     /** 按显示设置里的开关显隐桌面状态栏与导航按钮 */
