@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.List;
 
+import cn.youth996.ui.carcontrol.KeyActionManager;
 import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
 
 public class YouthAccessibilityService extends AccessibilityService {
@@ -18,6 +19,9 @@ public class YouthAccessibilityService extends AccessibilityService {
 
     /** 方向盘方控（空调 / 360影像） */
     private SteeringKeyAssistant steeringKeyAssistant;
+
+    /** 方向盘按键自定义（单击 / 双击 / 长按） */
+    private KeyActionManager keyActionManager;
     
     // 高德地图常量
     private static final String AMAP_PACKAGE = "com.autonavi.amapauto.chenmo";
@@ -74,6 +78,7 @@ public class YouthAccessibilityService extends AccessibilityService {
         super.onCreate();
         instance = this;
         steeringKeyAssistant = new SteeringKeyAssistant(this);
+        keyActionManager = new KeyActionManager(this);
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
         Log.i(TAG, "【无障碍服务】服务已创建 - YouthAccessibilityService");
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
@@ -171,6 +176,9 @@ public class YouthAccessibilityService extends AccessibilityService {
                         + ", 活动窗口=" + getActiveWindowPackage());
             }
             if (steeringKeyAssistant != null && steeringKeyAssistant.handleKeyEvent(event)) {
+                return true;
+            }
+            if (keyActionManager != null && keyActionManager.handleKeyEvent(event)) {
                 return true;
             }
         }
