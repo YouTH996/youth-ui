@@ -377,12 +377,20 @@ public class CardManager {
         container.removeAllViews();
         container.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
         LayoutInflater inflater = LayoutInflater.from(activity);
+        // 快捷控制按钮的文字/图标颜色按「当前配置」实时取色，不依赖布局 inflate 时
+        // 的主题资源，避免深色模式下遗留日间的深色文字导致按钮和文字发黑看不清。
+        boolean isNight = (activity.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int labelColor = isNight
+                ? Color.WHITE
+                : activity.getResources().getColor(R.color.dark_tech_text);
         for (int i = 0; i < count; i++) {
             final CarCard card = cards.get(i);
             View item = inflater.inflate(R.layout.item_quick_control, container, false);
             ImageView icon = item.findViewById(R.id.img_quick_control_icon);
             TextView label = item.findViewById(R.id.text_quick_control_label);
             label.setText(card.label);
+            label.setTextColor(labelColor);
             try {
                 InputStream is = activity.getAssets().open("webui/img/widget/" + CarCardState.iconFor(card));
                 Bitmap bitmap = BitmapFactory.decodeStream(is);

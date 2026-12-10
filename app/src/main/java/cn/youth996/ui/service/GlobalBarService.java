@@ -882,7 +882,7 @@ public class GlobalBarService extends Service {
             } else {
                 temp.setText("--");
                 temp.setTextColor(themeContext().getResources()
-                        .getColor(R.color.text_hint, themeContext().getTheme()));
+                        .getColor(R.color.dark_tech_text, themeContext().getTheme()));
             }
         }
         if (power != null) {

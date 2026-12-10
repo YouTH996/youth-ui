@@ -3487,7 +3487,7 @@ public class MainActivity extends AppCompatActivity {
                 acTempText.setTextColor(getResources().getColor(R.color.dark_tech_text, getTheme()));
             } else {
                 acTempText.setText("--");
-                acTempText.setTextColor(getResources().getColor(R.color.text_hint, getTheme()));
+                acTempText.setTextColor(getResources().getColor(R.color.dark_tech_text, getTheme()));
             }
         }
         // 空调开关图标：开启时切换高亮图标并叠加青色（参考叁迪UI的滤镜激活态）

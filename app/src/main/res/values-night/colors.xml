@@ -86,6 +86,7 @@
     <color name="wallpaper_scrim_dark">#1A000000</color>
     <color name="icon_tint_light">#FFFFFFFF</color>
     <color name="icon_tint_dark">#FFFFFFFF</color>
+    <color name="nav_icon_tint">#FFFFFFFF</color>
     <color name="accent_green_light">#00FF88</color>
     <color name="accent_green_dark">#00FF88</color>
     <color name="gear_dim_light">#B0FFFFFF</color>

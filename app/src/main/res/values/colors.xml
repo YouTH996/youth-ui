@@ -75,6 +75,8 @@
     <color name="wallpaper_scrim_dark">#1A000000</color>
     <color name="icon_tint_light">#FF1A1A1A</color>
     <color name="icon_tint_dark">#FFFFFFFF</color>
+    <!-- 任务栏状态图标（悬浮地图/投屏/音乐）的 XML 默认底色：白天深色、夜间白色 -->
+    <color name="nav_icon_tint">#FF1A1A1A</color>
     <color name="accent_green_light">#00A05A</color>
     <color name="accent_green_dark">#00FF88</color>
     <color name="statusbar_battery_green">#46B04C</color>
