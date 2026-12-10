@@ -72,6 +72,12 @@ public final class AutomationCatalog {
 
     private static final String[] ON_OFF = {"关闭", "开启"};
     private static final int[] ON_OFF_VALUES = {0, 1};
+    /** 室内灯：1=关闭、2=开启 */
+    private static final String[] INSIDE_LIGHT_LABELS = {"关闭", "开启"};
+    private static final int[] INSIDE_LIGHT_VALUES = {1, 2};
+    /** 日间行车灯：1=开启、2=关闭 */
+    private static final String[] DAYLIGHT_LABELS = {"关闭", "开启"};
+    private static final int[] DAYLIGHT_VALUES = {2, 1};
     private static final String[] WINDOW_OPTIONS = {"关闭", "半开", "通风", "全开"};
     private static final int[] WINDOW_VALUES = {0, 50, 30, 100};
     private static final String[] LEVEL_OPTIONS = {"关闭", "一档", "二档", "三档"};
@@ -90,8 +96,9 @@ public final class AutomationCatalog {
         conditions.add(feature("AC_COMPRESSOR_MODE", "A/C模式", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("AC_CYCLE_MODE", "内循环", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("SET_INSIDE_LIGHT_STATE", "室内灯",
-                new String[]{"关闭", "开启"}, new int[]{1, 2}));
-        conditions.add(feature("LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE", "日间行车灯", ON_OFF, ON_OFF_VALUES));
+                INSIDE_LIGHT_LABELS, INSIDE_LIGHT_VALUES));
+        conditions.add(feature("LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE", "日间行车灯",
+                DAYLIGHT_LABELS, DAYLIGHT_VALUES));
         conditions.add(feature("CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH", "无线充电", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("ADAS_CMD_HDC_STATE", "陡坡缓降", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("SET_DR_ENERGY_FB", "能量回馈", ON_OFF, ON_OFF_VALUES));
@@ -144,8 +151,9 @@ public final class AutomationCatalog {
         actions.add(action("AC_COMPRESSOR_MODE_SET", "A/C模式", ON_OFF, ON_OFF_VALUES));
         actions.add(action("AC_CYCLE_MODE_SET", "内循环", ON_OFF, ON_OFF_VALUES));
         actions.add(action("SET_INSIDE_LIGHT_STATE_SET", "室内灯",
-                new String[]{"关闭", "开启"}, new int[]{1, 2}));
-        actions.add(action("LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", "日间行车灯", ON_OFF, ON_OFF_VALUES));
+                INSIDE_LIGHT_LABELS, INSIDE_LIGHT_VALUES));
+        actions.add(action("LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", "日间行车灯",
+                DAYLIGHT_LABELS, DAYLIGHT_VALUES));
         actions.add(action("CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET", "无线充电", ON_OFF, ON_OFF_VALUES));
         actions.add(action("ADAS_CMD_HDC_SWITCH_SET", "陡坡缓降", ON_OFF, ON_OFF_VALUES));
         actions.add(action("SET_DR_ENERGY_FB_SET", "能量回馈", ON_OFF, ON_OFF_VALUES));

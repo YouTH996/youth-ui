@@ -17,6 +17,9 @@ import java.util.Map;
 import java.util.Set;
 
 import cn.youth996.ui.carcontrol.AcCoreBridge;
+import cn.youth996.ui.carcontrol.CarCard;
+import cn.youth996.ui.carcontrol.CarCardState;
+import cn.youth996.ui.carcontrol.CarCardStore;
 
 /**
  * 自动化执行引擎。
@@ -174,9 +177,31 @@ public final class AutomationEngine {
             return;
         }
         AcCoreBridge.get().getFeature(context, condition.key, (success, value, message) -> {
-            results.add(success && compare(value, condition.op, condition.value));
+            boolean matched;
+            if (success) {
+                matched = compare(value, condition.op, condition.value);
+            } else {
+                int cached = cachedFeatureValue(condition.key);
+                matched = cached >= 0 && compare(cached, condition.op, condition.value);
+            }
+            results.add(matched);
             evaluateAt(task, index + 1, results, state, callback);
         });
+    }
+
+    /**
+     * 车机不可回读的开关特性（如室内灯）用桌面卡片缓存的开关状态代替，
+     * 取值按车机语义：开=2、关=1。
+     */
+    private int cachedFeatureValue(String key) {
+        if (!"SET_INSIDE_LIGHT_STATE".equals(key)) {
+            return -1;
+        }
+        CarCard card = CarCardStore.byId("inside_light");
+        if (card == null) {
+            return -1;
+        }
+        return CarCardState.isActive(card) ? 2 : 1;
     }
 
     private boolean combine(String logic, List<Boolean> results) {

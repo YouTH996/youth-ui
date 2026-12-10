@@ -203,6 +203,9 @@ public final class AcCoreBridge {
     /** 服务进程异常时的冷却时间，期间直接走语音兜底 */
     private volatile long transportCooldownUntil;
     private static final long TRANSPORT_COOLDOWN_MS = 15_000L;
+    /** 最近一次部署核心服务的时间，避免状态轮询反复触发推送 */
+    private volatile long lastDeployAttemptAt;
+    private static final long DEPLOY_RETRY_INTERVAL_MS = 10_000L;
 
     private AcCoreBridge() {
     }
@@ -273,8 +276,6 @@ public final class AcCoreBridge {
                 } catch (Exception e) {
                     Log.e(TAG, "读取车辆特性失败: " + e.getMessage());
                 }
-                transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final String result = response;
             int parsed = -1;
@@ -315,8 +316,6 @@ public final class AcCoreBridge {
                 } catch (Exception e) {
                     Log.e(TAG, "批量读取车辆特性失败: " + e.getMessage());
                 }
-                transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final Map<String, Integer> values = new HashMap<>();
             boolean success = response != null && response.startsWith("STATES");
@@ -409,8 +408,6 @@ public final class AcCoreBridge {
                 } catch (Exception e) {
                     Log.e(TAG, "读取空调状态失败: " + e.getMessage());
                 }
-                transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final String result = response;
             final AcState parsed = result != null && result.startsWith("STATE")
@@ -634,6 +631,12 @@ public final class AcCoreBridge {
         if (serviceReady || transportSkipped()) {
             return;
         }
+        // 状态轮询会频繁进入这里，限制重新部署的频率，避免反复推送 jar
+        long now = System.currentTimeMillis();
+        if (now - lastDeployAttemptAt < DEPLOY_RETRY_INTERVAL_MS) {
+            return;
+        }
+        lastDeployAttemptAt = now;
 
         // 先探测 ADB 通道；不可用就直接走语音兜底，避免长时间等待连接超时
         String running = runShellSync(context, "pgrep -f '" + PROCESS_TAG + "'; echo END");
@@ -664,15 +667,18 @@ public final class AcCoreBridge {
 
         if (!jarReady) {
             String base64 = Base64.encodeToString(jarBytes, Base64.NO_WRAP);
-            int chunkSize = 900;
-            for (int i = 0; i < base64.length(); i += chunkSize) {
-                String part = base64.substring(i, Math.min(i + chunkSize, base64.length()));
-                String redirect = (i == 0) ? ">" : ">>";
-                runShellSync(context, "echo -n " + part + " " + redirect
-                        + " /data/local/tmp/accore.b64; echo OK");
+            // 分段推送可能被截断，推送后校验 md5，不一致时重试一次
+            for (int attempt = 0; attempt < 2 && !jarReady; attempt++) {
+                pushJar(context, base64);
+                jarReady = jarMatches(context, expectedMd5);
+                if (!jarReady) {
+                    Log.w(TAG, "accore.jar 推送校验失败，重试");
+                }
             }
-            runShellSync(context, "base64 -d /data/local/tmp/accore.b64 > " + REMOTE_JAR
-                    + "; rm -f /data/local/tmp/accore.b64; echo AC_CORE_PUSHED");
+            if (!jarReady) {
+                Log.e(TAG, "accore.jar 推送不完整，暂不启动核心服务");
+                return;
+            }
             Log.i(TAG, "空调核心服务 jar 已推送");
         }
 
@@ -683,6 +689,25 @@ public final class AcCoreBridge {
                 + " > " + REMOTE_LOG + " 2>&1 < /dev/null & sleep 1; echo AC_CORE_STARTED");
         serviceReady = true;
         Log.i(TAG, "空调核心服务已下发启动");
+    }
+
+    /** 分段推送 accore.jar 到 /data/local/tmp */
+    private void pushJar(Context context, String base64) throws Exception {
+        int chunkSize = 900;
+        for (int i = 0; i < base64.length(); i += chunkSize) {
+            String part = base64.substring(i, Math.min(i + chunkSize, base64.length()));
+            String redirect = (i == 0) ? ">" : ">>";
+            runShellSync(context, "echo -n " + part + " " + redirect
+                    + " /data/local/tmp/accore.b64; echo OK");
+        }
+        runShellSync(context, "base64 -d /data/local/tmp/accore.b64 > " + REMOTE_JAR
+                + "; rm -f /data/local/tmp/accore.b64; echo AC_CORE_PUSHED");
+    }
+
+    /** 校验远端 jar 的 md5 是否与 assets 一致 */
+    private boolean jarMatches(Context context, String expectedMd5) throws Exception {
+        String remoteMd5 = runShellSync(context, "md5sum " + REMOTE_JAR + " 2>/dev/null; echo END");
+        return remoteMd5 != null && remoteMd5.trim().startsWith(expectedMd5);
     }
 
     private String requestWithRetry(String command) {
@@ -715,6 +740,12 @@ public final class AcCoreBridge {
             return reader.readLine();
         } catch (Exception e) {
             Log.w(TAG, "Socket 请求失败(" + command + "): " + e.getMessage());
+            // 端口无人监听说明服务进程已退出（崩溃或 jar 损坏），下次请求重新检查部署
+            String message = e.getMessage();
+            if (e instanceof java.net.ConnectException
+                    || (message != null && message.contains("ECONNREFUSED"))) {
+                serviceReady = false;
+            }
             return null;
         } finally {
             if (socket != null) {
