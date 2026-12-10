@@ -30,6 +30,7 @@ public class SettingsDialogFragment extends DialogFragment {
     private RadioButton radioCards;
     private RadioButton radioSystem;
     private RadioButton radioKeyAssistant;
+    private RadioButton radioAutomation;
     private RadioButton radioAbout;
     private FrameLayout contentContainer;
 
@@ -106,7 +107,7 @@ public class SettingsDialogFragment extends DialogFragment {
         if (dialog != null && dialog.getWindow() != null) {
             dialog.getWindow().setLayout(
                 dpToPx(960),
-                dpToPx(460)
+                dpToPx(520)
             );
         }
         // 弹窗显示 → 暂停悬浮地图（避免被遮挡）
@@ -125,6 +126,7 @@ public class SettingsDialogFragment extends DialogFragment {
         radioCards = view.findViewById(R.id.radio_cards);
         radioSystem = view.findViewById(R.id.radio_system);
         radioKeyAssistant = view.findViewById(R.id.radio_key_assistant);
+        radioAutomation = view.findViewById(R.id.radio_automation);
         radioAbout = view.findViewById(R.id.radio_about);
         contentContainer = view.findViewById(R.id.content_container);
     }
@@ -145,6 +147,8 @@ public class SettingsDialogFragment extends DialogFragment {
                     showContent(3);
                 } else if (checkedId == R.id.radio_key_assistant) {
                     showContent(6);
+                } else if (checkedId == R.id.radio_automation) {
+                    showContent(7);
                 } else if (checkedId == R.id.radio_about) {
                     showContent(4);
                 }
@@ -200,6 +204,10 @@ public class SettingsDialogFragment extends DialogFragment {
             case 6:
                 fragment = new SettingsKeyAssistantFragment();
                 tag = "key_assistant";
+                break;
+            case 7:
+                fragment = new SettingsAutomationFragment();
+                tag = "automation";
                 break;
             case 4:
             default:

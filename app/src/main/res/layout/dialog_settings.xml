@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="960dp"
-    android:layout_height="460dp"
+    android:layout_height="520dp"
     android:orientation="horizontal"
     android:background="@color/settings_bg"
     android:padding="0dp">
@@ -107,6 +107,20 @@
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
                 android:text="按键助手"
+                android:textSize="17sp"
+                android:textColor="@color/settings_tab_text"
+                android:fontFamily="sans-serif-medium"
+                android:button="@null"
+                android:background="@drawable/tab_item_selector"
+                android:gravity="center_vertical"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp" />
+
+            <RadioButton
+                android:id="@+id/radio_automation"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="条件联动"
                 android:textSize="17sp"
                 android:textColor="@color/settings_tab_text"
                 android:fontFamily="sans-serif-medium"

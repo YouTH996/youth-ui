@@ -11,6 +11,7 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 
 import cn.youth996.ui.adb.AdbAuthorizationKeeper;
+import cn.youth996.ui.automation.AutomationEngine;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.manager.ThemeManager;
@@ -96,5 +97,7 @@ public class YouthApp extends Application {
         AdbAuthorizationKeeper.startWatch(this);
         // 进程启动时若记住过 ADB 授权，在后台检查并恢复（不阻塞启动）
         AdbAuthorizationKeeper.restoreAfterBoot(this);
+        // 自动化任务：进程启动后开始轮询触发条件
+        AutomationEngine.get(this).start();
     }
 }

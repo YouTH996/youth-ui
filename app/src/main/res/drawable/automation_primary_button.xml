@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自动化页主按钮（参考叁迪UI 蓝色渐变） -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="9dp" />
+            <solid android:color="#2E78D8" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="9dp" />
+            <gradient
+                android:angle="0"
+                android:endColor="#2E7BE0"
+                android:startColor="#4C9BF2" />
+        </shape>
+    </item>
+</selector>
