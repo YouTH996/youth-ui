@@ -173,6 +173,95 @@ public final class AcCoreBridge {
         void onResult(boolean success, VehicleState state);
     }
 
+    /** ADAS 状态快照：LCC/LKS/ACC 相关信号，-1 表示该车型未提供 */
+    public static final class AdasState {
+        /** LKS 模式：0关 1偏离预警 2车道保持 3全功能 4开启 */
+        public int lksMode = -1;
+        public int lksSensitivity = -1;
+        /** 偏离预警方式：0震动 1声音 2全部 */
+        public int ldswType = -1;
+        /** TJA/ICA 状态：0关 1待机 2/3激活 4故障 */
+        public int tja = -1;
+        /** 车道保持转向控制状态：1=正在控制 */
+        public int lkaControl = -1;
+        public int accMode = -1;
+        public int leftLine = -1;
+        public int rightLine = -1;
+        public int hasLks = -1;
+        public int hasAcc = -1;
+        public int hasTja = -1;
+
+        static AdasState parse(String line) {
+            AdasState state = new AdasState();
+            String[] parts = line.split("\\s+");
+            for (int i = 1; i < parts.length; i++) {
+                int eq = parts[i].indexOf('=');
+                if (eq <= 0) {
+                    continue;
+                }
+                String key = parts[i].substring(0, eq);
+                int value;
+                try {
+                    value = Integer.parseInt(parts[i].substring(eq + 1));
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                switch (key) {
+                    case "lks":
+                        state.lksMode = value;
+                        break;
+                    case "sens":
+                        state.lksSensitivity = value;
+                        break;
+                    case "ldsw":
+                        state.ldswType = value;
+                        break;
+                    case "tja":
+                        state.tja = value;
+                        break;
+                    case "lka":
+                        state.lkaControl = value;
+                        break;
+                    case "acc":
+                        state.accMode = value;
+                        break;
+                    case "left":
+                        state.leftLine = value;
+                        break;
+                    case "right":
+                        state.rightLine = value;
+                        break;
+                    case "hasLks":
+                        state.hasLks = value;
+                        break;
+                    case "hasAcc":
+                        state.hasAcc = value;
+                        break;
+                    case "hasTja":
+                        state.hasTja = value;
+                        break;
+                    default:
+                        break;
+                }
+            }
+            return state;
+        }
+
+        /** LCC/智能领航是否激活：1=激活 0=退出 -1=无法判断 */
+        public int lccActive() {
+            if (tja < 0 && lkaControl < 0) {
+                return -1;
+            }
+            boolean tjaOn = tja == 2 || tja == 3;
+            boolean lkaOn = lkaControl == 1;
+            return tjaOn || lkaOn ? 1 : 0;
+        }
+    }
+
+    public interface AdasStateCallback {
+        void onResult(boolean success, AdasState state);
+    }
+
     public interface StateCallback {
         void onResult(boolean success, String message, AcState state);
     }
@@ -447,6 +536,29 @@ public final class AcCoreBridge {
             final String result = response;
             final VehicleState parsed = result != null && result.startsWith("VEHICLE")
                     ? VehicleState.parse(result) : null;
+            main.post(() -> callback.onResult(parsed != null, parsed));
+        });
+    }
+
+    /**
+     * 读取 ADAS 状态（LCC/LKS/ACC 相关信号）。
+     * 核心服务不可用时回调失败。
+     */
+    public void requestAdasState(Context context, AdasStateCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            if (!transportSkipped()) {
+                try {
+                    ensureStartedSync(appContext);
+                    response = requestWithRetry("ADAS");
+                } catch (Exception e) {
+                    Log.e(TAG, "读取ADAS状态失败: " + e.getMessage());
+                }
+            }
+            final String result = response;
+            final AdasState parsed = result != null && result.startsWith("ADAS")
+                    ? AdasState.parse(result) : null;
             main.post(() -> callback.onResult(parsed != null, parsed));
         });
     }

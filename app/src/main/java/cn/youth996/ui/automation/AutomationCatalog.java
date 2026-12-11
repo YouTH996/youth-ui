@@ -14,6 +14,8 @@ public final class AutomationCatalog {
 
     public static final String SOURCE_FEATURE = "feature";
     public static final String SOURCE_VEHICLE = "vehicle";
+    /** ADAS 状态（LCC/智能领航），来自 accore 的 ADAS 指令 */
+    public static final String SOURCE_ADAS = "adas";
 
     public static final String OP_EQ = "EQ";
     public static final String OP_NE = "NE";
@@ -82,6 +84,27 @@ public final class AutomationCatalog {
     private static final int[] WINDOW_VALUES = {0, 50, 30, 100};
     private static final String[] LEVEL_OPTIONS = {"关闭", "一档", "二档", "三档"};
     private static final int[] LEVEL_VALUES = {0, 1, 2, 3};
+    /** 车门 / 安全带 / 车道线识别状态 */
+    private static final String[] OPEN_CLOSED = {"关闭", "打开"};
+    private static final int[] OPEN_CLOSED_VALUES = {0, 1};
+    private static final String[] BELT_LABELS = {"未系", "已系"};
+    private static final int[] BELT_VALUES = {0, 1};
+    private static final String[] LINE_LABELS = {"未识别", "已识别"};
+    private static final int[] LINE_VALUES = {0, 1};
+    /** 空调温度 16-33℃ */
+    private static final String[] TEMP_LABELS = buildTempLabels();
+    private static final int[] TEMP_VALUES = buildTempValues();
+    /** 空调风速 0-7 档 */
+    private static final String[] WIND_LEVEL_LABELS =
+            {"关闭", "1档", "2档", "3档", "4档", "5档", "6档", "7档"};
+    private static final int[] WIND_LEVEL_VALUES = {0, 1, 2, 3, 4, 5, 6, 7};
+    /** 空调风向 1-7（与车机导航栏一致） */
+    private static final String[] WIND_MODE_LABELS =
+            {"吹脸", "脸+脚", "吹脚", "脚+玻璃", "吹玻璃", "脸+脚+玻璃", "脸+玻璃"};
+    private static final int[] WIND_MODE_VALUES = {1, 2, 3, 4, 5, 6, 7};
+    /** 全部车窗：1=全开 2=全关 4=半开 5=通风 */
+    private static final String[] ALL_WINDOW_LABELS = {"全关", "半开", "通风", "全开"};
+    private static final int[] ALL_WINDOW_VALUES = {2, 4, 5, 1};
 
     private static final List<Feature> CONDITIONS;
     private static final List<ActionDef> ACTIONS;
@@ -93,20 +116,46 @@ public final class AutomationCatalog {
         conditions.add(feature("AC_DEFROST_FRONT_STATE", "前除霜", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("AC_DEFROST_REAR_STATE", "后除霜", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("AC_VENTILATION_STATE", "空调通风", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("AC_TEMP_MAIN", "空调温度", null, null));
+        conditions.add(feature("AC_TEMP_OUT", "车外温度", null, null));
         conditions.add(feature("AC_COMPRESSOR_MODE", "A/C模式", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("AC_CYCLE_MODE", "内循环", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("SET_INSIDE_LIGHT_STATE", "室内灯",
                 INSIDE_LIGHT_LABELS, INSIDE_LIGHT_VALUES));
         conditions.add(feature("LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE", "日间行车灯",
                 DAYLIGHT_LABELS, DAYLIGHT_VALUES));
+        conditions.add(feature("LIGHT_LEFT_TURN_SIGNAL_LIGHT", "左转向灯", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("LIGHT_RIGHT_TURN_SIGNAL_LIGHT", "右转向灯", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("LIGHT_HIGH_BEAM_LIGHT", "远光灯", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("LIGHT_LOW_BEAM_LIGHT", "近光灯", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH", "无线充电", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("ADAS_CMD_HDC_STATE", "陡坡缓降", ON_OFF, ON_OFF_VALUES));
+        // ADAS：LCC/智能领航状态（TJA/ICA 激活或车道保持转向控制中视为激活）
+        conditions.add(new Feature(SOURCE_ADAS, "lcc", "LCC 状态",
+                new String[]{"退出", "激活"}, new int[]{0, 1}));
+        // ADAS 其它行车信号（模块 1038，可直接按特性名读取）
+        conditions.add(feature("ADAS_ACC_MODE", "ACC状态", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("ADAS_AVH_STATE", "自动驻车", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("ADAS_AVM_APA_SWITCH", "全景影像", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("ADAS_HMA_STATE", "智能远近光", ON_OFF, ON_OFF_VALUES));
+        conditions.add(feature("ADAS_LEFT_LINE_TRACKING_STATUS", "左车道线",
+                LINE_LABELS, LINE_VALUES));
+        conditions.add(feature("ADAS_RIGHT_LINE_TRACKING_STATUS", "右车道线",
+                LINE_LABELS, LINE_VALUES));
         conditions.add(feature("SET_DR_ENERGY_FB", "能量回馈", ON_OFF, ON_OFF_VALUES));
         // 门窗
         conditions.add(feature("OTA_LF_DOOR_LOCK", "主驾锁",
                 new String[]{"已解锁", "已上锁"}, new int[]{0, 1}));
         conditions.add(feature("BODYWORK_LUGGAGE_DOOR", "后备箱",
                 new String[]{"关闭", "打开"}, new int[]{0, 2}));
+        conditions.add(feature("BODYWORK_LEFT_HAND_FRONT_DOOR", "左前车门",
+                OPEN_CLOSED, OPEN_CLOSED_VALUES));
+        conditions.add(feature("BODYWORK_RIGHT_HAND_FRONT_DOOR", "右前车门",
+                OPEN_CLOSED, OPEN_CLOSED_VALUES));
+        conditions.add(feature("BODYWORK_LEFT_HAND_REAR_DOOR", "左后车门",
+                OPEN_CLOSED, OPEN_CLOSED_VALUES));
+        conditions.add(feature("BODYWORK_RIGHT_HAND_REAR_DOOR", "右后车门",
+                OPEN_CLOSED, OPEN_CLOSED_VALUES));
         conditions.add(feature("BODYWORK_LEFT_FRONT_WINDOW", "左前车窗", WINDOW_OPTIONS, WINDOW_VALUES));
         conditions.add(feature("BODYWORK_RIGHT_FRONT_WINDOW", "右前车窗", WINDOW_OPTIONS, WINDOW_VALUES));
         conditions.add(feature("BODYWORK_LEFT_REAR_WINDOW", "左后车窗", WINDOW_OPTIONS, WINDOW_VALUES));
@@ -133,6 +182,11 @@ public final class AutomationCatalog {
         conditions.add(vehicle("tpfr", "右前胎压", null, null));
         conditions.add(vehicle("tprl", "左后胎压", null, null));
         conditions.add(vehicle("tprr", "右后胎压", null, null));
+        // 其它车辆信号
+        conditions.add(feature("INSTRUMENT_DD_MAIN_SAFETYBELT_STATE", "主驾安全带",
+                BELT_LABELS, BELT_VALUES));
+        conditions.add(feature("ENERGY_MODE_INSTRUMENT", "能量模式", null, null));
+        conditions.add(feature("ENGINE_VOICE_SIMULATOR_STATE", "引擎音模拟", ON_OFF, ON_OFF_VALUES));
         CONDITIONS = Collections.unmodifiableList(conditions);
 
         List<ActionDef> actions = new ArrayList<>();
@@ -150,6 +204,11 @@ public final class AutomationCatalog {
         actions.add(action("AC_VENTILATION_STATE_SET", "空调通风", ON_OFF, ON_OFF_VALUES));
         actions.add(action("AC_COMPRESSOR_MODE_SET", "A/C模式", ON_OFF, ON_OFF_VALUES));
         actions.add(action("AC_CYCLE_MODE_SET", "内循环", ON_OFF, ON_OFF_VALUES));
+        actions.add(action("AC_TEMP_MAIN_SET", "空调温度", TEMP_LABELS, TEMP_VALUES));
+        actions.add(action("AC_WIND_LEVEL_SET", "空调风速",
+                WIND_LEVEL_LABELS, WIND_LEVEL_VALUES));
+        actions.add(action("AC_WIND_MODE_SET", "空调风向",
+                WIND_MODE_LABELS, WIND_MODE_VALUES));
         actions.add(action("SET_INSIDE_LIGHT_STATE_SET", "室内灯",
                 INSIDE_LIGHT_LABELS, INSIDE_LIGHT_VALUES));
         actions.add(action("LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", "日间行车灯",
@@ -157,12 +216,18 @@ public final class AutomationCatalog {
         actions.add(action("CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET", "无线充电", ON_OFF, ON_OFF_VALUES));
         actions.add(action("ADAS_CMD_HDC_SWITCH_SET", "陡坡缓降", ON_OFF, ON_OFF_VALUES));
         actions.add(action("SET_DR_ENERGY_FB_SET", "能量回馈", ON_OFF, ON_OFF_VALUES));
+        actions.add(action("ENGINE_VOICE_SIMULATOR_STATE_SET", "引擎音模拟", ON_OFF, ON_OFF_VALUES));
+        actions.add(action("ADAS_HMA_STATE_SET", "智能远近光", ON_OFF, ON_OFF_VALUES));
+        actions.add(action("ADAS_AVM_APA_SWITCH_SET", "全景影像", ON_OFF, ON_OFF_VALUES));
+        actions.add(action("ADAS_TJA_ICA_SWITCH_SET", "智能领航", ON_OFF, ON_OFF_VALUES));
         actions.add(action("BODYWORK_LF_WINDOW_CTRL_SET", "左前车窗", WINDOW_OPTIONS, WINDOW_VALUES));
         actions.add(action("BODYWORK_RF_WINDOW_CTRL_SET", "右前车窗", WINDOW_OPTIONS, WINDOW_VALUES));
         actions.add(action("BODYWORK_LR_WINDOW_CTRL_SET", "左后车窗", WINDOW_OPTIONS, WINDOW_VALUES));
         actions.add(action("BODYWORK_RR_WINDOW_CTRL_SET", "右后车窗", WINDOW_OPTIONS, WINDOW_VALUES));
         actions.add(action("BODYWORK_MOON_ROOF_CTL_SET", "天窗", WINDOW_OPTIONS, WINDOW_VALUES));
         actions.add(action("BODYWORK_SUNSHADE_PANEL_CTL_SET", "遮阳帘", WINDOW_OPTIONS, WINDOW_VALUES));
+        actions.add(new ActionDef("windows", "", "全部车窗",
+                ALL_WINDOW_LABELS, ALL_WINDOW_VALUES, null));
         actions.add(action("SET_DRIVER_SEAT_VENTILATING_STATE_SET", "主驾座椅通风", LEVEL_OPTIONS, LEVEL_VALUES));
         actions.add(action("SET_PASSENGER_SEAT_VENTILATING_STATE_SET", "副驾座椅通风", LEVEL_OPTIONS, LEVEL_VALUES));
         actions.add(action("SET_DRIVER_SEAT_HEATING_STATE_SET", "主驾座椅加热", LEVEL_OPTIONS, LEVEL_VALUES));
@@ -179,6 +244,22 @@ public final class AutomationCatalog {
 
     private static Feature feature(String key, String label, String[] labels, int[] values) {
         return new Feature(SOURCE_FEATURE, key, label, labels, values);
+    }
+
+    private static String[] buildTempLabels() {
+        String[] labels = new String[18];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = (16 + i) + "℃";
+        }
+        return labels;
+    }
+
+    private static int[] buildTempValues() {
+        int[] values = new int[18];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = 16 + i;
+        }
+        return values;
     }
 
     private static Feature vehicle(String key, String label, String[] labels, int[] values) {

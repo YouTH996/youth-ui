@@ -32,6 +32,7 @@ import java.util.Map;
  * 协议（每行一条，端口 18928）：
  *   STATE                  -> STATE power=1 temp=26 wind=3 mode=0 cycle=0 front=0 rear=0
  *   VEHICLE                -> VEHICLE gear=4 elec=85 elecRange=120 fuel=-1 fuelRange=-1 dvr=0 tpfl=230 tpfr=231 tprl=229 tprr=232 lock=1
+ *   ADAS                   -> ADAS lks=1 sens=2 ldsw=2 tja=0 lka=0 acc=0 left=0 right=0 hasLks=0 hasAcc=1 hasTja=1
  *   TRUNK 1|2|3            -> OK TRUNK 1|2|3（1=打开 2=暂停 3=关闭）
  *   SET power 0|1          -> OK power=1
  *   SET temp 16..33        -> OK temp=24
@@ -423,6 +424,10 @@ public final class AcCoreServer {
             Log.d(TAG, "命令: " + command);
             return vehicleLine();
         }
+        if ("ADAS".equalsIgnoreCase(command)) {
+            Log.d(TAG, "命令: " + command);
+            return adasLine();
+        }
         Log.i(TAG, "命令: " + command);
         if ("STATE".equalsIgnoreCase(command)) {
             return stateLine();
@@ -551,6 +556,40 @@ public final class AcCoreServer {
         ensureManagerSubscribed();
         builder.append(" lock=").append(readDoorLock());
         return builder.toString();
+    }
+
+    /**
+     * ADAS 状态查询：LCC/LKS/ACC 等相关信号（模块 1038）
+     * 失败时对应字段返回 -1
+     */
+    private static String adasLine() {
+        if (autoManager == null || managerGetInt == null) {
+            return "ERR NO_MANAGER";
+        }
+        ensureManagerSubscribed();
+        StringBuilder builder = new StringBuilder("ADAS");
+        builder.append(" lks=").append(readAdasFeature("ADAS_LKS_MODE"));
+        builder.append(" sens=").append(readAdasFeature("ADAS_LKS_SENSITIVITY"));
+        builder.append(" ldsw=").append(readAdasFeature("ADAS_LDSW_TYPE"));
+        builder.append(" tja=").append(readAdasFeature("ADAS_TJA_ICA_STATE"));
+        builder.append(" lka=").append(readAdasFeature("ADAS_EPS_LKA_CONTROL_STATE"));
+        builder.append(" acc=").append(readAdasFeature("ADAS_ACC_MODE"));
+        builder.append(" left=").append(readAdasFeature("ADAS_LEFT_LINE_TRACKING_STATUS"));
+        builder.append(" right=").append(readAdasFeature("ADAS_RIGHT_LINE_TRACKING_STATUS"));
+        builder.append(" hasLks=").append(readAdasFeature("ADAS_HAS2_LKS"));
+        builder.append(" hasAcc=").append(readAdasFeature("ADAS_HAS2_ACC"));
+        builder.append(" hasTja=").append(readAdasFeature("ADAS_HAS2_TJA"));
+        return builder.toString();
+    }
+
+    /** 读取 ADAS 模块（1038）特性，读取失败返回 -1 */
+    private static int readAdasFeature(String name) {
+        Integer id = featureIdAnywhere(name);
+        if (id == null) {
+            return -1;
+        }
+        int value = readManagerInt(1038, id);
+        return value >= 0 ? value : -1;
     }
 
     /**

@@ -28,6 +28,7 @@ import cn.youth996.ui.carcontrol.CarCardStore;
  * 条件来源：
  * - feature：AcCoreBridge.getFeature（车机特性值）
  * - vehicle：AcCoreBridge.requestVehicleState（档位/电量/门锁/胎压等快照）
+ * - adas：AcCoreBridge.requestAdasState（LCC/智能领航状态）
  */
 public final class AutomationEngine {
 
@@ -128,16 +129,18 @@ public final class AutomationEngine {
             return;
         }
         AutomationTask task = tasks.get(index);
-        evaluate(task, matched -> {
-            if (!initialized.contains(task.id)) {
-                initialized.add(task.id);
-                lastMatched.put(task.id, matched);
-            } else {
-                boolean previous = Boolean.TRUE.equals(lastMatched.get(task.id));
-                lastMatched.put(task.id, matched);
-                if (matched && !previous && !executing.contains(task.id)) {
-                    executing.add(task.id);
-                    runActions(task, () -> executing.remove(task.id));
+        evaluateTask(task, (matched, known) -> {
+            if (known) {
+                if (!initialized.contains(task.id)) {
+                    initialized.add(task.id);
+                    lastMatched.put(task.id, matched);
+                } else {
+                    boolean previous = Boolean.TRUE.equals(lastMatched.get(task.id));
+                    lastMatched.put(task.id, matched);
+                    if (matched && !previous && !executing.contains(task.id)) {
+                        executing.add(task.id);
+                        runActions(task, () -> executing.remove(task.id));
+                    }
                 }
             }
             evaluateTaskAt(tasks, index + 1, done);
@@ -146,38 +149,74 @@ public final class AutomationEngine {
 
     /** 立即评估任务条件（编辑器「测试」按钮也使用） */
     public void evaluate(AutomationTask task, ResultCallback callback) {
+        evaluateTask(task, (matched, known) -> callback.onResult(matched));
+    }
+
+    private interface OutcomeCallback {
+        void onResult(boolean matched, boolean known);
+    }
+
+    /** 求值过程中的状态：车辆/ADAS 数据缺失时标记为未知，不参与触发基线更新 */
+    private static final class EvalState {
+        boolean known = true;
+    }
+
+    /** 拉取条件需要的车辆 / ADAS 快照后求值 */
+    private void evaluateTask(AutomationTask task, OutcomeCallback callback) {
         List<AutomationTask.Condition> conditions = task.conditions;
         if (conditions.isEmpty()) {
-            callback.onResult(false);
+            callback.onResult(false, true);
             return;
         }
         boolean needVehicle = false;
+        boolean needAdas = false;
         for (AutomationTask.Condition condition : conditions) {
             if (AutomationCatalog.SOURCE_VEHICLE.equals(condition.source)) {
                 needVehicle = true;
-                break;
+            } else if (AutomationCatalog.SOURCE_ADAS.equals(condition.source)) {
+                needAdas = true;
             }
         }
-        if (needVehicle) {
+        final boolean fetchVehicle = needVehicle;
+        final boolean fetchAdas = needAdas;
+        if (fetchVehicle) {
             AcCoreBridge.get().requestVehicleState(context, (success, state) ->
-                    evaluateAt(task, 0, new ArrayList<>(), success ? state : null, callback));
+                    loadAdasState(task, fetchAdas, success ? state : null, callback));
         } else {
-            evaluateAt(task, 0, new ArrayList<>(), null, callback);
+            loadAdasState(task, fetchAdas, null, callback);
         }
     }
 
+    private void loadAdasState(AutomationTask task, boolean needAdas,
+                               AcCoreBridge.VehicleState vehicle, OutcomeCallback callback) {
+        if (!needAdas) {
+            evaluateAt(task, 0, new ArrayList<>(), vehicle, null, new EvalState(), callback);
+            return;
+        }
+        AcCoreBridge.get().requestAdasState(context, (success, adas) ->
+                evaluateAt(task, 0, new ArrayList<>(), vehicle, success ? adas : null,
+                        new EvalState(), callback));
+    }
+
     private void evaluateAt(AutomationTask task, int index, List<Boolean> results,
-                            AcCoreBridge.VehicleState state, ResultCallback callback) {
+                            AcCoreBridge.VehicleState state, AcCoreBridge.AdasState adas,
+                            EvalState eval, OutcomeCallback callback) {
         if (index >= task.conditions.size()) {
             boolean matched = combine(task.logic, results);
-            callback.onResult(matched);
+            callback.onResult(matched, eval.known);
             return;
         }
         AutomationTask.Condition condition = task.conditions.get(index);
         if (AutomationCatalog.SOURCE_VEHICLE.equals(condition.source)) {
             int actual = vehicleValue(state, condition.key);
             results.add(actual >= 0 && compare(actual, condition.op, condition.value));
-            evaluateAt(task, index + 1, results, state, callback);
+            evaluateAt(task, index + 1, results, state, adas, eval, callback);
+            return;
+        }
+        if (AutomationCatalog.SOURCE_ADAS.equals(condition.source)) {
+            int actual = adasValue(adas, condition.key, eval);
+            results.add(actual >= 0 && compare(actual, condition.op, condition.value));
+            evaluateAt(task, index + 1, results, state, adas, eval, callback);
             return;
         }
         AcCoreBridge.get().getFeature(context, condition.key, (success, value, message) -> {
@@ -189,8 +228,25 @@ public final class AutomationEngine {
                 matched = cached >= 0 && compare(cached, condition.op, condition.value);
             }
             results.add(matched);
-            evaluateAt(task, index + 1, results, state, callback);
+            evaluateAt(task, index + 1, results, state, adas, eval, callback);
         });
+    }
+
+    /** ADAS 状态取值；无法判断时标记为未知 */
+    private int adasValue(AcCoreBridge.AdasState state, String key, EvalState eval) {
+        if (state == null) {
+            eval.known = false;
+            return -1;
+        }
+        if ("lcc".equals(key)) {
+            int value = state.lccActive();
+            if (value < 0) {
+                eval.known = false;
+            }
+            return value;
+        }
+        eval.known = false;
+        return -1;
     }
 
     /**
@@ -302,6 +358,13 @@ public final class AutomationEngine {
                 return;
             case "trunk":
                 AcCoreBridge.get().controlTrunk(context, action.value == 1,
+                        (success, message) -> executeAction(task, index + 1, done));
+                return;
+            case "windows":
+                // 全部车窗：1=全开 2=全关 4=半开 5=通风，四个车窗下发同一目标值
+                int code = action.value;
+                AcCoreBridge.get().controlAllWindows(context,
+                        new int[]{code, code, code, code},
                         (success, message) -> executeAction(task, index + 1, done));
                 return;
             case "lock":
