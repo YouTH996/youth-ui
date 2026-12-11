@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.media.session.MediaController;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +21,7 @@ import java.util.Map;
 
 import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.core.YouthAccessibilityService;
+import cn.youth996.ui.service.MediaNotificationListenerService;
 
 /**
  * 方向盘按键自定义（参考叁迪助手 1.6.2.4）。
@@ -461,20 +464,46 @@ public final class KeyActionManager {
     }
 
     private void executeMusic(String value) {
-        int keyCode;
         switch (value) {
             case "PREVIOUS":
-                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
                 break;
             case "NEXT":
-                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT);
                 break;
             case "TOGGLE":
             default:
-                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                // 媒体按键路由在暂停后会丢失，单纯的 PLAY_PAUSE 无法恢复播放，
+                // 因此优先按会话状态显式播放/暂停，拿不到会话时才回退按键分发
+                if (!togglePlayback()) {
+                    dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                }
                 break;
         }
-        dispatchMediaKey(keyCode);
+    }
+
+    /** 通过媒体会话显式切换播放/暂停，避免暂停后再次按键无法恢复播放 */
+    private boolean togglePlayback() {
+        MediaNotificationListenerService listenerService = MediaNotificationListenerService.getInstance();
+        MediaController controller = listenerService != null ? listenerService.getMediaController() : null;
+        if (controller == null) {
+            return false;
+        }
+        try {
+            PlaybackState state = controller.getPlaybackState();
+            boolean playing = state != null
+                    && (state.getState() == PlaybackState.STATE_PLAYING
+                    || state.getState() == PlaybackState.STATE_BUFFERING);
+            if (playing) {
+                controller.getTransportControls().pause();
+            } else {
+                controller.getTransportControls().play();
+            }
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "媒体会话播放/暂停失败: " + e.getMessage());
+            return false;
+        }
     }
 
     private void dispatchMediaKey(int keyCode) {
