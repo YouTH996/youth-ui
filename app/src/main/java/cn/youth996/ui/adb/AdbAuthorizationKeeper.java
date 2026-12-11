@@ -346,8 +346,8 @@ public final class AdbAuthorizationKeeper {
             String component = context.getPackageName() + "/" + ACCESSIBILITY_SERVICE_CLASS;
             Settings.Secure.putInt(context.getContentResolver(),
                     Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-            // 关闭状态保持 2.5 秒，确保系统处理到“关闭”并清理旧的失效绑定
-            Thread.sleep(2500);
+            // 关闭状态保持 1.2 秒，压缩启动恢复时间
+            Thread.sleep(1200);
             String current = Settings.Secure.getString(context.getContentResolver(), key);
             if (current != null) {
                 StringBuilder builder = new StringBuilder();
@@ -361,13 +361,13 @@ public final class AdbAuthorizationKeeper {
                     builder.append(item);
                 }
                 Settings.Secure.putString(context.getContentResolver(), key, builder.toString());
-                Thread.sleep(600);
+                Thread.sleep(300);
             }
             appendSecureList(context, key, component);
-            Thread.sleep(600);
+            Thread.sleep(300);
             Settings.Secure.putInt(context.getContentResolver(),
                     Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-            Thread.sleep(3000);
+            Thread.sleep(1500);
             Log.i(TAG, "无障碍服务已重新写回，绑定结果=" + isAccessibilityServiceRunning());
         } catch (Exception e) {
             Log.w(TAG, "强制重新绑定无障碍失败: " + e.getMessage());

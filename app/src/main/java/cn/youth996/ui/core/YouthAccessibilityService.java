@@ -2,14 +2,19 @@ package cn.youth996.ui.core;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.Toast;
 
 import java.util.List;
 
+import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.carcontrol.KeyActionManager;
 import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
 
@@ -57,6 +62,50 @@ public class YouthAccessibilityService extends AccessibilityService {
     public static boolean openRecents() {
         YouthAccessibilityService service = instance;
         return service != null && service.performGlobalAction(GLOBAL_ACTION_RECENTS);
+    }
+
+    /**
+     * 打开最近任务：无障碍可用时走全局动作；安装/重启后服务尚未绑定的窗口期
+     * 通过本机 ADB 补发 APP_SWITCH 键，避免误提示“请开启无障碍服务”。
+     */
+    public static void openRecentsOrFallback(Context context) {
+        if (openRecents()) {
+            return;
+        }
+        final Context appContext = context.getApplicationContext();
+        new AdbEnhancedClient(appContext, "127.0.0.1", 5555)
+                .runShellCommand("input keyevent " + KeyEvent.KEYCODE_APP_SWITCH,
+                        new AdbEnhancedClient.AdbEnhancedCallback() {
+                            @Override
+                            public void onConnectionSuccess() {
+                            }
+
+                            @Override
+                            public void onConnectionFailed(String error) {
+                                showRecentsUnavailable(appContext);
+                            }
+
+                            @Override
+                            public void onCommandExecuted(boolean success, String output) {
+                                if (!success) {
+                                    showRecentsUnavailable(appContext);
+                                }
+                            }
+
+                            @Override
+                            public void onPermissionGranted(String permission) {
+                            }
+
+                            @Override
+                            public void onPermissionDenied(String permission, String reason) {
+                            }
+                        });
+    }
+
+    private static void showRecentsUnavailable(Context context) {
+        new Handler(Looper.getMainLooper()).post(() ->
+                Toast.makeText(context, "最近任务需要无障碍服务或ADB授权",
+                        Toast.LENGTH_SHORT).show());
     }
 
     /** 全局返回（供全局导航栏使用） */

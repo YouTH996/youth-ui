@@ -2857,11 +2857,8 @@ public class MainActivity extends AppCompatActivity {
         // 最近任务按钮
         View btnRecent = findViewById(R.id.btn_recent);
         if (btnRecent != null) {
-            btnRecent.setOnClickListener(v -> {
-                if (!YouthAccessibilityService.openRecents()) {
-                    Toast.makeText(this, "请先开启无障碍服务", Toast.LENGTH_SHORT).show();
-                }
-            });
+            btnRecent.setOnClickListener(v ->
+                    YouthAccessibilityService.openRecentsOrFallback(this));
         }
 
         // 打开原车空调界面

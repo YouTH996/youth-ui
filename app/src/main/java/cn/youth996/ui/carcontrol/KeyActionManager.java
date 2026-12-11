@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -47,6 +48,9 @@ public final class KeyActionManager {
     private static final String[] PRESS_LABEL = {"单击", "双击", "长按"};
 
     private static final int SINGLE_CLICK_DELAY_MS = 300;
+
+    /** 显式配置为「无操作」：拦截按键但不执行任何功能 */
+    private static final String ACTION_NONE = "NONE";
 
     private static final int MIN_TEMP = 17;
     private static final int MAX_TEMP = 33;
@@ -116,7 +120,7 @@ public final class KeyActionManager {
         KEYS.add(new KeyDefinition("KEYCODE_DIAL_ANSWER_CALL", "蓝牙电话键",
                 PRESS_SINGLE));
 
-        addAction("无操作", "无操作", "");
+        addAction("无操作", "无操作", ACTION_NONE);
         addAction("系统操作", "返回", "SYSBTN|BACK");
         addAction("系统操作", "回到桌面", "SYSBTN|HOME");
         addAction("系统操作", "最近任务", "SYSBTN|RECENTS");
@@ -222,13 +226,17 @@ public final class KeyActionManager {
     private final YouthAccessibilityService service;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private int pendingSingleKeyCode = -1;
+    private String pendingSingleKeyName;
     private Runnable pendingSingle;
+    /** 长按已接管、等待丢弃其基键事件的按键 */
+    private final java.util.Set<String> longPressConsumedKeys = new java.util.HashSet<>();
     /** 为保留原车单击功能而回放按键时，临时放行对应按键事件 */
     private final Map<Integer, Long> replayUntil = new java.util.HashMap<>();
 
     public KeyActionManager(YouthAccessibilityService service) {
         this.service = service;
+        // 空调状态由核心服务轮询，提前启动避免首次按键时状态为空
+        AcCoreBridge.get().ensureStarted(service);
     }
 
     /**
@@ -260,11 +268,19 @@ public final class KeyActionManager {
 
         // 车机硬件生成的长按按键（*_LP）直接按名称执行
         if (name.endsWith("_LP")) {
+            KeyDefinition lpDefinition = findKeyByLongPressName(name);
+            if (lpDefinition != null && event.getAction() == KeyEvent.ACTION_DOWN
+                    && event.getRepeatCount() == 0) {
+                // 长按会打断同键的单击/双击判定，并丢弃随后可能上报的基键事件
+                cancelPendingSingle(lpDefinition.keyCodeName);
+                longPressConsumedKeys.add(lpDefinition.keyCodeName);
+            }
             String longAction = prefs(service).getString(name, "");
             if (longAction.isEmpty()) {
                 return false;
             }
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            // 按住不放会产生重复 DOWN，只在首次触发，避免温度/风量连续执行
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 execute(longAction);
             }
             return true;
@@ -274,6 +290,16 @@ public final class KeyActionManager {
         if (definition == null) {
             return false;
         }
+
+        // 长按后残留的基键事件不能再当成单击：抬起事件直接丢弃，
+        // 下一次按下则清理标记并正常处理
+        if (longPressConsumedKeys.contains(name)) {
+            longPressConsumedKeys.remove(name);
+            if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                return true;
+            }
+        }
+
         String single = getAction(service, definition, PRESS_SINGLE);
         String doubleAction = getAction(service, definition, PRESS_DOUBLE);
         // 只配置了长按时，单击/双击按键不拦截，保留原车行为
@@ -290,18 +316,24 @@ public final class KeyActionManager {
         }
 
         if (!doubleAction.isEmpty()) {
-            if (pendingSingle != null && pendingSingleKeyCode == keyCode) {
+            if (pendingSingle != null && name.equals(pendingSingleKeyName)) {
                 // 300ms 内再次抬起 → 双击
                 handler.removeCallbacks(pendingSingle);
                 pendingSingle = null;
-                pendingSingleKeyCode = -1;
+                pendingSingleKeyName = null;
                 execute(doubleAction);
                 return true;
             }
-            pendingSingleKeyCode = keyCode;
+            if (pendingSingle != null) {
+                // 另一个按键的待定单击先立即结算，避免互相覆盖
+                Runnable pending = pendingSingle;
+                handler.removeCallbacks(pending);
+                pending.run();
+            }
+            pendingSingleKeyName = name;
             pendingSingle = () -> {
                 pendingSingle = null;
-                pendingSingleKeyCode = -1;
+                pendingSingleKeyName = null;
                 if (!single.isEmpty()) {
                     execute(single);
                 } else {
@@ -316,6 +348,15 @@ public final class KeyActionManager {
             execute(single);
         }
         return true;
+    }
+
+    /** 长按发生时取消同一按键尚未触发的单击 */
+    private void cancelPendingSingle(String baseKeyName) {
+        if (pendingSingle != null && baseKeyName.equals(pendingSingleKeyName)) {
+            handler.removeCallbacks(pendingSingle);
+            pendingSingle = null;
+            pendingSingleKeyName = null;
+        }
     }
 
     /** 只配置了双击时，单击回放原车按键功能 */
@@ -341,10 +382,20 @@ public final class KeyActionManager {
         return null;
     }
 
+    /** 通过长按键名找到所属按键（如 KEYCODE_AUTO_CUSTOM_KEY_LP → 屏幕旋转键） */
+    private KeyDefinition findKeyByLongPressName(String name) {
+        for (KeyDefinition definition : KEYS) {
+            if (definition.longPressKeyCodeName.equals(name)) {
+                return definition;
+            }
+        }
+        return null;
+    }
+
     // ==================== 功能执行 ====================
 
     private void execute(String action) {
-        if (action == null || action.isEmpty()) {
+        if (action == null || action.isEmpty() || ACTION_NONE.equals(action)) {
             return;
         }
         Log.i(TAG, "执行按键功能: " + action);
@@ -385,16 +436,25 @@ public final class KeyActionManager {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
                 break;
             case "RECENTS":
-                YouthAccessibilityService.openRecents();
+                if (!YouthAccessibilityService.openRecents()) {
+                    runAdbKeyEvent(KeyEvent.KEYCODE_APP_SWITCH);
+                }
                 break;
             case "SCREENSHOT":
                 // 与叁迪一致：发送比亚迪系统截屏广播
                 sendBroadcast(new Intent("com.byd.action.screenshot_from_voice"),
                         "com.android.permission.screenshot_from_voice");
                 break;
-            case "SCREENOFF":
-                runAdbKeyEvent(KeyEvent.KEYCODE_POWER);
+            case "SCREENOFF": {
+                // 优先使用无障碍息屏，避免依赖 ADB
+                boolean locked = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        && service.performGlobalAction(
+                                AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+                if (!locked) {
+                    runAdbKeyEvent(KeyEvent.KEYCODE_POWER);
+                }
                 break;
+            }
             default:
                 break;
         }
@@ -435,8 +495,15 @@ public final class KeyActionManager {
         AcCoreBridge.AcState state = bridge.getLastState();
         switch (value) {
             case "POWER": {
-                int power = state != null && state.power == 1 ? 0 : 1;
-                sendAcValue("power", power);
+                if (state == null || state.power < 0) {
+                    // 尚未拿到状态时先读取一次，再根据真实状态切换，避免永远只会打开
+                    bridge.requestState(service, (success, message, fresh) -> {
+                        int target = success && fresh != null && fresh.power == 1 ? 0 : 1;
+                        sendAcValue("power", target);
+                    });
+                } else {
+                    sendAcValue("power", state.power == 1 ? 0 : 1);
+                }
                 break;
             }
             case "TEMP_UP": {
