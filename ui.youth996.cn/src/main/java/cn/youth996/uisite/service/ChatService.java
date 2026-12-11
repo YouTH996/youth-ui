@@ -15,14 +15,18 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
@@ -47,15 +51,18 @@ public class ChatService {
     private final ChatRoomRepository roomRepository;
     private final ChatMessageRepository messageRepository;
     private final ChatPresenceService presenceService;
+    private final ObjectMapper objectMapper;
 
     public ChatService(ChatUserRepository userRepository,
                        ChatRoomRepository roomRepository,
                        ChatMessageRepository messageRepository,
-                       ChatPresenceService presenceService) {
+                       ChatPresenceService presenceService,
+                       ObjectMapper objectMapper) {
         this.userRepository = userRepository;
         this.roomRepository = roomRepository;
         this.messageRepository = messageRepository;
         this.presenceService = presenceService;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -67,12 +74,15 @@ public class ChatService {
             throw new IllegalArgumentException("微信身份信息不完整");
         }
         String nickname = normalizeNickname(rawNickname, openId);
-        ChatUser user = userRepository.findByOpenId(openId).orElseGet(() -> {
-            ChatUser created = new ChatUser();
-            created.setOpenId(openId);
-            created.setToken(UUID.randomUUID().toString().replace("-", ""));
-            return created;
-        });
+        ChatUser user = userRepository.findByOpenId(openId).orElse(null);
+        if (user != null && user.isBanned()) {
+            throw new ChatBannedException("账号已被封禁：" + bannedReason(user));
+        }
+        if (user == null) {
+            user = new ChatUser();
+            user.setOpenId(openId);
+            user.setToken(UUID.randomUUID().toString().replace("-", ""));
+        }
         user.setUnionId(unionId);
         user.setNickname(nickname);
         user.setAvatarColor(avatarColor(nickname));
@@ -89,12 +99,18 @@ public class ChatService {
     public ChatLoginResponse loginAsGuest(String ipHash, String token) {
         ChatUser existing = findByToken(token);
         if (existing != null) {
+            if (existing.isBanned()) {
+                throw new ChatBannedException("账号已被封禁：" + bannedReason(existing));
+            }
             existing.setLastActiveAt(Instant.now());
             if (existing.getOpenId() == null) {
                 existing.setGuestIpHash(ipHash);
             }
             userRepository.save(existing);
             return new ChatLoginResponse(existing.getToken(), ChatUserView.from(existing));
+        }
+        if (ipHash != null && !ipHash.isBlank() && userRepository.existsByGuestIpHashAndBannedTrue(ipHash)) {
+            throw new ChatBannedException("当前网络已被限制，无法创建新的游客身份");
         }
         ChatUser user = new ChatUser();
         user.setNickname(uniqueGuestNickname());
@@ -118,7 +134,15 @@ public class ChatService {
         if (user == null) {
             throw new ChatAuthException("登录状态已失效，请重新进入群聊");
         }
+        if (user.isBanned()) {
+            throw new ChatBannedException("账号已被封禁：" + bannedReason(user));
+        }
         return user;
+    }
+
+    private static String bannedReason(ChatUser user) {
+        String reason = user.getBanReason();
+        return reason == null || reason.isBlank() ? "请联系管理员" : reason;
     }
 
     @Transactional(readOnly = true)
@@ -189,6 +213,8 @@ public class ChatService {
             if (content.length() > MAX_TEXT_LENGTH) {
                 throw new IllegalArgumentException("消息最多 " + MAX_TEXT_LENGTH + " 个字符");
             }
+        } else if ("FILE".equals(type)) {
+            content = normalizeFileContent(rawContent);
         } else {
             throw new IllegalArgumentException("不支持的消息类型");
         }
@@ -227,6 +253,58 @@ public class ChatService {
         return toMessageView(message);
     }
 
+    private String normalizeFileContent(String rawContent) {
+        if (rawContent == null || rawContent.isBlank()) {
+            throw new IllegalArgumentException("文件信息不能为空");
+        }
+        Map<String, Object> payload;
+        try {
+            payload = objectMapper.readValue(rawContent, new TypeReference<Map<String, Object>>() {
+            });
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("文件信息格式不正确");
+        }
+        String url = payload.get("url") == null ? "" : String.valueOf(payload.get("url")).strip();
+        String prefix = "/api/chat/files/";
+        if (!url.startsWith(prefix)) {
+            throw new IllegalArgumentException("文件地址不正确");
+        }
+        String filename = url.substring(prefix.length());
+        if (!filename.matches("[A-Za-z0-9._-]{1,80}")) {
+            throw new IllegalArgumentException("文件地址不正确");
+        }
+        String name = payload.get("name") == null ? "文件" : String.valueOf(payload.get("name")).strip();
+        if (name.isEmpty()) {
+            name = "文件";
+        }
+        if (name.length() > 120) {
+            name = name.substring(0, 120);
+        }
+        long size = 0;
+        Object sizeValue = payload.get("size");
+        if (sizeValue instanceof Number number) {
+            size = number.longValue();
+        } else if (sizeValue != null) {
+            try {
+                size = Long.parseLong(String.valueOf(sizeValue));
+            } catch (NumberFormatException ignored) {
+                size = 0;
+            }
+        }
+        if (size < 0 || size > 100L * 1024 * 1024) {
+            throw new IllegalArgumentException("文件大小不正确");
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        normalized.put("url", url);
+        normalized.put("name", name);
+        normalized.put("size", size);
+        try {
+            return objectMapper.writeValueAsString(normalized);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("文件信息格式不正确");
+        }
+    }
+
     public static List<String> extractMentions(String content) {
         if (content == null || content.isEmpty()) {
             return List.of();
@@ -246,6 +324,9 @@ public class ChatService {
         if ("IMAGE".equals(message.contentType())) {
             return "[图片]";
         }
+        if ("FILE".equals(message.contentType())) {
+            return "[文件]";
+        }
         String text = message.content() == null ? "" : message.content().replaceAll("\\s+", " ").strip();
         return text.length() > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + "…" : text;
     }
@@ -260,6 +341,8 @@ public class ChatService {
                 preview = "消息已撤回";
             } else if ("IMAGE".equals(last.getContentType())) {
                 preview = "[图片]";
+            } else if ("FILE".equals(last.getContentType())) {
+                preview = "[文件]";
             } else {
                 String text = last.getContent() == null ? "" : last.getContent().replaceAll("\\s+", " ").strip();
                 preview = text.length() > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + "…" : text;
@@ -282,7 +365,8 @@ public class ChatService {
 
     private ChatMessageView toMessageView(ChatMessage message) {
         boolean recalled = message.isRecalled();
-        List<String> mentions = recalled ? List.of() : extractMentions(message.getContent());
+        List<String> mentions = (recalled || "FILE".equals(message.getContentType()))
+                ? List.of() : extractMentions(message.getContent());
         return new ChatMessageView(
                 message.getId(),
                 message.getRoomId(),

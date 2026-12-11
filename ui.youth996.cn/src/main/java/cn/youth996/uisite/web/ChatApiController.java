@@ -149,6 +149,13 @@ public class ChatApiController {
         return new ChatUploadView(uploadService.store(file));
     }
 
+    @PostMapping("/upload/file")
+    public ChatUploadView uploadFile(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                     @RequestParam("file") MultipartFile file) {
+        chatService.requireUser(token);
+        return new ChatUploadView(uploadService.storeFile(file));
+    }
+
     private static ResponseEntity<Void> redirectWithError(String message) {
         return redirect("/chat?wechatError=" + encode(message == null ? "微信登录失败" : message));
     }

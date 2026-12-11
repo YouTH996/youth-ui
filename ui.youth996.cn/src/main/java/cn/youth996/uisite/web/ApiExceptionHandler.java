@@ -1,6 +1,7 @@
 package cn.youth996.uisite.web;
 
 import cn.youth996.uisite.service.ChatAuthException;
+import cn.youth996.uisite.service.ChatBannedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -38,9 +39,14 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", ex.getMessage()));
     }
 
+    @ExceptionHandler(ChatBannedException.class)
+    public ResponseEntity<Map<String, String>> handleChatBanned(ChatBannedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", ex.getMessage()));
+    }
+
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<Map<String, String>> handleMaxUpload(MaxUploadSizeExceededException ex) {
-        return ResponseEntity.badRequest().body(Map.of("message", "图片大小不能超过 5MB"));
+        return ResponseEntity.badRequest().body(Map.of("message", "上传文件不能超过 100MB"));
     }
 
     @ExceptionHandler(IllegalStateException.class)

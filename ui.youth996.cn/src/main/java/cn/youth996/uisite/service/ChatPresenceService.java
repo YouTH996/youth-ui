@@ -4,6 +4,7 @@ import cn.youth996.uisite.dto.ChatUserView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import tools.jackson.databind.ObjectMapper;
@@ -134,6 +135,31 @@ public class ChatPresenceService {
         for (SessionState state : sessions.values()) {
             sendText(state.session, json);
         }
+    }
+
+    /**
+     * 将指定用户的所有连接通知并断开，返回断开的连接数。
+     */
+    public int disconnectUser(Long userId, String reason) {
+        if (userId == null) {
+            return 0;
+        }
+        String message = reason == null || reason.isBlank() ? "账号已被封禁" : reason;
+        Map<String, Object> event = Map.of("type", "BANNED", "message", message);
+        int count = 0;
+        for (SessionState state : sessions.values()) {
+            if (!userId.equals(state.user.id())) {
+                continue;
+            }
+            send(state.session, event);
+            try {
+                state.session.close(CloseStatus.POLICY_VIOLATION.withReason("账号已被封禁"));
+            } catch (Exception ex) {
+                log.debug("断开被封禁用户连接失败: {}", ex.getMessage());
+            }
+            count++;
+        }
+        return count;
     }
 
     private void sendText(WebSocketSession session, String json) {

@@ -1140,3 +1140,91 @@ button {
     transition-duration: .01ms !important;
   }
 }
+
+/* ============ chat messages ============ */
+.chat-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.chat-filters select,
+.chat-filters input {
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(8, 14, 22, .8);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.chat-filters select {
+  min-width: 160px;
+}
+
+.chat-filters input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.chat-filters select:focus,
+.chat-filters input:focus {
+  border-color: rgba(67, 230, 255, .45);
+}
+
+.chat-content {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.user-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #04121a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ban-tag {
+  display: inline-flex;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 143, 171, .35);
+  border-radius: 6px;
+  color: #ff8fab;
+  font-size: 11px;
+}
+
+.ok-tag {
+  display: inline-flex;
+  padding: 2px 8px;
+  border: 1px solid rgba(74, 222, 128, .3);
+  border-radius: 6px;
+  color: #4ade80;
+  font-size: 11px;
+}

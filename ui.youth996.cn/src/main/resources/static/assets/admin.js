@@ -94,7 +94,9 @@
       tabs: [
         { key: 'settings', label: '基础设置', code: '01' },
         { key: 'contents', label: '页面内容', code: '02' },
-        { key: 'versions', label: '版本管理', code: '03' }
+        { key: 'versions', label: '版本管理', code: '03' },
+        { key: 'chat', label: '群聊消息', code: '04' },
+        { key: 'users', label: '用户管理', code: '05' }
       ],
       settings: {
         siteName: '',
@@ -108,6 +110,23 @@
       },
       contents: [],
       versions: [],
+      chatRooms: [],
+      chatMessages: [],
+      chatTotal: 0,
+      chatPages: 0,
+      chatPage: 0,
+      chatPageSize: 20,
+      chatRoomId: '',
+      chatKeyword: '',
+      chatLoading: false,
+      chatUsers: [],
+      usersTotal: 0,
+      usersPages: 0,
+      usersPage: 0,
+      usersPageSize: 20,
+      usersKeyword: '',
+      usersBanned: '',
+      usersLoading: false,
       loading: false,
       savingSettings: false,
       savingContent: false,
@@ -123,6 +142,22 @@
         return this.tabs.filter(function (item) {
           return item.key === current;
         })[0] || this.tabs[0];
+      },
+      chatPageCount: function () {
+        return Math.max(this.chatPages, 1);
+      },
+      usersPageCount: function () {
+        return Math.max(this.usersPages, 1);
+      }
+    },
+    watch: {
+      tab: function (value) {
+        if (value === 'chat' && this.token) {
+          this.loadChatMessages();
+        }
+        if (value === 'users' && this.token) {
+          this.loadChatUsers();
+        }
       }
     },
     methods: {
@@ -168,6 +203,15 @@
         localStorage.removeItem(STORAGE_KEY);
         this.contents = [];
         this.versions = [];
+        this.chatRooms = [];
+        this.chatMessages = [];
+        this.chatTotal = 0;
+        this.chatPages = 0;
+        this.chatPage = 0;
+        this.chatUsers = [];
+        this.usersTotal = 0;
+        this.usersPages = 0;
+        this.usersPage = 0;
         this.contentModal = { open: false, key: '', title: '', html: '' };
         this.versionModal = { open: false, id: null, form: emptyVersionForm() };
         document.body.style.overflow = '';
@@ -178,11 +222,13 @@
           var responses = await Promise.all([
             http.get('/settings'),
             http.get('/contents'),
-            http.get('/versions')
+            http.get('/versions'),
+            http.get('/chat/rooms')
           ]);
           this.settings = responses[0].data;
           this.contents = responses[1].data;
           this.versions = responses[2].data;
+          this.chatRooms = responses[3].data;
         } catch (error) {
           this.showToast(this.messageFrom(error, '站点数据加载失败'), 'error');
         } finally {
@@ -319,6 +365,166 @@
           this.showToast('版本已删除');
         } catch (error) {
           this.showToast(this.messageFrom(error, '删除失败'), 'error');
+        }
+      },
+      searchChatMessages: function () {
+        this.chatPage = 0;
+        this.loadChatMessages();
+      },
+      prevChatPage: function () {
+        if (this.chatPage <= 0) {
+          return;
+        }
+        this.chatPage -= 1;
+        this.loadChatMessages();
+      },
+      nextChatPage: function () {
+        if (this.chatPage + 1 >= this.chatPages) {
+          return;
+        }
+        this.chatPage += 1;
+        this.loadChatMessages();
+      },
+      loadChatMessages: async function () {
+        if (!this.token) {
+          return;
+        }
+        this.chatLoading = true;
+        try {
+          var params = { page: this.chatPage, size: this.chatPageSize };
+          if (this.chatRoomId !== '' && this.chatRoomId !== null && this.chatRoomId !== undefined) {
+            params.roomId = this.chatRoomId;
+          }
+          if (this.chatKeyword) {
+            params.keyword = this.chatKeyword;
+          }
+          var response = await http.get('/chat/messages', { params: params });
+          this.chatMessages = response.data.items || [];
+          this.chatTotal = response.data.total || 0;
+          this.chatPages = response.data.pages || 0;
+          this.chatPage = response.data.page || 0;
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '群聊消息加载失败'), 'error');
+        } finally {
+          this.chatLoading = false;
+        }
+      },
+      removeChatMessage: async function (message) {
+        if (!window.confirm('确定删除 ' + message.nickname + ' 的这条消息吗？删除后不可恢复，线上会同步移除。')) {
+          return;
+        }
+        try {
+          await http.delete('/chat/messages/' + message.id);
+          this.showToast('消息已删除');
+          if (this.chatMessages.length === 1 && this.chatPage > 0) {
+            this.chatPage -= 1;
+          }
+          await this.loadChatMessages();
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '删除失败'), 'error');
+        }
+      },
+      chatPreview: function (message) {
+        if (message.recalled) {
+          return '消息已撤回';
+        }
+        if (message.contentType === 'IMAGE') {
+          return '[图片]';
+        }
+        if (message.contentType === 'FILE') {
+          try {
+            var file = JSON.parse(message.content);
+            return '[文件] ' + (file.name || '未命名文件');
+          } catch (error) {
+            return '[文件]';
+          }
+        }
+        var text = (message.content || '').replace(/\s+/g, ' ').trim();
+        return text.length > 100 ? text.slice(0, 100) + '…' : text;
+      },
+      chatTypeLabel: function (type) {
+        if (type === 'IMAGE') {
+          return '图片';
+        }
+        if (type === 'FILE') {
+          return '文件';
+        }
+        return '文本';
+      },
+      formatChatTime: function (value) {
+        if (!value) {
+          return '—';
+        }
+        var date = new Date(value);
+        if (isNaN(date.getTime())) {
+          return value;
+        }
+        return date.toLocaleString('zh-CN', { hour12: false });
+      },
+      searchChatUsers: function () {
+        this.usersPage = 0;
+        this.loadChatUsers();
+      },
+      prevUsersPage: function () {
+        if (this.usersPage <= 0) {
+          return;
+        }
+        this.usersPage -= 1;
+        this.loadChatUsers();
+      },
+      nextUsersPage: function () {
+        if (this.usersPage + 1 >= this.usersPages) {
+          return;
+        }
+        this.usersPage += 1;
+        this.loadChatUsers();
+      },
+      loadChatUsers: async function () {
+        if (!this.token) {
+          return;
+        }
+        this.usersLoading = true;
+        try {
+          var params = { page: this.usersPage, size: this.usersPageSize };
+          if (this.usersKeyword) {
+            params.keyword = this.usersKeyword;
+          }
+          if (this.usersBanned !== '') {
+            params.banned = this.usersBanned === 'true';
+          }
+          var response = await http.get('/chat/users', { params: params });
+          this.chatUsers = response.data.items || [];
+          this.usersTotal = response.data.total || 0;
+          this.usersPages = response.data.pages || 0;
+          this.usersPage = response.data.page || 0;
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '用户列表加载失败'), 'error');
+        } finally {
+          this.usersLoading = false;
+        }
+      },
+      banChatUser: async function (user) {
+        if (!window.confirm('确定封禁「' + user.nickname + '」吗？封禁后该用户会立即断开连接。')) {
+          return;
+        }
+        try {
+          await http.post('/chat/users/' + user.id + '/ban', { reason: '管理员封禁' });
+          this.showToast('用户已封禁');
+          await this.loadChatUsers();
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '封禁失败'), 'error');
+        }
+      },
+      unbanChatUser: async function (user) {
+        if (!window.confirm('确定解封「' + user.nickname + '」吗？')) {
+          return;
+        }
+        try {
+          await http.post('/chat/users/' + user.id + '/unban');
+          this.showToast('用户已解封');
+          await this.loadChatUsers();
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '解封失败'), 'error');
         }
       }
     },

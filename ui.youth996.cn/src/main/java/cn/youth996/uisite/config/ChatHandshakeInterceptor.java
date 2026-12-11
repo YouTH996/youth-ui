@@ -3,6 +3,7 @@ package cn.youth996.uisite.config;
 import cn.youth996.uisite.domain.ChatUser;
 import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.service.ChatService;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.stereotype.Component;
@@ -33,7 +34,8 @@ public class ChatHandshakeInterceptor implements HandshakeInterceptor {
                 .getQueryParams()
                 .getFirst("token");
         ChatUser user = chatService.findByToken(token);
-        if (user == null) {
+        if (user == null || user.isBanned()) {
+            response.setStatusCode(HttpStatus.FORBIDDEN);
             return false;
         }
         attributes.put(ATTR_USER, ChatUserView.from(user));

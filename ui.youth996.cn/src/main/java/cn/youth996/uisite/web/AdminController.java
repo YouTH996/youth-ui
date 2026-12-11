@@ -1,9 +1,14 @@
 package cn.youth996.uisite.web;
 
+import cn.youth996.uisite.dto.AdminChatMessagePage;
+import cn.youth996.uisite.dto.AdminChatUserPage;
+import cn.youth996.uisite.dto.ChatRoomView;
 import cn.youth996.uisite.dto.ContentUpdateRequest;
 import cn.youth996.uisite.dto.ContentView;
 import cn.youth996.uisite.dto.VersionRequest;
 import cn.youth996.uisite.dto.VersionView;
+import cn.youth996.uisite.service.ChatAdminService;
+import cn.youth996.uisite.service.ChatService;
 import cn.youth996.uisite.service.SiteService;
 import cn.youth996.uisite.service.VersionService;
 import jakarta.validation.Valid;
@@ -28,10 +33,15 @@ public class AdminController {
 
     private final SiteService siteService;
     private final VersionService versionService;
+    private final ChatAdminService chatAdminService;
+    private final ChatService chatService;
 
-    public AdminController(SiteService siteService, VersionService versionService) {
+    public AdminController(SiteService siteService, VersionService versionService,
+                           ChatAdminService chatAdminService, ChatService chatService) {
         this.siteService = siteService;
         this.versionService = versionService;
+        this.chatAdminService = chatAdminService;
+        this.chatService = chatService;
     }
 
     @GetMapping("/settings")
@@ -74,5 +84,44 @@ public class AdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteVersion(@PathVariable Long id) {
         versionService.delete(id);
+    }
+
+    @GetMapping("/chat/rooms")
+    public List<ChatRoomView> chatRooms() {
+        return chatService.listRooms();
+    }
+
+    @GetMapping("/chat/messages")
+    public AdminChatMessagePage chatMessages(@RequestParam(required = false) Long roomId,
+                                             @RequestParam(required = false) String keyword,
+                                             @RequestParam(defaultValue = "0") int page,
+                                             @RequestParam(defaultValue = "20") int size) {
+        return chatAdminService.listMessages(roomId, keyword, page, size);
+    }
+
+    @DeleteMapping("/chat/messages/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteChatMessage(@PathVariable Long id) {
+        chatAdminService.deleteMessage(id);
+    }
+
+    @GetMapping("/chat/users")
+    public AdminChatUserPage chatUsers(@RequestParam(required = false) String keyword,
+                                       @RequestParam(required = false) Boolean banned,
+                                       @RequestParam(defaultValue = "0") int page,
+                                       @RequestParam(defaultValue = "20") int size) {
+        return chatAdminService.listUsers(keyword, banned, page, size);
+    }
+
+    @PostMapping("/chat/users/{id}/ban")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void banChatUser(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
+        chatAdminService.banUser(id, body == null ? null : body.get("reason"));
+    }
+
+    @PostMapping("/chat/users/{id}/unban")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void unbanChatUser(@PathVariable Long id) {
+        chatAdminService.unbanUser(id);
     }
 }

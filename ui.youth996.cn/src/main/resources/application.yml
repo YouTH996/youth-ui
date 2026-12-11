@@ -26,8 +26,8 @@ spring:
     time-zone: Asia/Shanghai
   servlet:
     multipart:
-      max-file-size: 8MB
-      max-request-size: 8MB
+      max-file-size: 100MB
+      max-request-size: 105MB
 
 site:
   admin:
@@ -38,6 +38,12 @@ site:
   chat:
     # 群聊图片存储目录，默认随 H2 数据文件一起放在 data 目录
     upload-dir: ${CHAT_UPLOAD_DIR:./data/uploads/chat}
+    # 普通文件存储目录，与图片分开放，避免被静态资源直接内联访问
+    file-upload-dir: ${CHAT_FILE_UPLOAD_DIR:./data/uploads/files}
+    image:
+      # 上传后自动压缩：最长边像素上限与 JPEG 质量
+      max-dimension: ${CHAT_IMAGE_MAX_DIMENSION:1920}
+      quality: ${CHAT_IMAGE_QUALITY:0.82}
     wechat:
       # 微信开放平台「网站应用」的 AppID 与 AppSecret，留空时自动使用游客身份
       app-id: ${WECHAT_APP_ID:}

@@ -12,6 +12,14 @@
 </head>
 <body class="chat-page">
 <div id="app" v-cloak>
+  <div v-if="banned" class="banned-mask">
+    <div class="banned-card">
+      <span class="banned-mark">!</span>
+      <h1>账号已被封禁</h1>
+      <p>{{ banMessage || '如需申诉，请联系管理员。' }}</p>
+      <a class="banned-link" href="/chat">重新进入</a>
+    </div>
+  </div>
   <header class="chat-top">
     <div class="chat-top-inner">
       <a class="chat-brand" href="/">
@@ -141,6 +149,16 @@
                   <div v-else-if="message.contentType === 'IMAGE'" class="msg-image">
                     <img :src="message.content" alt="聊天图片" loading="lazy" @load="onImageLoaded" @click="openLightbox(message.content)">
                   </div>
+                  <div v-else-if="message.contentType === 'FILE'" class="msg-file">
+                    <a class="file-card" :href="fileHref(message)" :download="filePayload(message).name" target="_blank" rel="noopener noreferrer">
+                      <span class="file-icon">{{ fileExt(message) }}</span>
+                      <span class="file-info">
+                        <strong>{{ filePayload(message).name }}</strong>
+                        <small>{{ formatBytes(filePayload(message).size) }}</small>
+                      </span>
+                      <span class="file-action">下载</span>
+                    </a>
+                  </div>
                   <div v-else class="msg-bubble" v-html="renderText(message)"></div>
                 </div>
               </div>
@@ -166,8 +184,11 @@
           </div>
           <div class="composer-tools">
             <button class="tool-btn" :class="{ active: emojiOpen }" @click="emojiOpen = !emojiOpen" title="表情">☺</button>
-            <button class="tool-btn" @click="$refs.fileInput.click()" :disabled="uploading" title="发送图片">
+            <button class="tool-btn" @click="$refs.fileInput.click()" :disabled="uploading" title="发送图片（自动压缩）">
               {{ uploading ? '上传中…' : '图片' }}
+            </button>
+            <button class="tool-btn" @click="$refs.fileUploadInput.click()" :disabled="uploadingFile" title="发送文件（最大 100MB）">
+              {{ uploadingFile ? '上传中…' : '文件' }}
             </button>
             <span class="composer-hint">Enter 发送 · Shift + Enter 换行 · 输入 @ 提及成员</span>
           </div>
@@ -341,7 +362,8 @@
     <div v-if="toast.message" class="toast">{{ toast.message }}</div>
   </transition>
 
-  <input ref="fileInput" type="file" accept="image/*" hidden @change="onFileChange">
+  <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden @change="onFileChange">
+  <input ref="fileUploadInput" type="file" hidden @change="onFileUploadChange">
 </div>
 
 <script src="/vendor/vue.min.js"></script>

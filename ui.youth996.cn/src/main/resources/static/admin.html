@@ -211,6 +211,129 @@
             </table>
           </div>
         </section>
+        <!-- 群聊消息 -->
+        <section v-show="tab === 'chat'" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>群聊消息</h2>
+              <p>查看用户发送的消息，删除后线上群聊会同步移除。</p>
+            </div>
+            <button class="btn-outline" @click="loadChatMessages" :disabled="chatLoading">
+              {{ chatLoading ? '加载中…' : '刷新' }}
+            </button>
+          </div>
+          <div class="chat-filters">
+            <select v-model="chatRoomId" @change="searchChatMessages">
+              <option value="">全部群组</option>
+              <option v-for="room in chatRooms" :key="room.id" :value="room.id">{{ room.name }}</option>
+            </select>
+            <input v-model.trim="chatKeyword" placeholder="搜索昵称或消息内容" @keyup.enter="searchChatMessages">
+            <button class="btn-primary" @click="searchChatMessages">搜索</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+              <tr>
+                <th>时间</th>
+                <th>群组</th>
+                <th>用户</th>
+                <th>类型</th>
+                <th>内容</th>
+                <th class="right">操作</th>
+              </tr>
+              </thead>
+              <tbody>
+              <tr v-for="message in chatMessages" :key="message.id">
+                <td class="mono">{{ formatChatTime(message.createdAt) }}</td>
+                <td>{{ message.roomName }}</td>
+                <td>{{ message.nickname }}</td>
+                <td><span class="platform-tag">{{ chatTypeLabel(message.contentType) }}</span></td>
+                <td class="chat-content" :title="chatPreview(message)">{{ chatPreview(message) }}</td>
+                <td class="right actions">
+                  <button class="danger" @click="removeChatMessage(message)">删除</button>
+                </td>
+              </tr>
+              <tr v-if="!chatMessages.length">
+                <td colspan="6" class="empty-cell">{{ chatLoading ? '正在加载消息…' : '暂无消息' }}</td>
+              </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <button class="btn-outline" :disabled="chatPage <= 0 || chatLoading" @click="prevChatPage">上一页</button>
+            <span>第 {{ chatPage + 1 }} / {{ chatPageCount }} 页 · 共 {{ chatTotal }} 条</span>
+            <button class="btn-outline" :disabled="chatPage + 1 >= chatPages || chatLoading" @click="nextChatPage">下一页</button>
+          </div>
+        </section>
+
+        <!-- 用户管理 -->
+        <section v-show="tab === 'users'" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>用户管理</h2>
+              <p>查看群聊用户，封禁后该用户会立即断开连接且无法再次进入。</p>
+            </div>
+            <button class="btn-outline" @click="loadChatUsers" :disabled="usersLoading">
+              {{ usersLoading ? '加载中…' : '刷新' }}
+            </button>
+          </div>
+          <div class="chat-filters">
+            <select v-model="usersBanned" @change="searchChatUsers">
+              <option value="">全部状态</option>
+              <option value="false">正常</option>
+              <option value="true">已封禁</option>
+            </select>
+            <input v-model.trim="usersKeyword" placeholder="搜索昵称或 openId" @keyup.enter="searchChatUsers">
+            <button class="btn-primary" @click="searchChatUsers">搜索</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+              <tr>
+                <th>用户</th>
+                <th>身份</th>
+                <th>OpenID / IP</th>
+                <th>最近活跃</th>
+                <th>状态</th>
+                <th class="right">操作</th>
+              </tr>
+              </thead>
+              <tbody>
+              <tr v-for="user in chatUsers" :key="user.id">
+                <td class="strong">
+                  <div class="user-cell">
+                    <span class="user-avatar" :style="{ background: user.avatarColor }">{{ user.nickname.slice(0, 1) }}</span>
+                    <span>{{ user.nickname }}</span>
+                  </div>
+                </td>
+                <td>
+                  <span class="platform-tag" :class="user.guest ? 'sender' : 'car'">
+                    {{ user.guest ? '游客' : '微信' }}
+                  </span>
+                </td>
+                <td class="mono">{{ user.openId || user.ipHash || '—' }}</td>
+                <td class="mono">{{ formatChatTime(user.lastActiveAt) }}</td>
+                <td>
+                  <span v-if="user.banned" class="ban-tag" :title="user.banReason || ''">已封禁</span>
+                  <span v-else class="ok-tag">正常</span>
+                </td>
+                <td class="right actions">
+                  <button v-if="!user.banned" class="danger" @click="banChatUser(user)">封禁</button>
+                  <button v-else @click="unbanChatUser(user)">解封</button>
+                </td>
+              </tr>
+              <tr v-if="!chatUsers.length">
+                <td colspan="6" class="empty-cell">{{ usersLoading ? '正在加载用户…' : '暂无用户' }}</td>
+              </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <button class="btn-outline" :disabled="usersPage <= 0 || usersLoading" @click="prevUsersPage">上一页</button>
+            <span>第 {{ usersPage + 1 }} / {{ usersPageCount }} 页 · 共 {{ usersTotal }} 人</span>
+            <button class="btn-outline" :disabled="usersPage + 1 >= usersPages || usersLoading" @click="nextUsersPage">下一页</button>
+          </div>
+        </section>
       </template>
     </main>
   </div>

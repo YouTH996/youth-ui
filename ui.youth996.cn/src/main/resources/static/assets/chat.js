@@ -52,6 +52,8 @@
     data: {
       siteName: '轻语桌面',
       booting: true,
+      banned: false,
+      banMessage: '',
       token: '',
       me: null,
       ws: null,
@@ -79,6 +81,7 @@
       typingTimer: null,
       lastTypingAt: 0,
       uploading: false,
+      uploadingFile: false,
       sending: false,
       newMessageHint: 0,
       stickToBottom: true,
@@ -332,7 +335,14 @@
           return vm.enterChat().then(function () {
             vm.booting = false;
           });
-        }).catch(function () {
+        }).catch(function (error) {
+          if (error && error.response && error.response.status === 403) {
+            vm.banned = true;
+            vm.banMessage = vm.messageFrom(error, '账号已被封禁');
+            vm.manualClose = true;
+            vm.booting = false;
+            return;
+          }
           localStorage.removeItem(TOKEN_KEY);
           vm.token = '';
           if (vm.wechat.guestEnabled) {
@@ -352,6 +362,12 @@
           localStorage.setItem(TOKEN_KEY, this.token);
           await this.enterChat();
         } catch (error) {
+          if (error && error.response && error.response.status === 403) {
+            this.banned = true;
+            this.banMessage = this.messageFrom(error, '账号已被封禁');
+            this.manualClose = true;
+            return;
+          }
           this.wechat.error = this.messageFrom(error, '自动登录失败，请稍后重试');
         } finally {
           this.booting = false;
@@ -367,6 +383,13 @@
           this.wechat.error = '';
           await this.enterChat();
         } catch (error) {
+          if (error && error.response && error.response.status === 403) {
+            this.token = '';
+            this.banned = true;
+            this.banMessage = this.messageFrom(error, '账号已被封禁');
+            this.manualClose = true;
+            return;
+          }
           this.token = '';
           this.wechat.error = this.messageFrom(error, '微信登录已失效，请重新扫码');
         } finally {
@@ -651,12 +674,13 @@
         if (!file) {
           return;
         }
-        if (!/^image\//.test(file.type)) {
-          this.showToast('请选择图片文件');
+        var allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+        if (allowed.indexOf(file.type) === -1) {
+          this.showToast('仅支持 JPG、PNG、GIF、WebP 图片');
           return;
         }
-        if (file.size > 5 * 1024 * 1024) {
-          this.showToast('图片大小不能超过 5MB');
+        if (file.size > 20 * 1024 * 1024) {
+          this.showToast('图片大小不能超过 20MB');
           return;
         }
         if (!this.isOnline) {
@@ -667,7 +691,7 @@
         try {
           var form = new FormData();
           form.append('file', file);
-          var response = await http.post('/upload', form);
+          var response = await http.post('/upload', form, { timeout: 600000 });
           this.sendWs({
             type: 'SEND_MESSAGE',
             roomId: this.activeRoomId,
@@ -679,6 +703,81 @@
         } finally {
           this.uploading = false;
         }
+      },
+      onFileUploadChange: async function (event) {
+        var file = event.target.files && event.target.files[0];
+        event.target.value = '';
+        if (!file) {
+          return;
+        }
+        if (file.size > 100 * 1024 * 1024) {
+          this.showToast('文件大小不能超过 100MB');
+          return;
+        }
+        if (!this.isOnline) {
+          this.showToast('连接已断开，正在自动重连…');
+          return;
+        }
+        this.uploadingFile = true;
+        try {
+          var form = new FormData();
+          form.append('file', file);
+          var response = await http.post('/upload/file', form, { timeout: 600000 });
+          this.sendWs({
+            type: 'SEND_MESSAGE',
+            roomId: this.activeRoomId,
+            contentType: 'FILE',
+            content: JSON.stringify({
+              url: response.data.url,
+              name: file.name,
+              size: file.size
+            })
+          }, true);
+        } catch (error) {
+          this.toastError(error, '文件上传失败');
+        } finally {
+          this.uploadingFile = false;
+        }
+      },
+      filePayload: function (message) {
+        if (!message || !message.content) {
+          return { url: '', name: '文件', size: 0 };
+        }
+        try {
+          var data = JSON.parse(message.content);
+          var url = typeof data.url === 'string' && data.url.indexOf('/api/chat/files/') === 0 ? data.url : '';
+          return {
+            url: url,
+            name: typeof data.name === 'string' && data.name ? data.name : '文件',
+            size: Number(data.size) || 0
+          };
+        } catch (error) {
+          return { url: '', name: '文件', size: 0 };
+        }
+      },
+      fileHref: function (message) {
+        var payload = this.filePayload(message);
+        if (!payload.url) {
+          return '#';
+        }
+        return payload.url + '?name=' + encodeURIComponent(payload.name);
+      },
+      fileExt: function (message) {
+        var name = this.filePayload(message).name;
+        var dot = name.lastIndexOf('.');
+        return dot > 0 ? name.slice(dot + 1).slice(0, 4).toUpperCase() : 'FILE';
+      },
+      formatBytes: function (size) {
+        if (!size || size < 0) {
+          return '0 B';
+        }
+        if (size < 1024) {
+          return size + ' B';
+        }
+        if (size < 1024 * 1024) {
+          return (size / 1024).toFixed(1) + ' KB';
+        }
+        return (size / 1024 / 1024).toFixed(1) + ' MB';
       },
       openLightbox: function (url) {
         this.lightbox = url;
@@ -732,7 +831,7 @@
         }
       },
       connect: function () {
-        if (!this.token || this.manualClose) {
+        if (!this.token || this.manualClose || this.banned) {
           return;
         }
         if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) {
@@ -780,7 +879,7 @@
         };
       },
       scheduleReconnect: function () {
-        if (this.manualClose || !this.token || this.reconnectTimer) {
+        if (this.manualClose || this.banned || !this.token || this.reconnectTimer) {
           return;
         }
         var vm = this;
@@ -866,6 +965,12 @@
           case 'MESSAGE_RECALLED':
             this.handleRecalled(data);
             break;
+          case 'MESSAGE_DELETED':
+            this.handleMessageDeleted(data);
+            break;
+          case 'BANNED':
+            this.handleBanned(data.message);
+            break;
           case 'ROOM_ACTIVITY':
             this.handleRoomActivity(data);
             break;
@@ -927,6 +1032,33 @@
           }
         });
         this.showToast((data.nickname || '有人') + ' 撤回了一条消息');
+      },
+      handleMessageDeleted: function (data) {
+        if (!data) {
+          return;
+        }
+        if (data.roomId === this.activeRoomId) {
+          this.messages = this.messages.filter(function (message) {
+            return message.id !== data.messageId;
+          });
+        }
+        this.loadRooms();
+      },
+      handleBanned: function (message) {
+        this.banned = true;
+        this.banMessage = message || '账号已被封禁';
+        this.manualClose = true;
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        if (this.ws) {
+          try {
+            this.ws.close();
+          } catch (error) {
+            /* ignore */
+          }
+          this.ws = null;
+        }
+        this.wsState = 'offline';
       },
       handleRoomActivity: function (data) {
         var room = this.rooms.filter(function (item) {

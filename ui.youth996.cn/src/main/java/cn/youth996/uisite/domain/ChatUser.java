@@ -52,6 +52,16 @@ public class ChatUser {
     @Column(name = "guest_ip_hash", length = 64)
     private String guestIpHash;
 
+    /** 是否被管理员封禁。 */
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean banned;
+
+    @Column(name = "banned_at")
+    private Instant bannedAt;
+
+    @Column(name = "ban_reason", length = 200)
+    private String banReason;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
