@@ -1,0 +1,357 @@
+package cn.youth996.uisite.service;
+
+import cn.youth996.uisite.domain.ChatMessage;
+import cn.youth996.uisite.domain.ChatRoom;
+import cn.youth996.uisite.domain.ChatUser;
+import cn.youth996.uisite.dto.ChatCreateRoomRequest;
+import cn.youth996.uisite.dto.ChatLoginResponse;
+import cn.youth996.uisite.dto.ChatMessageView;
+import cn.youth996.uisite.dto.ChatRoomView;
+import cn.youth996.uisite.dto.ChatUserView;
+import cn.youth996.uisite.repository.ChatMessageRepository;
+import cn.youth996.uisite.repository.ChatRoomRepository;
+import cn.youth996.uisite.repository.ChatUserRepository;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@Service
+public class ChatService {
+
+    private static final int MAX_TEXT_LENGTH = 1000;
+    private static final int PREVIEW_LENGTH = 40;
+    private static final Duration RECALL_WINDOW = Duration.ofMinutes(2);
+    private static final Pattern MENTION_PATTERN = Pattern.compile("@([\\p{L}\\p{N}_-]{1,16})");
+    private static final String[] AVATAR_COLORS = {
+            "#43e6ff", "#ffb457", "#7c9cff", "#4ade80", "#ff8fab",
+            "#c084fc", "#facc15", "#38bdf8", "#fb923c", "#2dd4bf"
+    };
+
+    private final ChatUserRepository userRepository;
+    private final ChatRoomRepository roomRepository;
+    private final ChatMessageRepository messageRepository;
+    private final ChatPresenceService presenceService;
+
+    public ChatService(ChatUserRepository userRepository,
+                       ChatRoomRepository roomRepository,
+                       ChatMessageRepository messageRepository,
+                       ChatPresenceService presenceService) {
+        this.userRepository = userRepository;
+        this.roomRepository = roomRepository;
+        this.messageRepository = messageRepository;
+        this.presenceService = presenceService;
+    }
+
+    /**
+     * 使用微信身份登录：同一 openId 复用同一账号与 token，昵称与头像以最近一次授权为准。
+     */
+    @Transactional
+    public ChatLoginResponse loginWithWechat(String openId, String unionId, String rawNickname, String rawAvatarUrl) {
+        if (openId == null || openId.isBlank()) {
+            throw new IllegalArgumentException("微信身份信息不完整");
+        }
+        String nickname = normalizeNickname(rawNickname, openId);
+        ChatUser user = userRepository.findByOpenId(openId).orElseGet(() -> {
+            ChatUser created = new ChatUser();
+            created.setOpenId(openId);
+            created.setToken(UUID.randomUUID().toString().replace("-", ""));
+            return created;
+        });
+        user.setUnionId(unionId);
+        user.setNickname(nickname);
+        user.setAvatarColor(avatarColor(nickname));
+        user.setAvatarUrl(normalizeAvatarUrl(rawAvatarUrl));
+        user.setLastActiveAt(Instant.now());
+        userRepository.save(user);
+        return new ChatLoginResponse(user.getToken(), ChatUserView.from(user));
+    }
+
+    /**
+     * 微信审核通过前的临时身份：未配置微信登录时，按浏览器 token + 客户端 IP 摘要自动生成游客身份。
+     */
+    @Transactional
+    public ChatLoginResponse loginAsGuest(String ipHash, String token) {
+        ChatUser existing = findByToken(token);
+        if (existing != null) {
+            existing.setLastActiveAt(Instant.now());
+            if (existing.getOpenId() == null) {
+                existing.setGuestIpHash(ipHash);
+            }
+            userRepository.save(existing);
+            return new ChatLoginResponse(existing.getToken(), ChatUserView.from(existing));
+        }
+        ChatUser user = new ChatUser();
+        user.setNickname(uniqueGuestNickname());
+        user.setToken(UUID.randomUUID().toString().replace("-", ""));
+        user.setAvatarColor(avatarColor(user.getNickname()));
+        user.setGuestIpHash(ipHash);
+        userRepository.save(user);
+        return new ChatLoginResponse(user.getToken(), ChatUserView.from(user));
+    }
+
+    public ChatUser findByToken(String token) {
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        return userRepository.findByToken(token.strip()).orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public ChatUser requireUser(String token) {
+        ChatUser user = findByToken(token);
+        if (user == null) {
+            throw new ChatAuthException("登录状态已失效，请重新进入群聊");
+        }
+        return user;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChatRoomView> listRooms() {
+        return roomRepository.findAllByOrderBySortOrderAscIdAsc().stream()
+                .map(this::toRoomView)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ChatRoomView getRoomView(Long roomId) {
+        return toRoomView(getRoom(roomId));
+    }
+
+    @Transactional(readOnly = true)
+    public ChatRoom getRoom(Long roomId) {
+        if (roomId == null) {
+            throw new IllegalArgumentException("缺少群组 ID");
+        }
+        return roomRepository.findById(roomId)
+                .orElseThrow(() -> new NoSuchElementException("群组不存在或已被删除"));
+    }
+
+    @Transactional
+    public ChatRoomView createRoom(ChatUserView user, ChatCreateRoomRequest request) {
+        String name = request.name() == null ? "" : request.name().strip();
+        if (name.length() < 2 || name.length() > 20) {
+            throw new IllegalArgumentException("群组名称需在 2-20 个字符之间");
+        }
+        ChatRoom room = new ChatRoom();
+        room.setName(name);
+        room.setDescription(trimTo(request.description(), 80));
+        room.setAnnouncement(trimTo(request.announcement(), 200));
+        room.setOwnerId(user.id());
+        room.setSortOrder((int) Math.min(Integer.MAX_VALUE, roomRepository.count() * 10 + 10));
+        roomRepository.save(room);
+        return toRoomView(room);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChatMessageView> listMessages(Long roomId, Long beforeId, int limit) {
+        getRoom(roomId);
+        int size = Math.min(Math.max(limit, 1), 100);
+        Pageable pageable = PageRequest.of(0, size);
+        List<ChatMessage> messages = (beforeId == null || beforeId <= 0)
+                ? messageRepository.findByRoomIdOrderByIdDesc(roomId, pageable)
+                : messageRepository.findByRoomIdAndIdLessThanOrderByIdDesc(roomId, beforeId, pageable);
+        List<ChatMessage> ordered = new ArrayList<>(messages);
+        Collections.reverse(ordered);
+        return ordered.stream().map(this::toMessageView).toList();
+    }
+
+    @Transactional
+    public ChatMessageView sendMessage(ChatUserView user, Long roomId, String contentType, String rawContent) {
+        ChatRoom room = getRoom(roomId);
+        String type = contentType == null ? "TEXT" : contentType.toUpperCase(Locale.ROOT);
+        String content;
+        if ("IMAGE".equals(type)) {
+            if (rawContent == null || !rawContent.startsWith("/uploads/chat/")) {
+                throw new IllegalArgumentException("图片地址不正确");
+            }
+            content = rawContent.strip();
+        } else if ("TEXT".equals(type)) {
+            content = rawContent == null ? "" : rawContent.strip();
+            if (content.isEmpty()) {
+                throw new IllegalArgumentException("消息不能为空");
+            }
+            if (content.length() > MAX_TEXT_LENGTH) {
+                throw new IllegalArgumentException("消息最多 " + MAX_TEXT_LENGTH + " 个字符");
+            }
+        } else {
+            throw new IllegalArgumentException("不支持的消息类型");
+        }
+
+        ChatMessage message = new ChatMessage();
+        message.setRoomId(room.getId());
+        message.setUserId(user.id());
+        message.setNickname(user.nickname());
+        message.setAvatarColor(user.avatarColor());
+        message.setAvatarUrl(user.avatarUrl());
+        message.setContentType(type);
+        message.setContent(content);
+        messageRepository.save(message);
+        return toMessageView(message);
+    }
+
+    @Transactional
+    public ChatMessageView recallMessage(ChatUserView user, Long messageId) {
+        if (messageId == null) {
+            throw new IllegalArgumentException("缺少消息 ID");
+        }
+        ChatMessage message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new NoSuchElementException("消息不存在或已被删除"));
+        if (!Objects.equals(message.getUserId(), user.id())) {
+            throw new IllegalArgumentException("只能撤回自己发送的消息");
+        }
+        if (message.isRecalled()) {
+            throw new IllegalArgumentException("消息已撤回");
+        }
+        if (Duration.between(message.getCreatedAt(), Instant.now()).compareTo(RECALL_WINDOW) > 0) {
+            throw new IllegalArgumentException("发送超过 2 分钟的消息无法撤回");
+        }
+        message.setRecalled(true);
+        message.setContent("");
+        messageRepository.save(message);
+        return toMessageView(message);
+    }
+
+    public static List<String> extractMentions(String content) {
+        if (content == null || content.isEmpty()) {
+            return List.of();
+        }
+        Set<String> mentions = new LinkedHashSet<>();
+        Matcher matcher = MENTION_PATTERN.matcher(content);
+        while (matcher.find()) {
+            mentions.add(matcher.group(1));
+        }
+        return new ArrayList<>(mentions);
+    }
+
+    public static String preview(ChatMessageView message) {
+        if (message.recalled()) {
+            return "消息已撤回";
+        }
+        if ("IMAGE".equals(message.contentType())) {
+            return "[图片]";
+        }
+        String text = message.content() == null ? "" : message.content().replaceAll("\\s+", " ").strip();
+        return text.length() > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + "…" : text;
+    }
+
+    private ChatRoomView toRoomView(ChatRoom room) {
+        ChatMessage last = messageRepository.findFirstByRoomIdOrderByIdDesc(room.getId()).orElse(null);
+        String preview = "";
+        String lastNickname = "";
+        String lastAt = "";
+        if (last != null) {
+            if (last.isRecalled()) {
+                preview = "消息已撤回";
+            } else if ("IMAGE".equals(last.getContentType())) {
+                preview = "[图片]";
+            } else {
+                String text = last.getContent() == null ? "" : last.getContent().replaceAll("\\s+", " ").strip();
+                preview = text.length() > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + "…" : text;
+            }
+            lastNickname = last.getNickname();
+            lastAt = last.getCreatedAt().toString();
+        }
+        return new ChatRoomView(
+                room.getId(),
+                room.getName(),
+                nullable(room.getDescription()),
+                nullable(room.getAnnouncement()),
+                presenceService.onlineCount(room.getId()),
+                messageRepository.countByRoomId(room.getId()),
+                preview,
+                lastNickname,
+                lastAt
+        );
+    }
+
+    private ChatMessageView toMessageView(ChatMessage message) {
+        boolean recalled = message.isRecalled();
+        List<String> mentions = recalled ? List.of() : extractMentions(message.getContent());
+        return new ChatMessageView(
+                message.getId(),
+                message.getRoomId(),
+                message.getUserId(),
+                message.getNickname(),
+                message.getAvatarColor(),
+                message.getAvatarUrl(),
+                message.getContentType(),
+                recalled ? "" : nullable(message.getContent()),
+                recalled,
+                mentions,
+                message.getCreatedAt().toString()
+        );
+    }
+
+    private static String trimTo(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.strip();
+        return trimmed.length() > max ? trimmed.substring(0, max) : trimmed;
+    }
+
+    private static String nullable(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String avatarColor(String nickname) {
+        return AVATAR_COLORS[Math.floorMod(nickname.hashCode(), AVATAR_COLORS.length)];
+    }
+
+    private String uniqueGuestNickname() {
+        for (int i = 0; i < 20; i++) {
+            String candidate = "访客" + (1000 + ThreadLocalRandom.current().nextInt(9000));
+            if (!userRepository.existsByNickname(candidate)) {
+                return candidate;
+            }
+        }
+        return "访客" + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+    }
+
+    private static String normalizeNickname(String rawNickname, String openId) {
+        String nickname = rawNickname == null ? "" : rawNickname.strip();
+        if (nickname.isEmpty()) {
+            String suffix = openId.length() > 4 ? openId.substring(openId.length() - 4) : openId;
+            nickname = "微信用户" + suffix;
+        }
+        return truncate(nickname, 20);
+    }
+
+    private static String truncate(String value, int max) {
+        if (value.length() <= max) {
+            return value;
+        }
+        int end = max;
+        if (Character.isHighSurrogate(value.charAt(end - 1))) {
+            end -= 1;
+        }
+        return value.substring(0, end);
+    }
+
+    private static String normalizeAvatarUrl(String rawAvatarUrl) {
+        String url = rawAvatarUrl == null ? "" : rawAvatarUrl.strip();
+        if (url.isEmpty()) {
+            return null;
+        }
+        if (url.startsWith("http://")) {
+            url = "https://" + url.substring("http://".length());
+        }
+        return url.length() > 512 ? null : url;
+    }
+}

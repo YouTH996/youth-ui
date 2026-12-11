@@ -1,0 +1,208 @@
+package cn.youth996.uisite.web;
+
+import cn.youth996.uisite.config.ChatWebSocketProperties;
+import cn.youth996.uisite.domain.ChatUser;
+import cn.youth996.uisite.dto.ChatCreateRoomRequest;
+import cn.youth996.uisite.dto.ChatLoginResponse;
+import cn.youth996.uisite.dto.ChatMessageView;
+import cn.youth996.uisite.dto.ChatRoomView;
+import cn.youth996.uisite.dto.ChatUploadView;
+import cn.youth996.uisite.dto.ChatUserView;
+import cn.youth996.uisite.dto.ChatWechatExchangeRequest;
+import cn.youth996.uisite.dto.WechatProfile;
+import cn.youth996.uisite.service.ChatService;
+import cn.youth996.uisite.service.ChatUploadService;
+import cn.youth996.uisite.service.WechatLoginException;
+import cn.youth996.uisite.service.WechatLoginService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/chat")
+public class ChatApiController {
+
+    private final ChatService chatService;
+    private final ChatUploadService uploadService;
+    private final WechatLoginService wechatLoginService;
+    private final ChatWebSocketProperties websocketProperties;
+    private final boolean guestEnabled;
+
+    public ChatApiController(ChatService chatService,
+                             ChatUploadService uploadService,
+                             WechatLoginService wechatLoginService,
+                             ChatWebSocketProperties websocketProperties,
+                             @Value("${site.chat.guest.enabled:true}") boolean guestEnabled) {
+        this.chatService = chatService;
+        this.uploadService = uploadService;
+        this.wechatLoginService = wechatLoginService;
+        this.websocketProperties = websocketProperties;
+        this.guestEnabled = guestEnabled;
+    }
+
+    @GetMapping("/config")
+    public Map<String, Object> chatConfig() {
+        return Map.of(
+                "websocketPath", websocketProperties.getPath(),
+                "websocketUrl", websocketProperties.getUrl()
+        );
+    }
+
+    @GetMapping("/wechat/status")
+    public Map<String, Object> wechatStatus() {
+        return Map.of("enabled", wechatLoginService.isEnabled(), "guestEnabled", guestEnabled);
+    }
+
+    /**
+     * 微信审核通过前的临时登录：自动生成游客身份，token 绑定本机并记录客户端 IP 摘要。
+     */
+    @PostMapping("/guest/login")
+    public ChatLoginResponse guestLogin(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                        HttpServletRequest request) {
+        if (!guestEnabled) {
+            throw new IllegalArgumentException("游客登录已关闭，请使用微信扫码登录");
+        }
+        return chatService.loginAsGuest(hashIp(clientIp(request)), token);
+    }
+
+    @GetMapping("/wechat/authorize")
+    public ResponseEntity<Void> wechatAuthorize() {
+        if (!wechatLoginService.isEnabled()) {
+            return redirectWithError("微信扫码登录尚未配置");
+        }
+        return redirect(wechatLoginService.authorizeUrl());
+    }
+
+    @GetMapping("/wechat/callback")
+    public ResponseEntity<Void> wechatCallback(@RequestParam(required = false) String code,
+                                               @RequestParam(required = false) String state) {
+        try {
+            if (!wechatLoginService.isEnabled()) {
+                return redirectWithError("微信扫码登录尚未配置");
+            }
+            WechatProfile profile = wechatLoginService.fetchProfile(code, state);
+            ChatLoginResponse login = chatService.loginWithWechat(
+                    profile.openId(), profile.unionId(), profile.nickname(), profile.avatarUrl());
+            return redirect("/chat?wechatTicket=" + encode(wechatLoginService.createTicket(login)));
+        } catch (WechatLoginException | IllegalArgumentException ex) {
+            return redirectWithError(ex.getMessage());
+        }
+    }
+
+    @PostMapping("/wechat/exchange")
+    public ChatLoginResponse wechatExchange(@Valid @RequestBody ChatWechatExchangeRequest request) {
+        return wechatLoginService.consumeTicket(request.ticket());
+    }
+
+    @GetMapping("/me")
+    public ChatUserView me(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
+        return ChatUserView.from(chatService.requireUser(token));
+    }
+
+    @GetMapping("/rooms")
+    public List<ChatRoomView> rooms(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
+        chatService.requireUser(token);
+        return chatService.listRooms();
+    }
+
+    @PostMapping("/rooms")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ChatRoomView createRoom(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                   @Valid @RequestBody ChatCreateRoomRequest request) {
+        ChatUser user = chatService.requireUser(token);
+        return chatService.createRoom(ChatUserView.from(user), request);
+    }
+
+    @GetMapping("/rooms/{roomId}/messages")
+    public List<ChatMessageView> messages(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                          @PathVariable Long roomId,
+                                          @RequestParam(required = false) Long beforeId,
+                                          @RequestParam(defaultValue = "30") int limit) {
+        chatService.requireUser(token);
+        return chatService.listMessages(roomId, beforeId, limit);
+    }
+
+    @PostMapping("/upload")
+    public ChatUploadView upload(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                 @RequestParam("file") MultipartFile file) {
+        chatService.requireUser(token);
+        return new ChatUploadView(uploadService.store(file));
+    }
+
+    private static ResponseEntity<Void> redirectWithError(String message) {
+        return redirect("/chat?wechatError=" + encode(message == null ? "微信登录失败" : message));
+    }
+
+    private static ResponseEntity<Void> redirect(String location) {
+        return ResponseEntity.status(HttpStatus.FOUND).header("Location", location).build();
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private static String clientIp(HttpServletRequest request) {
+        String ip = firstHeaderValue(request.getHeader("X-Forwarded-For"));
+        if (ip == null) {
+            ip = firstHeaderValue(request.getHeader("X-Real-IP"));
+        }
+        if (ip == null) {
+            ip = request.getRemoteAddr();
+        }
+        return normalizeIp(ip);
+    }
+
+    private static String firstHeaderValue(String header) {
+        if (header == null) {
+            return null;
+        }
+        int comma = header.indexOf(',');
+        String value = (comma >= 0 ? header.substring(0, comma) : header).strip();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static String normalizeIp(String ip) {
+        String value = ip == null ? "" : ip.strip();
+        if (value.startsWith("[")) {
+            int end = value.indexOf(']');
+            if (end > 0) {
+                return value.substring(1, end);
+            }
+        }
+        int firstColon = value.indexOf(':');
+        if (firstColon > 0 && value.indexOf('.') > 0 && value.indexOf(':', firstColon + 1) < 0) {
+            return value.substring(0, firstColon);
+        }
+        return value;
+    }
+
+    private static String hashIp(String ip) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(("youth-ui-guest:" + ip).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("无法初始化 IP 摘要算法", ex);
+        }
+    }
+}

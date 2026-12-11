@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="轻语桌面社区群聊，微信扫码即可加入群组，实时交流产品使用体验与问题反馈。">
+  <meta name="theme-color" content="#05070b">
+  <title>群聊 · 轻语桌面</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2343e6ff'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%23041018'%3E%E8%BD%BB%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/shared.css">
+  <link rel="stylesheet" href="/assets/chat.css">
+</head>
+<body class="chat-page">
+<div id="app" v-cloak>
+  <header class="chat-top">
+    <div class="chat-top-inner">
+      <a class="chat-brand" href="/">
+        <span class="brand-mark">轻</span>
+        <span class="chat-brand-text">
+          <strong>{{ siteName }}</strong>
+          <small>COMMUNITY CHAT</small>
+        </span>
+      </a>
+      <div class="chat-top-mid">
+        <span class="conn-pill" :class="wsState"><i></i>{{ wsLabel }}</span>
+      </div>
+      <div class="chat-top-actions">
+        <template v-if="me">
+          <span class="chat-user">
+            <chat-avatar cls="self-avatar" :name="me.nickname" :color="me.avatarColor" :url="me.avatarUrl"></chat-avatar>
+            <span class="chat-user-name">{{ me.nickname }}</span>
+          </span>
+          <button class="ghost-link" @click="logout">退出登录</button>
+        </template>
+        <a class="ghost-link" href="/">返回官网</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="chat-shell" v-if="me">
+    <aside class="room-pane">
+      <div class="pane-head">
+        <div>
+          <span class="eyebrow">GROUPS</span>
+          <h1>群组</h1>
+        </div>
+        <button class="icon-btn" title="创建群组" @click="openRoomModal">+</button>
+      </div>
+      <div class="room-list">
+        <button class="room-add" title="创建群组" @click="openRoomModal">
+          <span>+</span>
+          <small>新建群组</small>
+        </button>
+        <button
+          v-for="room in rooms"
+          :key="room.id"
+          class="room-item"
+          :class="{ active: room.id === activeRoomId }"
+          @click="switchRoom(room)"
+        >
+          <span class="room-avatar">{{ initial(room.name) }}</span>
+          <span class="room-info">
+            <span class="room-name">{{ room.name }}</span>
+            <small>{{ roomPreview(room) }}</small>
+          </span>
+          <span class="room-side">
+            <em v-if="unread[room.id]" class="unread-dot">{{ unread[room.id] > 99 ? '99+' : unread[room.id] }}</em>
+            <small>{{ room.onlineCount }} 在线</small>
+          </span>
+        </button>
+        <div v-if="!rooms.length" class="pane-empty">还没有群组，点击右上角创建一个吧</div>
+      </div>
+      <div class="room-foot" v-if="me">
+        <chat-avatar cls="self-avatar" :name="me.nickname" :color="me.avatarColor" :url="me.avatarUrl"></chat-avatar>
+        <span class="self-meta">
+          <strong>{{ me.nickname }}</strong>
+          <small>{{ me.guest ? '游客身份 · 绑定本机与 IP' : '微信登录 · 身份保存在本机' }}</small>
+        </span>
+      </div>
+    </aside>
+
+    <section class="chat-main">
+      <template v-if="activeRoom">
+        <header class="chat-head">
+          <div class="chat-head-main">
+            <span class="room-avatar lg">{{ initial(activeRoom.name) }}</span>
+            <div>
+              <h2>{{ activeRoom.name }}</h2>
+              <p>{{ activeRoom.description || '欢迎交流' }}</p>
+            </div>
+          </div>
+          <div class="chat-head-side">
+            <span class="online-chip"><i></i>{{ onlineMembers.length }} 人在线</span>
+            <button class="icon-btn members-toggle" @click="memberOpen = !memberOpen">成员</button>
+          </div>
+        </header>
+
+        <div class="announce" v-if="activeRoom.announcement">
+          <span class="announce-tag">公告</span>
+          <p>{{ activeRoom.announcement }}</p>
+        </div>
+
+        <div class="message-scroll" ref="scroll" @scroll="onScroll">
+          <div class="load-more-wrap">
+            <button v-if="hasMore" class="load-more" :disabled="loadingOlder" @click="loadOlder">
+              {{ loadingOlder ? '加载中…' : '加载更早消息' }}
+            </button>
+            <span v-else-if="messages.length" class="history-end">已经到最早的消息了</span>
+          </div>
+
+          <div v-if="loadingMessages" class="chat-loading">
+            <span class="spinner"></span> 正在加载消息…
+          </div>
+
+          <template v-else>
+            <div v-if="!messages.length" class="chat-empty">
+              <span class="empty-mark">#</span>
+              <h3>这里还很安静</h3>
+              <p>发送第一条消息，和群友打个招呼吧。</p>
+            </div>
+
+            <template v-for="(message, index) in messages">
+              <div v-if="showDateDivider(index)" :key="'date-' + message.id" class="date-divider">
+                <span>{{ dateLabel(message.createdAt) }}</span>
+              </div>
+              <div
+                :key="message.id"
+                class="msg-row"
+                :class="{ mine: message.userId === me.id, mentioned: mentionsMe(message) }"
+              >
+                <chat-avatar cls="msg-avatar" :name="message.nickname" :color="message.avatarColor" :url="message.avatarUrl"></chat-avatar>
+                <div class="msg-body">
+                  <div class="msg-meta">
+                    <strong>{{ message.nickname }}</strong>
+                    <time>{{ formatTime(message.createdAt) }}</time>
+                    <button v-if="canRecall(message)" class="recall-btn" @click="recall(message)">撤回</button>
+                  </div>
+                  <div v-if="message.recalled" class="msg-recalled">
+                    {{ message.userId === me.id ? '你' : message.nickname }} 撤回了一条消息
+                  </div>
+                  <div v-else-if="message.contentType === 'IMAGE'" class="msg-image">
+                    <img :src="message.content" alt="聊天图片" loading="lazy" @load="onImageLoaded" @click="openLightbox(message.content)">
+                  </div>
+                  <div v-else class="msg-bubble" v-html="renderText(message)"></div>
+                </div>
+              </div>
+            </template>
+          </template>
+        </div>
+
+        <div class="typing-line" :class="{ show: typingLabel }">{{ typingLabel }}</div>
+
+        <div class="composer">
+          <div v-if="mentionSuggestions.length" class="suggest-panel">
+            <button
+              v-for="member in mentionSuggestions"
+              :key="member.id"
+              @mousedown.prevent="applyMention(member)"
+            >
+              <chat-avatar cls="mini-avatar" :name="member.nickname" :color="member.avatarColor" :url="member.avatarUrl"></chat-avatar>
+              <span>{{ member.nickname }}</span>
+            </button>
+          </div>
+          <div v-if="emojiOpen" class="emoji-panel">
+            <button v-for="emoji in emojis" :key="emoji" @mousedown.prevent="insertEmoji(emoji)">{{ emoji }}</button>
+          </div>
+          <div class="composer-tools">
+            <button class="tool-btn" :class="{ active: emojiOpen }" @click="emojiOpen = !emojiOpen" title="表情">☺</button>
+            <button class="tool-btn" @click="$refs.fileInput.click()" :disabled="uploading" title="发送图片">
+              {{ uploading ? '上传中…' : '图片' }}
+            </button>
+            <span class="composer-hint">Enter 发送 · Shift + Enter 换行 · 输入 @ 提及成员</span>
+          </div>
+          <div class="composer-input">
+            <textarea
+              ref="input"
+              v-model="draft"
+              maxlength="1000"
+              rows="1"
+              placeholder="说点什么…"
+              @input="onDraftInput"
+              @keydown="onKeydown"
+              @click="updateMentionQuery"
+              @keyup="updateMentionQuery"
+            ></textarea>
+            <button class="send-btn" :disabled="!canSend" @click="sendText">
+              {{ isOnline ? '发送' : '连接中' }}
+            </button>
+          </div>
+          <div class="composer-foot">
+            <span>{{ draft.length }} / 1000</span>
+            <span v-if="!isOnline" class="offline-tip">连接已断开，正在自动重连…</span>
+          </div>
+        </div>
+
+        <button v-if="newMessageHint" class="new-msg" @click="scrollToBottom(true)">
+          ↓ {{ newMessageHint }} 条新消息
+        </button>
+      </template>
+
+      <div v-else class="chat-placeholder">
+        <span class="empty-mark">#</span>
+        <h3>选择一个群组</h3>
+        <p>从左侧群组列表开始聊天，或者创建一个新的群组。</p>
+      </div>
+    </section>
+
+    <aside class="member-pane" :class="{ open: memberOpen }">
+      <div class="pane-head">
+        <div>
+          <span class="eyebrow">ONLINE</span>
+          <h3>在线成员</h3>
+        </div>
+        <button class="icon-btn close-members" @click="memberOpen = false">×</button>
+      </div>
+      <div class="member-list">
+        <div v-for="member in onlineMembers" :key="member.id" class="member-item">
+          <chat-avatar cls="mini-avatar lg" :name="member.nickname" :color="member.avatarColor" :url="member.avatarUrl"></chat-avatar>
+          <span class="member-name">{{ member.nickname }}</span>
+          <em v-if="me && member.id === me.id" class="self-tag">我</em>
+        </div>
+        <div v-if="!onlineMembers.length" class="pane-empty">当前没有人在线</div>
+      </div>
+      <div class="member-foot">
+        本群共 {{ activeRoom ? activeRoom.totalMessages : 0 }} 条消息
+      </div>
+    </aside>
+  </main>
+
+  <div v-if="booting" class="boot-layer">
+    <span class="boot-mark">轻</span>
+    <span class="spinner"></span>
+    <p>正在进入群聊…</p>
+  </div>
+
+  <!-- 加入群聊 -->
+  <div v-if="!me && !booting" class="login-layer">
+    <div class="login-card">
+      <section class="login-visual">
+        <div class="art-grid"></div>
+        <div class="art-glow"></div>
+        <div class="art-top">
+          <span class="art-mark">轻</span>
+          <span class="art-meta">YOUTH996 / COMMUNITY</span>
+        </div>
+        <div class="art-main">
+          <h1>轻语<br><em>社区群聊</em></h1>
+          <p>和车友一起聊桌面、聊车机、聊音乐。无需注册，微信扫码或游客身份都能加入。</p>
+        </div>
+        <ul class="art-points">
+          <li><span>01</span>多群组实时交流</li>
+          <li><span>02</span>图片、表情与 @ 提及</li>
+          <li><span>03</span>消息持久化，随时回看</li>
+        </ul>
+        <a class="art-back" href="/">← 返回产品官网</a>
+      </section>
+
+      <section class="login-form">
+        <span class="eyebrow">{{ wechat.enabled ? 'WECHAT LOGIN' : 'GUEST LOGIN' }}</span>
+        <h2>{{ wechat.enabled ? '微信扫码加入' : '加入群聊' }}</h2>
+        <p class="login-desc">{{ wechat.enabled ? '使用微信扫码验证身份，即可进入轻语桌面社区群聊。' : '当前将以游客身份进入群聊，无需输入昵称。' }}</p>
+        <button
+          v-if="wechat.enabled"
+          class="wechat-btn"
+          :disabled="!wechat.ready || wechat.redirecting"
+          @click="wechatLogin"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M9.2 3C5.2 3 2 5.7 2 9c0 1.9 1 3.5 2.7 4.6l-.7 2.2 2.5-1.3c.8.2 1.7.4 2.7.4h.6c-.2-.6-.3-1.2-.3-1.9 0-3.4 3.3-6.2 7.4-6.2h.6C16.6 4.6 13.2 3 9.2 3zm-2.5 3.4c.6 0 1 .4 1 1s-.4 1-1 1-1-.4-1-1 .4-1 1-1zm5 0c.6 0 1 .4 1 1s-.4 1-1 1-1-.4-1-1 .4-1 1-1z"/>
+            <path fill="currentColor" d="M22 13.1c0-2.8-2.8-5.1-6.2-5.1s-6.2 2.3-6.2 5.1 2.8 5.1 6.2 5.1c.7 0 1.4-.1 2-.3l2 1-.6-1.8c1.7-.9 2.8-2.4 2.8-4zm-8.2-1.4c.5 0 .9.4.9.9s-.4.9-.9.9-.9-.4-.9-.9.4-.9.9-.9zm4.2 0c.5 0 .9.4.9.9s-.4.9-.9.9-.9-.4-.9-.9.4-.9.9-.9z"/>
+          </svg>
+          {{ wechat.redirecting ? '正在前往微信…' : '微信扫码登录' }}
+        </button>
+        <button
+          v-else-if="wechat.guestEnabled"
+          class="wechat-btn guest-btn"
+          :disabled="!wechat.ready"
+          @click="guestLogin"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.3 0-8 1.7-8 5v1h16v-1c0-3.3-4.7-5-8-5z"/>
+          </svg>
+          自动以游客身份进入
+        </button>
+        <button
+          v-if="wechat.enabled && wechat.guestEnabled"
+          class="guest-link"
+          @click="guestLogin"
+        >
+          暂不扫码，以游客身份进入
+        </button>
+        <p class="form-error" v-if="wechat.error">{{ wechat.error }}</p>
+        <p class="login-note" v-if="!wechat.ready">正在检查登录方式…</p>
+        <p class="login-note" v-else-if="wechat.enabled">扫码后自动返回群聊，头像与昵称来自你的微信资料。</p>
+        <p class="login-note" v-else-if="wechat.guestEnabled">游客身份会自动生成「访客XXXX」昵称，并绑定当前浏览器与 IP。</p>
+        <p class="login-note" v-else>登录方式暂不可用，请稍后刷新重试。</p>
+      </section>
+    </div>
+  </div>
+
+  <!-- 创建群组 -->
+  <div v-if="roomModal.open" class="modal-mask" @click.self="closeRoomModal">
+    <div class="modal">
+      <header class="modal-head">
+        <div>
+          <span class="eyebrow">NEW GROUP</span>
+          <h2>创建群组</h2>
+        </div>
+        <button class="modal-close" @click="closeRoomModal">×</button>
+      </header>
+      <div class="modal-body">
+        <label class="field">
+          <span>群组名称</span>
+          <input v-model.trim="roomModal.name" maxlength="20" placeholder="例如：车机折腾小组">
+        </label>
+        <label class="field">
+          <span>群组简介</span>
+          <input v-model.trim="roomModal.description" maxlength="80" placeholder="一句话说明这个群组聊什么">
+        </label>
+        <label class="field">
+          <span>群公告</span>
+          <textarea v-model.trim="roomModal.announcement" maxlength="200" rows="3" placeholder="可选，展示在聊天页顶部"></textarea>
+        </label>
+        <p class="form-error" v-if="roomModal.error">{{ roomModal.error }}</p>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn-ghost" @click="closeRoomModal">取消</button>
+        <button class="btn-primary" :disabled="roomModal.saving" @click="createRoom">
+          {{ roomModal.saving ? '创建中…' : '创建群组' }}
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <div v-if="lightbox" class="lightbox" @click="lightbox = ''">
+    <img :src="lightbox" alt="聊天图片">
+    <span>点击任意位置关闭</span>
+  </div>
+
+  <transition name="toast">
+    <div v-if="toast.message" class="toast">{{ toast.message }}</div>
+  </transition>
+
+  <input ref="fileInput" type="file" accept="image/*" hidden @change="onFileChange">
+</div>
+
+<script src="/vendor/vue.min.js"></script>
+<script src="/vendor/axios.min.js"></script>
+<script src="/assets/chat.js"></script>
+</body>
+</html>

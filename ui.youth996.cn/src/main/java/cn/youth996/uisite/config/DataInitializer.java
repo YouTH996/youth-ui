@@ -1,9 +1,11 @@
 package cn.youth996.uisite.config;
 
 import cn.youth996.uisite.domain.AppVersion;
+import cn.youth996.uisite.domain.ChatRoom;
 import cn.youth996.uisite.domain.SiteContent;
 import cn.youth996.uisite.domain.SiteSetting;
 import cn.youth996.uisite.repository.AppVersionRepository;
+import cn.youth996.uisite.repository.ChatRoomRepository;
 import cn.youth996.uisite.repository.SiteContentRepository;
 import cn.youth996.uisite.repository.SiteSettingRepository;
 import org.springframework.boot.CommandLineRunner;
@@ -17,13 +19,16 @@ public class DataInitializer implements CommandLineRunner {
     private final SiteSettingRepository settingRepository;
     private final SiteContentRepository contentRepository;
     private final AppVersionRepository versionRepository;
+    private final ChatRoomRepository chatRoomRepository;
 
     public DataInitializer(SiteSettingRepository settingRepository,
                            SiteContentRepository contentRepository,
-                           AppVersionRepository versionRepository) {
+                           AppVersionRepository versionRepository,
+                           ChatRoomRepository chatRoomRepository) {
         this.settingRepository = settingRepository;
         this.contentRepository = contentRepository;
         this.versionRepository = versionRepository;
+        this.chatRoomRepository = chatRoomRepository;
     }
 
     @Override
@@ -31,6 +36,25 @@ public class DataInitializer implements CommandLineRunner {
         seedSettings();
         seedContents();
         seedVersions();
+        seedChatRooms();
+    }
+
+    private void seedChatRooms() {
+        if (chatRoomRepository.count() > 0) {
+            return;
+        }
+        seedChatRoom("产品交流", "聊聊轻语桌面的使用体验与功能建议", "文明交流，反馈问题请附上车机型号与版本号", 10);
+        seedChatRoom("使用反馈", "问题反馈与排错互助", "描述问题时可附上截图，方便快速定位", 20);
+        seedChatRoom("随便聊聊", "车机、音乐、地图，想聊什么都可以", "轻松交流，请勿发布广告与无关内容", 30);
+    }
+
+    private void seedChatRoom(String name, String description, String announcement, int sortOrder) {
+        ChatRoom room = new ChatRoom();
+        room.setName(name);
+        room.setDescription(description);
+        room.setAnnouncement(announcement);
+        room.setSortOrder(sortOrder);
+        chatRoomRepository.save(room);
     }
 
     private void seedSettings() {

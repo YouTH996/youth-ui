@@ -1,0 +1,18 @@
+package cn.youth996.uisite.dto;
+
+import java.util.List;
+
+public record ChatMessageView(
+        Long id,
+        Long roomId,
+        Long userId,
+        String nickname,
+        String avatarColor,
+        String avatarUrl,
+        String contentType,
+        String content,
+        boolean recalled,
+        List<String> mentions,
+        String createdAt
+) {
+}

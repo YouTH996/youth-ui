@@ -4,6 +4,8 @@ server:
     enabled: true
     mime-types: text/html,text/css,application/javascript,application/json,image/svg+xml
     min-response-size: 1024
+  tomcat:
+    max-http-form-post-size: 8MB
 
 spring:
   application:
@@ -22,6 +24,10 @@ spring:
       enabled: false
   jackson:
     time-zone: Asia/Shanghai
+  servlet:
+    multipart:
+      max-file-size: 8MB
+      max-request-size: 8MB
 
 site:
   admin:
@@ -29,3 +35,18 @@ site:
     username: ${SITE_ADMIN_USERNAME:admin}
     password: ${SITE_ADMIN_PASSWORD:youth996}
     token-ttl-minutes: ${SITE_ADMIN_TOKEN_TTL:120}
+  chat:
+    # 群聊图片存储目录，默认随 H2 数据文件一起放在 data 目录
+    upload-dir: ${CHAT_UPLOAD_DIR:./data/uploads/chat}
+    wechat:
+      # 微信开放平台「网站应用」的 AppID 与 AppSecret，留空时自动使用游客身份
+      app-id: ${WECHAT_APP_ID:}
+      app-secret: ${WECHAT_APP_SECRET:}
+      redirect-uri: ${WECHAT_REDIRECT_URI:https://ui.youth996.cn/api/chat/wechat/callback}
+    websocket:
+      # WebSocket 路径；url 留空时前端按当前域名 + path 自动拼接
+      path: ${CHAT_WS_PATH:/ws/chat}
+      url: ${CHAT_WS_URL:}
+    guest:
+      # 微信审核通过前可保留游客登录；正式启用微信后可设为 false 关闭
+      enabled: ${CHAT_GUEST_ENABLED:true}

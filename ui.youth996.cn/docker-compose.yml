@@ -18,7 +18,7 @@ services:
       JAVA_OPTS: "-XX:MaxRAMPercentage=75 -Duser.timezone=Asia/Shanghai"
     volumes:
       # H2 数据文件持久化，首次启动自动初始化内容
-      - ui-site-data:/home/youth996/data
+      - ./data:/home/youth996/data
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1"]
       interval: 30s
@@ -30,7 +30,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-volumes:
-  ui-site-data:
-    name: ui-youth996-data
