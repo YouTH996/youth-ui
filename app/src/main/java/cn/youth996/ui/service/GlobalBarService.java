@@ -1164,8 +1164,7 @@ public class GlobalBarService extends Service {
     }
 
     private boolean isNightMode() {
-        return (themeContext().getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return cn.youth996.ui.manager.ThemeManager.isDarkTheme(themeContext());
     }
 
     /**

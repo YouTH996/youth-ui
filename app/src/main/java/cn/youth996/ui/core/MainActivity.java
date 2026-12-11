@@ -973,15 +973,13 @@ public class MainActivity extends AppCompatActivity {
                 + c.heightDp + "dp) corner=" + c.cornerDp + "dp translationX=" + musicCard.getTranslationX()
                 + " translationY=" + musicCard.getTranslationY());
 
-        // 底色画在内层遮罩上，保持原卡片 16dp padding 的可见尺寸不变
+        // 底色画在内层遮罩上，保持原卡片 16dp padding 的可见尺寸不变。
+        // 未启用自定义时也必须沿用外观设置里的半透明底色，不能退回渐变遮罩，
+        // 否则冷启动后会像“没有背景”，要在设置里调一次透明度才恢复。
         View scrim = findViewById(R.id.music_card_scrim);
         if (scrim != null) {
             scrim.setVisibility(View.VISIBLE);
-            if (enabled) {
-                scrim.setBackground(SurfaceAppearance.buildCardDrawable(this, c.cornerDp));
-            } else {
-                scrim.setBackgroundResource(R.drawable.music_card_blur_scrim);
-            }
+            scrim.setBackground(SurfaceAppearance.buildCardDrawable(this, c.cornerDp));
         }
         musicCard.setBackgroundResource(R.drawable.card_background_transparent_rounded);
         musicCard.setClipToOutline(true);
@@ -2534,9 +2532,8 @@ public class MainActivity extends AppCompatActivity {
 
     /** 当前是否处于夜间（深色）模式 */
     private boolean isNightMode() {
-        return (getResources().getConfiguration().uiMode
-            & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        // 以主题设置为准，避免冷启动早期 Activity 资源仍是日间配置时图标/文字取到深色
+        return ThemeManager.isDarkTheme(this);
     }
 
     private void initDefaultPinnedApps() {
@@ -3482,13 +3479,15 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateAcTempDisplay() {
         if (acTempText != null) {
+            int tempColor = isNightMode()
+                    ? android.graphics.Color.WHITE
+                    : getResources().getColor(R.color.dark_tech_text);
             if (isAcOn) {
                 acTempText.setText(String.valueOf(currentTemp));
-                acTempText.setTextColor(getResources().getColor(R.color.dark_tech_text, getTheme()));
             } else {
                 acTempText.setText("--");
-                acTempText.setTextColor(getResources().getColor(R.color.dark_tech_text, getTheme()));
             }
+            acTempText.setTextColor(tempColor);
         }
         // 空调开关图标：开启时切换高亮图标并叠加青色（参考叁迪UI的滤镜激活态）
         if (imgAcPower != null) {

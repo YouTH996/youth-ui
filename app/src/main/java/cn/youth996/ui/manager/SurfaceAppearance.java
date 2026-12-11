@@ -45,8 +45,8 @@ public final class SurfaceAppearance {
     }
 
     public static boolean isDarkMode(Context context) {
-        return (context.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // 以主题设置为准，避免冷启动早期资源仍为日间配置时卡片/遮罩取到浅色
+        return ThemeManager.isDarkTheme(context);
     }
 
     public static int getAlphaPercent(Context context) {

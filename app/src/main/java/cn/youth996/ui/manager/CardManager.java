@@ -379,8 +379,7 @@ public class CardManager {
         LayoutInflater inflater = LayoutInflater.from(activity);
         // 快捷控制按钮的文字/图标颜色按「当前配置」实时取色，不依赖布局 inflate 时
         // 的主题资源，避免深色模式下遗留日间的深色文字导致按钮和文字发黑看不清。
-        boolean isNight = (activity.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean isNight = ThemeManager.isDarkTheme(activity);
         int labelColor = isNight
                 ? Color.WHITE
                 : activity.getResources().getColor(R.color.dark_tech_text);
@@ -859,11 +858,9 @@ public class CardManager {
      */
     private void applyMonochromeTint(ImageView imageView) {
         if (imageView == null) return;
-        boolean isNight = (activity.getResources().getConfiguration().uiMode
-            & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
+        boolean isNight = ThemeManager.isDarkTheme(activity);
         int tint = isNight
-            ? activity.getResources().getColor(R.color.icon_tint_dark)
+            ? Color.WHITE
             : activity.getResources().getColor(R.color.icon_tint_light);
         imageView.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
     }

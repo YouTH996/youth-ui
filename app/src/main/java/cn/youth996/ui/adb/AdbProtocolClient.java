@@ -410,32 +410,27 @@ public class AdbProtocolClient {
                 output
             );
 
-            // 运行时权限
             output.append("\n【运行时权限】\n");
-            String[] permissions = {
-                "android.permission.ACCESS_COARSE_LOCATION",
-                "android.permission.ACCESS_FINE_LOCATION",
-                "android.permission.READ_PHONE_STATE",
-                "android.permission.READ_EXTERNAL_STORAGE",
-                "android.permission.WRITE_EXTERNAL_STORAGE",
-                "android.permission.BLUETOOTH",
-                "android.permission.BLUETOOTH_ADMIN",
-                "android.permission.INTERNET",
-                "android.permission.ACCESS_NETWORK_STATE",
-                "android.permission.ACCESS_WIFI_STATE",
-                "android.permission.CHANGE_NETWORK_STATE",
-                "android.permission.RECEIVE_BOOT_COMPLETED",
-                "android.permission.WAKE_LOCK",
-                "android.permission.READ_LOGS",
-                "android.permission.FORCE_STOP_PACKAGES",
-                "android.permission.KILL_BACKGROUND_PROCESSES",
-                "android.permission.GET_TASKS",
-                "android.permission.MEDIA_CONTENT_CONTROL",
-                "android.permission.BYDAUTO_SETTING_COMMON",
-                "android.permission.BYDAUTO_TYRE_COMMON",
-                "android.permission.BYDAUTO_DOOR_LOCK_COMMON",
-                "android.permission.BYDAUTO_INSTRUMENT_COMMON"
-            };
+            // 运行时 / development 级权限：只有这些能通过 adb pm grant 授予。
+            // 普通权限（INTERNET、BLUETOOTH_ADMIN、ACCESS_WIFI_STATE 等）安装即生效，
+            // 对它们执行 pm grant 会抛 "not a changeable permission type"，只产生日志噪音。
+            java.util.List<String> permissions = new java.util.ArrayList<>();
+            permissions.add("android.permission.ACCESS_COARSE_LOCATION");
+            permissions.add("android.permission.ACCESS_FINE_LOCATION");
+            permissions.add("android.permission.READ_PHONE_STATE");
+            permissions.add("android.permission.READ_PHONE_NUMBERS");
+            permissions.add("android.permission.READ_EXTERNAL_STORAGE");
+            permissions.add("android.permission.WRITE_EXTERNAL_STORAGE");
+            permissions.add("android.permission.RECORD_AUDIO");
+            permissions.add("android.permission.READ_LOGS");
+            // INJECT_EVENTS 在本车机是 signature 级，pm grant 会抛
+            // "not a changeable permission type"，不再尝试授予
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                permissions.add("android.permission.BLUETOOTH_CONNECT");
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                permissions.add("android.permission.POST_NOTIFICATIONS");
+            }
 
             for (String permission : permissions) {
                 String permName = permission.substring(permission.lastIndexOf('.') + 1);
@@ -494,7 +489,9 @@ public class AdbProtocolClient {
                 output
             );
             try {
-                Thread.sleep(300);
+                // 关闭状态需保持足够长时间，让系统真正处理一次“关闭”事件并清理旧绑定，
+                // 过快切回会被系统合并成一次无变化，服务会一直卡在 Binding 状态
+                Thread.sleep(2500);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

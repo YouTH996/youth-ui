@@ -696,6 +696,29 @@ public class ThemeManager {
     }
 
     /**
+     * 当前是否为深色主题
+     *
+     * 以用户选择的主题模式为准，AUTO 时才看系统 uiMode；
+     * 不直接读 Resources 的 uiMode，避免冷启动早期 Activity 资源仍处于日间配置时取到错误颜色。
+     *
+     * @param context 任意 Context
+     * @return true=深色
+     */
+    public static boolean isDarkTheme(Context context) {
+        int mode = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_THEME_MODE, ThemeMode.AUTO);
+        if (mode == ThemeMode.DARK) {
+            return true;
+        }
+        if (mode == ThemeMode.LIGHT) {
+            return false;
+        }
+        return (context.getResources().getConfiguration().uiMode
+            & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
      * 发送主题变更广播
      *
      * 设置页修改昼夜模式后，Activity.onResume 收到广播可主动 recreate 刷新。

@@ -299,34 +299,78 @@ public final class AdbAuthorizationKeeper {
     private static void repair(Context context) {
         ensureAdbEnabled(context);
 
-        boolean adbGranted = grantViaAdb(context);
+        // 只有特殊权限或设置项真的丢失时才走 ADB 重新授权；
+        // 只是服务实例没起来时直接本地重绑，避免每轮都重复 pm grant 刷出大量 SecurityException
+        boolean needAdbGrant = !hasSecurePermissions(context)
+                || !isNotificationListenerEnabled(context)
+                || !isAccessibilityEnabled(context)
+                || !isAccessibilityFlagOn(context);
+        boolean adbGranted = false;
+        if (needAdbGrant) {
+            adbGranted = grantViaAdb(context);
+            // ADB 命令刚执行完，给系统一点时间完成绑定，避免误判后重复改动列表
+            if (adbGranted) {
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        // 设置项还在但服务实例没运行：必须真正改动服务列表内容（移除 → 写回）。
+        // 仅切换 accessibility_enabled 不会让系统重新绑定，开机早期绑定失败后
+        // 系统会一直停留在 Binding 状态不再重试，这也是重启后无障碍“丢失”的原因。
+        if (isAccessibilityEnabled(context) && !isAccessibilityServiceRunning()) {
+            forceRebindAccessibility(context);
+        }
+        if (isNotificationListenerEnabled(context) && !isNotificationServiceRunning()) {
+            forceToggleNotificationListener(context);
+        }
 
         if (!adbGranted) {
-            // ADB 不可用：退化为直接写 Settings.Secure
+            // ADB 不可用：退化为直接写 Settings.Secure 补写设置项
             ensureNotificationListener(context);
             ensureAccessibility(context);
-
-            // 设置项已在但服务未运行 → 先移除再写回，触发系统重新绑定
-            if (isAccessibilityEnabled(context) && !isAccessibilityServiceRunning()) {
-                forceToggleAccessibility(context);
-            }
-            if (isNotificationListenerEnabled(context) && !isNotificationServiceRunning()) {
-                forceToggleNotificationListener(context);
-            }
         }
     }
 
-    /** 无障碍设置项在但服务未运行：切换 accessibility_enabled 强制重新绑定 */
-    private static void forceToggleAccessibility(Context context) {
+    /**
+     * 无障碍设置项在但服务实例未运行：把服务从列表中真正移除后再写回，
+     * 触发系统重新解析并绑定（相当于在系统设置里关掉再打开）。
+     */
+    private static void forceRebindAccessibility(Context context) {
         try {
-            Log.i(TAG, "无障碍服务未运行，强制切换 accessibility_enabled");
+            Log.i(TAG, "无障碍服务未运行，移除后重新写回服务列表");
+            String key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES;
+            String component = context.getPackageName() + "/" + ACCESSIBILITY_SERVICE_CLASS;
             Settings.Secure.putInt(context.getContentResolver(),
                     Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-            Thread.sleep(400);
+            // 关闭状态保持 2.5 秒，确保系统处理到“关闭”并清理旧的失效绑定
+            Thread.sleep(2500);
+            String current = Settings.Secure.getString(context.getContentResolver(), key);
+            if (current != null) {
+                StringBuilder builder = new StringBuilder();
+                for (String item : current.split(":")) {
+                    if (item.isEmpty() || item.equals(component)) {
+                        continue;
+                    }
+                    if (builder.length() > 0) {
+                        builder.append(':');
+                    }
+                    builder.append(item);
+                }
+                Settings.Secure.putString(context.getContentResolver(), key, builder.toString());
+                Thread.sleep(600);
+            }
+            appendSecureList(context, key, component);
+            Thread.sleep(600);
             Settings.Secure.putInt(context.getContentResolver(),
                     Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            Thread.sleep(3000);
+            Log.i(TAG, "无障碍服务已重新写回，绑定结果=" + isAccessibilityServiceRunning());
         } catch (Exception e) {
-            Log.w(TAG, "强制重启无障碍失败: " + e.getMessage());
+            Log.w(TAG, "强制重新绑定无障碍失败: " + e.getMessage());
         }
     }
 
@@ -386,7 +430,9 @@ public final class AdbAuthorizationKeeper {
                 // 只有设置项被真正清掉时才触发，避免我们自己写回后无限自触发
                 if (isNotificationListenerEnabled(appContext)
                         && isAccessibilityEnabled(appContext)
-                        && isAccessibilityFlagOn(appContext)) {
+                        && isAccessibilityFlagOn(appContext)
+                        && isAccessibilityServiceRunning()
+                        && isNotificationServiceRunning()) {
                     return;
                 }
                 long now = System.currentTimeMillis();
