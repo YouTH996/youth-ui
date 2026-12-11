@@ -2,12 +2,14 @@ package cn.youth996.ui.settings;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -24,10 +26,14 @@ import androidx.fragment.app.Fragment;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.automation.TtsSettings;
 import cn.youth996.ui.carcontrol.KeyActionManager;
 import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
 
@@ -44,6 +50,10 @@ public class SettingsKeyAssistantFragment extends Fragment {
     private Switch switchAvcMode;
     private LinearLayout keyCustomList;
     private SharedPreferences prefs;
+    private TextView textTtsEngine;
+    private TextView textTtsRate;
+    private TextView textTtsPitch;
+    private TextToSpeech previewTts;
 
     @Nullable
     @Override
@@ -63,6 +73,17 @@ public class SettingsKeyAssistantFragment extends Fragment {
         switchAcMode = view.findViewById(R.id.switch_ac_key_mode);
         switchAvcMode = view.findViewById(R.id.switch_avc_key_mode);
         keyCustomList = view.findViewById(R.id.key_custom_list);
+        textTtsEngine = view.findViewById(R.id.text_tts_engine);
+        textTtsRate = view.findViewById(R.id.text_tts_rate);
+        textTtsPitch = view.findViewById(R.id.text_tts_pitch);
+
+        view.findViewById(R.id.row_tts_engine).setOnClickListener(v -> showEnginePicker());
+        view.findViewById(R.id.btn_tts_rate_minus).setOnClickListener(v -> changeLevel(true, -1));
+        view.findViewById(R.id.btn_tts_rate_plus).setOnClickListener(v -> changeLevel(true, 1));
+        view.findViewById(R.id.btn_tts_pitch_minus).setOnClickListener(v -> changeLevel(false, -1));
+        view.findViewById(R.id.btn_tts_pitch_plus).setOnClickListener(v -> changeLevel(false, 1));
+        view.findViewById(R.id.text_tts_preview).setOnClickListener(v -> previewSpeech());
+        updateTtsViews();
 
         switchAcMode.setChecked(SteeringKeyAssistant.isAcModeEnabled(requireContext()));
         switchAvcMode.setChecked(SteeringKeyAssistant.isAvcModeEnabled(requireContext()));
@@ -73,6 +94,134 @@ public class SettingsKeyAssistantFragment extends Fragment {
                 prefs.edit().putBoolean(SteeringKeyAssistant.KEY_AVC_MODE, isChecked).apply());
 
         renderKeyRows();
+    }
+
+    @Override
+    public void onDestroyView() {
+        stopPreview();
+        super.onDestroyView();
+    }
+
+    private void updateTtsViews() {
+        if (getContext() == null) {
+            return;
+        }
+        Context context = requireContext();
+        textTtsEngine.setText(getEngineLabel(context, TtsSettings.getEngine(context)));
+        textTtsRate.setText(String.valueOf(TtsSettings.getRateLevel(context)));
+        textTtsPitch.setText(String.valueOf(TtsSettings.getPitchLevel(context)));
+    }
+
+    private String getEngineLabel(Context context, String engine) {
+        if (engine == null || engine.isEmpty()) {
+            return "系统默认";
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(engine, 0)).toString();
+        } catch (Exception e) {
+            return engine;
+        }
+    }
+
+    private void changeLevel(boolean rate, int delta) {
+        if (getContext() == null) {
+            return;
+        }
+        Context context = requireContext();
+        if (rate) {
+            TtsSettings.setRateLevel(context, TtsSettings.getRateLevel(context) + delta);
+        } else {
+            TtsSettings.setPitchLevel(context, TtsSettings.getPitchLevel(context) + delta);
+        }
+        updateTtsViews();
+    }
+
+    private void showEnginePicker() {
+        if (getContext() == null) {
+            return;
+        }
+        Context context = requireContext();
+        PackageManager pm = context.getPackageManager();
+        List<String[]> engines = new ArrayList<>();
+        engines.add(new String[]{"", "系统默认"});
+        Set<String> added = new HashSet<>();
+        List<ResolveInfo> services = pm.queryIntentServices(
+                new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0);
+        for (ResolveInfo info : services) {
+            if (info.serviceInfo == null || !added.add(info.serviceInfo.packageName)) {
+                continue;
+            }
+            CharSequence label = info.serviceInfo.loadLabel(pm);
+            engines.add(new String[]{info.serviceInfo.packageName,
+                    label == null ? info.serviceInfo.packageName : label.toString()});
+        }
+        final String current = TtsSettings.getEngine(context);
+
+        Dialog dialog = createPickerDialog("选择语音引擎");
+        LinearLayout container = dialog.findViewById(R.id.action_list_container);
+        for (String[] engine : engines) {
+            final String enginePackage = engine[0];
+            final String display = enginePackage.equals(current)
+                    ? engine[1] + "（当前）" : engine[1];
+            addOptionRow(container, display, () -> {
+                dialog.dismiss();
+                if (getContext() == null) {
+                    return;
+                }
+                TtsSettings.setEngine(requireContext(), enginePackage);
+                updateTtsViews();
+            });
+        }
+        dialog.show();
+    }
+
+    private void previewSpeech() {
+        if (getContext() == null) {
+            return;
+        }
+        stopPreview();
+        startPreview(TtsSettings.getEngine(requireContext()), true);
+    }
+
+    private void startPreview(String engine, boolean allowFallback) {
+        if (getContext() == null) {
+            return;
+        }
+        final Context context = requireContext().getApplicationContext();
+        final int rate = TtsSettings.getRateLevel(context);
+        final int pitch = TtsSettings.getPitchLevel(context);
+        TextToSpeech.OnInitListener listener = status -> {
+            if (status == TextToSpeech.SUCCESS && previewTts != null) {
+                previewTts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                previewTts.setSpeechRate(TtsSettings.toFloat(rate));
+                previewTts.setPitch(TtsSettings.toFloat(pitch));
+                previewTts.speak("你好，我是轻语桌面，这是当前的语音播报效果",
+                        TextToSpeech.QUEUE_FLUSH, null, "tts_preview");
+            } else if (allowFallback && !engine.isEmpty()) {
+                // 指定引擎不可用时回退系统默认引擎
+                stopPreview();
+                startPreview("", false);
+            }
+        };
+        try {
+            previewTts = engine.isEmpty()
+                    ? new TextToSpeech(context, listener)
+                    : new TextToSpeech(context, listener, engine);
+        } catch (Exception e) {
+            previewTts = null;
+        }
+    }
+
+    private void stopPreview() {
+        if (previewTts != null) {
+            try {
+                previewTts.stop();
+                previewTts.shutdown();
+            } catch (Exception ignored) {
+            }
+            previewTts = null;
+        }
     }
 
     private void renderKeyRows() {

@@ -50,6 +50,10 @@ public final class AutomationEngine {
     private TextToSpeech tts;
     private boolean ttsReady;
     private String pendingSpeech;
+    private String appliedEngine = "";
+    private int appliedRate = TtsSettings.DEFAULT_LEVEL;
+    private int appliedPitch = TtsSettings.DEFAULT_LEVEL;
+    private boolean fallbackTried;
 
     public interface ResultCallback {
         void onResult(boolean matched);
@@ -326,27 +330,71 @@ public final class AutomationEngine {
         if (text == null || text.isEmpty()) {
             return;
         }
+        String engine = TtsSettings.getEngine(context);
+        int rate = TtsSettings.getRateLevel(context);
+        int pitch = TtsSettings.getPitchLevel(context);
+        if (tts != null && (!engine.equals(appliedEngine)
+                || rate != appliedRate || pitch != appliedPitch)) {
+            // 语音设置发生变化，重建引擎实例后按新配置播报
+            resetTts();
+        }
+        pendingSpeech = text;
         if (tts == null) {
-            pendingSpeech = text;
-            tts = new TextToSpeech(context, status -> {
-                if (status == TextToSpeech.SUCCESS && tts != null) {
-                    tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
-                    tts.setSpeechRate(1.0f);
-                    ttsReady = true;
-                    String pending = pendingSpeech;
-                    pendingSpeech = null;
-                    if (pending != null) {
-                        tts.speak(pending, TextToSpeech.QUEUE_ADD, null, "automation");
-                    }
-                }
-            });
+            appliedEngine = engine;
+            appliedRate = rate;
+            appliedPitch = pitch;
+            fallbackTried = false;
+            createTts(engine);
             return;
         }
         if (!ttsReady) {
-            pendingSpeech = text;
             return;
         }
-        tts.speak(text, TextToSpeech.QUEUE_ADD, null, "automation");
+        String pending = pendingSpeech;
+        pendingSpeech = null;
+        tts.speak(pending, TextToSpeech.QUEUE_ADD, null, "automation");
+    }
+
+    private void createTts(String engine) {
+        TextToSpeech.OnInitListener listener = status -> {
+            if (status == TextToSpeech.SUCCESS && tts != null) {
+                tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                tts.setSpeechRate(TtsSettings.toFloat(appliedRate));
+                tts.setPitch(TtsSettings.toFloat(appliedPitch));
+                ttsReady = true;
+                String pending = pendingSpeech;
+                pendingSpeech = null;
+                if (pending != null) {
+                    tts.speak(pending, TextToSpeech.QUEUE_ADD, null, "automation");
+                }
+                return;
+            }
+            resetTts();
+            if (!engine.isEmpty() && !fallbackTried) {
+                // 指定的语音引擎不可用时，回退到系统默认引擎再试一次
+                fallbackTried = true;
+                createTts("");
+            }
+        };
+        try {
+            tts = engine.isEmpty()
+                    ? new TextToSpeech(context, listener)
+                    : new TextToSpeech(context, listener, engine);
+        } catch (Exception e) {
+            tts = null;
+            ttsReady = false;
+        }
+    }
+
+    private void resetTts() {
+        ttsReady = false;
+        if (tts != null) {
+            try {
+                tts.shutdown();
+            } catch (Exception ignored) {
+            }
+            tts = null;
+        }
     }
 
     private void launchApp(String packageName) {

@@ -21,6 +21,211 @@
             android:paddingStart="36dp"
             android:paddingEnd="36dp">
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="基础设置"
+                    android:textSize="22sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/dark_tech_text" />
+
+                <TextView
+                    android:id="@+id/text_tts_preview"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="试听"
+                    android:textSize="15sp"
+                    android:textColor="@color/dark_tech_accent"
+                    android:paddingStart="14dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="4dp"
+                    android:paddingBottom="8dp"
+                    android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="用于自动化任务中的语音提醒播报"
+                android:textSize="15sp"
+                android:textColor="@color/dark_tech_text_secondary"
+                android:lineSpacingExtra="2dp"
+                android:paddingBottom="20dp" />
+
+            <!-- 默认语音引擎 -->
+            <LinearLayout
+                android:id="@+id/row_tts_engine"
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/settings_card_row_bg"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:layout_marginBottom="14dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="默认语音引擎"
+                    android:textSize="16sp"
+                    android:textColor="@color/dark_tech_text" />
+
+                <TextView
+                    android:id="@+id/text_tts_engine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxWidth="300dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:textSize="15sp"
+                    android:textColor="@color/dark_tech_accent"
+                    android:layout_marginEnd="10dp" />
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_arrow_right"
+                    android:contentDescription="@null" />
+            </LinearLayout>
+
+            <!-- TTS 语速 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/settings_card_row_bg"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:layout_marginBottom="14dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="TTS语速"
+                    android:textSize="16sp"
+                    android:textColor="@color/dark_tech_text" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/tts_stepper_bg">
+
+                    <TextView
+                        android:id="@+id/btn_tts_rate_minus"
+                        android:layout_width="44dp"
+                        android:layout_height="match_parent"
+                        android:text="−"
+                        android:textSize="22sp"
+                        android:gravity="center"
+                        android:textColor="#1A1A1A"
+                        android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true" />
+
+                    <TextView
+                        android:id="@+id/text_tts_rate"
+                        android:layout_width="48dp"
+                        android:layout_height="32dp"
+                        android:text="10"
+                        android:textSize="16sp"
+                        android:gravity="center"
+                        android:textColor="@color/white"
+                        android:background="@drawable/tts_stepper_value_bg" />
+
+                    <TextView
+                        android:id="@+id/btn_tts_rate_plus"
+                        android:layout_width="44dp"
+                        android:layout_height="match_parent"
+                        android:text="+"
+                        android:textSize="22sp"
+                        android:gravity="center"
+                        android:textColor="#1A1A1A"
+                        android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- TTS 语调 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/settings_card_row_bg"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:layout_marginBottom="32dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="TTS语调"
+                    android:textSize="16sp"
+                    android:textColor="@color/dark_tech_text" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/tts_stepper_bg">
+
+                    <TextView
+                        android:id="@+id/btn_tts_pitch_minus"
+                        android:layout_width="44dp"
+                        android:layout_height="match_parent"
+                        android:text="−"
+                        android:textSize="22sp"
+                        android:gravity="center"
+                        android:textColor="#1A1A1A"
+                        android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true" />
+
+                    <TextView
+                        android:id="@+id/text_tts_pitch"
+                        android:layout_width="48dp"
+                        android:layout_height="32dp"
+                        android:text="10"
+                        android:textSize="16sp"
+                        android:gravity="center"
+                        android:textColor="@color/white"
+                        android:background="@drawable/tts_stepper_value_bg" />
+
+                    <TextView
+                        android:id="@+id/btn_tts_pitch_plus"
+                        android:layout_width="44dp"
+                        android:layout_height="match_parent"
+                        android:text="+"
+                        android:textSize="22sp"
+                        android:gravity="center"
+                        android:textColor="#1A1A1A"
+                        android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true" />
+                </LinearLayout>
+            </LinearLayout>
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
