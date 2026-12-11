@@ -2,6 +2,7 @@ package cn.youth996.ui.core;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
 
 /**
@@ -88,6 +90,9 @@ public final class TurnCameraWindow {
     private static final int DIRECTION_LEFT = 1;
     private static final int DIRECTION_RIGHT = 2;
 
+    /** 车机档位原始值：1=P 2=R 3=N 4/5/6=D（与 MainActivity#mapCarGearToDisplay 一致） */
+    private static final int CAR_GEAR_REVERSE = 2;
+
     private static TurnCameraWindow sInstance;
 
     public static synchronized TurnCameraWindow get() {
@@ -105,6 +110,13 @@ public final class TurnCameraWindow {
     private volatile boolean polling;
     /** 上一次车辆状态查询是否仍在进行，避免请求堆积 */
     private boolean querying;
+    /** 档位查询是否仍在进行 */
+    private boolean queryingGear;
+    /**
+     * 是否处于倒车档：倒车全景必须由原厂全屏显示，
+     * 期间不打开转向小窗，也不能结束 360 进程
+     */
+    private volatile boolean reverseGear;
     private volatile boolean windowShowing;
     /** 已点亮的视角按钮 ID，方向变化时才重新点击 */
     private String appliedButtonId;
@@ -128,6 +140,16 @@ public final class TurnCameraWindow {
     };
 
     private TurnCameraWindow() {
+    }
+
+    /**
+     * 转向小窗是否正在显示。
+     *
+     * 桌面据此判断悬浮地图要不要跟着收起：小窗打开时 360 在虚拟屏启动，
+     * 会让桌面短暂 onPause/失焦，但这并不代表用户离开了桌面。
+     */
+    public boolean isShowing() {
+        return windowShowing;
     }
 
     /** 转向小窗影像开关（默认关闭） */
@@ -199,6 +221,10 @@ public final class TurnCameraWindow {
             querying = true;
             AcCoreBridge.get().getFeatures(host, TURN_FEATURES, this::onTurnState);
         }
+        if (!queryingGear) {
+            queryingGear = true;
+            AcCoreBridge.get().requestVehicleState(host, this::onVehicleState);
+        }
         main.postDelayed(pollRunnable, POLL_INTERVAL_MS);
     }
 
@@ -236,7 +262,50 @@ public final class TurnCameraWindow {
         showForDirection(left ? DIRECTION_LEFT : DIRECTION_RIGHT);
     }
 
+    /**
+     * 档位回调：倒车档必须让原厂倒车全景接管。
+     *
+     * 之前不判断档位，挂 R 档时会出现两类问题：
+     *   1. 小窗开着时 360 任务被锁在虚拟屏，原厂倒车影像无法在主屏全屏显示；
+     *   2. 转向灯熄灭关窗时 force-stop 360 进程，把正在显示的倒车全景一起杀掉。
+     */
+    private void onVehicleState(boolean success, AcCoreBridge.VehicleState state) {
+        queryingGear = false;
+        if (!polling) {
+            return;
+        }
+        if (!success || state == null || state.gear < 0) {
+            return;
+        }
+        boolean reverse = state.gear == CAR_GEAR_REVERSE;
+        if (reverse == reverseGear) {
+            return;
+        }
+        reverseGear = reverse;
+        Log.i(TAG, "档位切换: carGear=" + state.gear
+                + (reverse ? "（倒车档，交给原厂倒车影像）" : ""));
+        if (!reverse) {
+            return;
+        }
+        // 取消待执行的视角点击与延时关窗
+        clickToken++;
+        closeToken++;
+        if (windowShowing) {
+            windowShowing = false;
+            appliedButtonId = null;
+            // 虚拟屏销毁时 360 的 Activity 会一起被移除（不会自动搬回主屏），
+            // 原厂那边又以为界面已经显示过了、不会再触发，所以需要主动拉回主屏
+            PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
+            Log.i(TAG, "倒车档收起转向小窗，主动恢复全屏倒车影像");
+            ensureAvcOnMainDisplay(1000L);
+        }
+    }
+
     private void showForDirection(int direction) {
+        if (reverseGear) {
+            Log.i(TAG, "当前为倒车档，跳过转向小窗");
+            return;
+        }
         // 用户可能手动关掉了小窗，同步一下真实状态
         if (windowShowing && !PipDisplayManager.get().isShowing(AVC_PACKAGE)) {
             windowShowing = false;
@@ -267,7 +336,8 @@ public final class TurnCameraWindow {
         int dpi = (int) (160f * windowWidth / AVC_DESIGN_WIDTH_DP + 0.5f);
         int x = Math.max(0, metrics.widthPixels - windowWidth - dp(24));
         int y = Math.max(dp(48), metrics.heightPixels - windowHeight - dp(120));
-        boolean shown = PipDisplayManager.get().show(host, AVC_PACKAGE, AVC_ACTIVITY,
+        // 用系统悬浮层承载小窗，层级高于高德地图这类应用悬浮窗
+        boolean shown = PipDisplayManager.get().showInOverlay(host, AVC_PACKAGE, AVC_ACTIVITY,
                 x, y, windowWidth, windowHeight, dpi);
         if (!shown) {
             Log.w(TAG, "转向小窗打开失败");
@@ -355,8 +425,89 @@ public final class TurnCameraWindow {
             }
         }
         windowShowing = false;
-        PipDisplayManager.get().release(AVC_PACKAGE);
+        // 不再 force-stop 360：com.byd.avc 是 system 进程，杀进程会破坏原厂
+        // 倒车影像/转向联动的触发链（实测杀过之后挂 R 档状态机停在 Idle、
+        // activity 为 null，倒车全景不再弹出）。
+        // 只回收虚拟屏，让 360 任务回到主屏，随后把桌面切回前台压住它。
+        PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
+        if (!immediate) {
+            bringDesktopToFront();
+        }
         Log.i(TAG, "转向小窗已关闭");
+    }
+
+    /**
+     * 兜底把原厂 360 拉到主屏全屏显示
+     *
+     * 小窗运行期间 360 的 Activity 在虚拟屏里：挂 R 档时原厂认为界面已经显示、
+     * 不再启动；虚拟屏销毁时 Activity 又不会搬回主屏，结果主屏什么都没有。
+     * 这里等原厂一小段时间，仍未在前台就主动 am start 到主屏。
+     */
+    private void ensureAvcOnMainDisplay(long delayMs) {
+        final Context context = host;
+        if (context == null) {
+            return;
+        }
+        io.execute(() -> {
+            SystemClock.sleep(delayMs);
+            if (isAvcForeground()) {
+                return;
+            }
+            try {
+                new AdbEnhancedClient(context, "127.0.0.1", 5555)
+                        .runShellCommand("am start -n " + AVC_ACTIVITY,
+                                new AdbEnhancedClient.AdbEnhancedCallback() {
+                                    @Override
+                                    public void onConnectionSuccess() {
+                                    }
+
+                                    @Override
+                                    public void onConnectionFailed(String error) {
+                                        Log.w(TAG, "拉起全屏 360 失败: " + error);
+                                    }
+
+                                    @Override
+                                    public void onCommandExecuted(boolean success, String output) {
+                                        Log.i(TAG, "拉起全屏 360: " + success + " " + output);
+                                    }
+
+                                    @Override
+                                    public void onPermissionGranted(String permission) {
+                                    }
+
+                                    @Override
+                                    public void onPermissionDenied(String permission, String reason) {
+                                    }
+                                });
+            } catch (Exception e) {
+                Log.e(TAG, "拉起全屏 360 异常: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 把桌面切回前台
+     *
+     * 释放虚拟屏后 360 任务会回到主屏，这里立即把桌面拉回前台，
+     * 避免它以全屏盖住桌面（重新显示小窗前的中间态）
+     */
+    private void bringDesktopToFront() {
+        final Activity activity = host;
+        if (activity == null || activity.isFinishing()) {
+            return;
+        }
+        main.postDelayed(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+            try {
+                Intent intent = new Intent(activity, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.w(TAG, "切回桌面失败: " + e.getMessage());
+            }
+        }, 300L);
     }
 
     private boolean isAvcForeground() {

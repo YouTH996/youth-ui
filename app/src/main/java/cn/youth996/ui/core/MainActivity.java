@@ -3655,7 +3655,10 @@ public class MainActivity extends AppCompatActivity {
         stopVehicleStatePolling();
         desktopWindowFocused = false;
         // 切换到其他应用时，自动隐藏悬浮地图（保留用户开启状态，回桌面会自动恢复）
-        cn.youth996.ui.core.FloatingWindowManager.pauseAmapFloatMap(this);
+        // 转向小窗是桌面内功能，360 在虚拟屏启动会让桌面短暂 onPause，此时保持地图显示
+        if (!TurnCameraWindow.get().isShowing()) {
+            cn.youth996.ui.core.FloatingWindowManager.pauseAmapFloatMap(this);
+        }
     }
 
     @Override
@@ -3691,7 +3694,7 @@ public class MainActivity extends AppCompatActivity {
     public static boolean canShowFloatMap() {
         MainActivity activity = instance;
         return activity != null
-                && activity.desktopWindowFocused
+                && (activity.desktopWindowFocused || TurnCameraWindow.get().isShowing())
                 && !activity.isSettingsDialogShowing()
                 && !activity.isVehicleCardsShowing();
     }
@@ -3709,6 +3712,8 @@ public class MainActivity extends AppCompatActivity {
         PipDisplayManager.get().pauseAll(this);
         // 离开桌面时关闭转向小窗，避免 360 在后头继续占用摄像头
         TurnCameraWindow.get().stop();
+        // 真正离开桌面（小窗已在上面关闭）时收起悬浮地图
+        FloatingWindowManager.pauseAmapFloatMap(this);
     }
     
     /**

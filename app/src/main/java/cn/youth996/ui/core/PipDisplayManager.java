@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.PixelFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -14,12 +15,14 @@ import android.os.Looper;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -103,6 +106,8 @@ public final class PipDisplayManager {
     private Context appContext;
     private boolean touchServerReady;
     private BoundsChangeListener boundsChangeListener;
+    /** 下一个打开的窗口是否放到系统悬浮层（高于高德地图等应用悬浮窗） */
+    private boolean nextShowInOverlay;
 
     private PipDisplayManager() {
     }
@@ -139,7 +144,9 @@ public final class PipDisplayManager {
             if (session.card != null) {
                 visibleSessions.add(session);
             }
-            if (session.card != null && session.card.getParent() instanceof ViewGroup) {
+            if (session.overlayRoot != null) {
+                removeOverlayWindow(session);
+            } else if (session.card != null && session.card.getParent() instanceof ViewGroup) {
                 ((ViewGroup) session.card.getParent()).removeView(session.card);
             }
             session.card = null;
@@ -283,6 +290,23 @@ public final class PipDisplayManager {
         return showInternal(activity, packageName, componentName, x, y, width, height, displayDpi);
     }
 
+    /**
+     * 在系统悬浮层打开窗口（层级高于高德地图等应用悬浮窗）
+     *
+     * 桌面 Activity 内的 View 会被 TYPE_APPLICATION_OVERLAY 类型的地图悬浮窗盖住，
+     * 这里用无障碍服务的 TYPE_ACCESSIBILITY_OVERLAY 承载卡片。
+     * 无障碍未连接或系统拒绝添加时自动退化为桌面内窗口。
+     */
+    public boolean showInOverlay(Activity activity, String packageName, String componentName,
+                                 int x, int y, int width, int height, int displayDpi) {
+        nextShowInOverlay = true;
+        try {
+            return showInternal(activity, packageName, componentName, x, y, width, height, displayDpi);
+        } finally {
+            nextShowInOverlay = false;
+        }
+    }
+
     private boolean showInternal(Activity activity, String packageName, String componentName,
                                  int x, int y, int width, int height, int displayDpi) {
         if (activity == null || packageName == null || packageName.isEmpty()) {
@@ -300,7 +324,9 @@ public final class PipDisplayManager {
             if (explicitBounds) {
                 applyExplicitBounds(existing, x, y, width, height, displayDpi);
             }
-            layer.bringChildToFront(existing.card);
+            if (!existing.useOverlay) {
+                layer.bringChildToFront(existing.card);
+            }
             // 任务可能被系统挪回主屏（例如桌面重建后），重新绑定画面并拉回虚拟屏
             attachSurface(existing);
             ensureOnDisplay(existing);
@@ -320,7 +346,10 @@ public final class PipDisplayManager {
         Session session = existing;
         if (session == null) {
             session = new Session(packageName, launchComponent);
+            session.useOverlay = nextShowInOverlay;
             sessions.put(packageName, session);
+        } else if (nextShowInOverlay) {
+            session.useOverlay = true;
         }
         if (explicitBounds) {
             applyExplicitBounds(session, x, y, width, height, displayDpi);
@@ -412,6 +441,23 @@ public final class PipDisplayManager {
             }
             main.post(() -> releaseDisplay(session));
         });
+    }
+
+    /**
+     * 只回收虚拟屏与卡片，保留屏内应用任务。
+     *
+     * 释放虚拟屏后系统会把任务移回主屏继续显示。倒车档需要把 360 交还原厂
+     * 全屏倒车影像时用这个：此时绝不能 force-stop，否则会连带杀掉正在显示的
+     * 倒车全景。
+     */
+    public void releaseKeepTask(final String packageName) {
+        final Session session = sessions.remove(packageName);
+        if (session == null) {
+            return;
+        }
+        detachSurface(session);
+        removeCard(session);
+        main.post(() -> releaseDisplay(session));
     }
 
     /**
@@ -527,12 +573,16 @@ public final class PipDisplayManager {
         }
         header.setContentDescription(label);
 
-        FrameLayout.LayoutParams params =
-                new FrameLayout.LayoutParams(session.width, session.height);
-        params.leftMargin = session.x;
-        params.topMargin = session.y;
-        layer.addView(card, params);
-        layer.bringChildToFront(card);
+        if (session.useOverlay) {
+            addCardAsOverlay(session, card);
+        } else {
+            FrameLayout.LayoutParams params =
+                    new FrameLayout.LayoutParams(session.width, session.height);
+            params.leftMargin = session.x;
+            params.topMargin = session.y;
+            layer.addView(card, params);
+            layer.bringChildToFront(card);
+        }
 
         session.card = card;
         session.textureView = textureView;
@@ -540,8 +590,14 @@ public final class PipDisplayManager {
         close.setOnClickListener(v -> hide(session.packageName));
         // 仅顶部的三点手柄负责拖动窗口；标题条其余区域不拦截触摸，
         // 否则应用画面顶部（如地图返回/搜索栏）会被标题条吞掉无法点击
-        setupDrag(session, dragHandle);
-        setupResize(session, resize);
+        if (session.useOverlay) {
+            // 系统悬浮窗位置固定，不提供拖动/缩放
+            resize.setVisibility(View.GONE);
+            dragHandle.setVisibility(View.GONE);
+        } else {
+            setupDrag(session, dragHandle);
+            setupResize(session, resize);
+        }
         textureView.setOnTouchListener((v, event) -> {
             forwardTouch(session, event);
             return true;
@@ -610,11 +666,80 @@ public final class PipDisplayManager {
     }
 
     private void removeCard(Session session) {
-        if (session.card != null && layer != null) {
+        if (session.overlayRoot != null) {
+            removeOverlayWindow(session);
+        } else if (session.card != null && layer != null) {
             layer.removeView(session.card);
         }
         session.card = null;
         session.textureView = null;
+    }
+
+    /**
+     * 把卡片放进独立的系统悬浮窗（TYPE_ACCESSIBILITY_OVERLAY）
+     *
+     * 桌面 Activity 里的 View 层级低于高德地图这类 TYPE_APPLICATION_OVERLAY
+     * 悬浮窗，会被地图盖住；无障碍服务的 overlay 层在所有应用悬浮窗之上。
+     */
+    private void addCardAsOverlay(Session session, View card) {
+        WindowManager wm = overlayWindowManager();
+        if (wm != null) {
+            FrameLayout root = new FrameLayout(appContext);
+            root.addView(card, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    session.width, session.height,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = session.x;
+            lp.y = session.y;
+            lp.setTitle("pip-overlay-" + session.packageName);
+            try {
+                wm.addView(root, lp);
+                session.overlayRoot = root;
+                session.overlayParams = lp;
+                return;
+            } catch (Exception e) {
+                Log.e(TAG, "添加系统悬浮窗失败，退化为桌面内窗口: " + e.getMessage());
+            }
+        }
+        // 无障碍服务不可用或系统拒绝：退化为桌面内窗口
+        session.useOverlay = false;
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(session.width, session.height);
+        params.leftMargin = session.x;
+        params.topMargin = session.y;
+        layer.addView(card, params);
+        layer.bringChildToFront(card);
+    }
+
+    /** 移除系统悬浮窗（若存在） */
+    private void removeOverlayWindow(Session session) {
+        if (session.overlayRoot == null) {
+            return;
+        }
+        WindowManager wm = overlayWindowManager();
+        if (wm != null) {
+            try {
+                wm.removeView(session.overlayRoot);
+            } catch (Exception ignored) {
+            }
+        }
+        session.overlayRoot = null;
+        session.overlayParams = null;
+    }
+
+    /** 无障碍服务的 WindowManager，用它添加的窗口层级高于应用悬浮窗 */
+    private WindowManager overlayWindowManager() {
+        YouthAccessibilityService service = YouthAccessibilityService.getInstance();
+        if (service == null) {
+            return null;
+        }
+        return (WindowManager) service.getSystemService(Context.WINDOW_SERVICE);
     }
 
     private void releaseDisplay(Session session) {
@@ -1047,6 +1172,10 @@ public final class PipDisplayManager {
         Surface surface;
         View card;
         TextureView textureView;
+        /** 卡片是否放在系统悬浮窗中（层级高于悬浮地图） */
+        boolean useOverlay;
+        FrameLayout overlayRoot;
+        WindowManager.LayoutParams overlayParams;
 
         Session(String packageName, String component) {
             this.packageName = packageName;
