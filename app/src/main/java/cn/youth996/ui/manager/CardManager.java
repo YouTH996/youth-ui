@@ -229,11 +229,11 @@ public class CardManager {
     }
 
     // 高德车机版遥控协议（均在 com.autonavi.amapauto 上实测验证）：
-    // 回家：标准广播 AUTONAVI_STANDARD_BROADCAST_RECV，KEY_TYPE=10040
-    // 去公司：桌面小部件广播 <包名>.AUTO_WIDGET_GO_COMPANY（标准协议无对应 KEY_TYPE）
-    // 两者在地址已设置时直接发起导航，未设置时打开地址设置页
-    private static final String AMAP_BROADCAST_ACTION = "AUTONAVI_STANDARD_BROADCAST_RECV";
-    private static final int AMAP_KEY_TYPE_GO_HOME = 10040;
+    // 回家 / 去公司：桌面小部件广播 <包名>.AUTO_WIDGET_GO_HOME / .AUTO_WIDGET_GO_COMPANY
+    // 两者在地址已设置时直接发起导航，未设置时打开地址设置页。
+    // 注意：标准广播 AUTONAVI_STANDARD_BROADCAST_RECV（KEY_TYPE=10040 回家）在本车机上
+    // 被系统限制，普通应用发送会抛 SecurityException，不能用于回家指令。
+    private static final String AMAP_WIDGET_ACTION_GO_HOME = ".AUTO_WIDGET_GO_HOME";
     private static final String AMAP_WIDGET_ACTION_GO_COMPANY = ".AUTO_WIDGET_GO_COMPANY";
 
     /** 打开设置中配置的默认地图应用 */
@@ -252,13 +252,12 @@ public class CardManager {
         }
     }
 
-    /** 导航回家：高德车机版标准广播协议 KEY_TYPE=10040 */
+    /** 导航回家：高德车机版小部件广播（与去公司同一协议） */
     private void naviGoHome() {
         String pkg = FloatingWindowManager.getMapPackage(activity);
         try {
-            Intent intent = new Intent(AMAP_BROADCAST_ACTION);
+            Intent intent = new Intent(pkg + AMAP_WIDGET_ACTION_GO_HOME);
             intent.setPackage(pkg);
-            intent.putExtra("KEY_TYPE", AMAP_KEY_TYPE_GO_HOME);
             intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
             activity.sendBroadcast(intent);
             Toast.makeText(activity, "开始导航回家", Toast.LENGTH_SHORT).show();
