@@ -44,6 +44,7 @@ import cn.youth996.ui.adb.AdbProtocolClient;
 import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
+import cn.youth996.ui.core.TurnCameraWindow;
 import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.receiver.BootReceiver;
 import cn.youth996.ui.service.MediaNotificationListenerService;
@@ -70,6 +71,7 @@ public class SettingsSystemFragment extends Fragment {
     private TextView textMusicPackage;
     private Switch switchMusicPipMode;
     private Switch switchOnlineLyrics;
+    private Switch switchTurnCamera;
 
     private RadioGroup radioGroupLayoutMode;
     private RadioButton radioLayoutTwo;
@@ -138,6 +140,7 @@ public class SettingsSystemFragment extends Fragment {
         textMusicPackage = view.findViewById(R.id.text_music_package);
         switchMusicPipMode = view.findViewById(R.id.switch_music_pip_mode);
         switchOnlineLyrics = view.findViewById(R.id.switch_online_lyrics);
+        switchTurnCamera = view.findViewById(R.id.switch_turn_camera);
 
         radioGroupLayoutMode = view.findViewById(R.id.radio_group_layout_mode);
         radioLayoutTwo = view.findViewById(R.id.radio_layout_two);
@@ -177,6 +180,9 @@ public class SettingsSystemFragment extends Fragment {
         }
         if (switchOnlineLyrics != null && getContext() != null) {
             switchOnlineLyrics.setChecked(DesktopCardSettings.isOnlineLyricsEnabled(requireContext()));
+        }
+        if (switchTurnCamera != null && getContext() != null) {
+            switchTurnCamera.setChecked(TurnCameraWindow.isEnabled(requireContext()));
         }
 
         refreshFloatMapApp();
@@ -777,6 +783,20 @@ public class SettingsSystemFragment extends Fragment {
                 }
                 DesktopCardSettings.setThirdPipMode(requireContext(), isChecked);
                 applyCardPipSettings();
+            });
+        }
+
+        if (switchTurnCamera != null) {
+            switchTurnCamera.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (getContext() == null) return;
+                TurnCameraWindow.setEnabled(requireContext(), isChecked);
+                if (getActivity() instanceof MainActivity) {
+                    if (isChecked) {
+                        TurnCameraWindow.get().start((MainActivity) getActivity());
+                    } else {
+                        TurnCameraWindow.get().stop();
+                    }
+                }
             });
         }
 

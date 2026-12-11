@@ -216,6 +216,14 @@ public final class PipDisplayManager {
     }
 
     /**
+     * 画中画虚拟屏的显示 id，窗口未打开时返回 -1
+     */
+    public int getDisplayId(String packageName) {
+        Session session = sessions.get(packageName);
+        return session != null ? session.displayId : -1;
+    }
+
+    /**
      * 设置窗口拖动/缩放结束回调
      */
     public void setBoundsChangeListener(BoundsChangeListener listener) {
@@ -236,7 +244,7 @@ public final class PipDisplayManager {
      * @return true 表示窗口已创建
      */
     public boolean show(Activity activity, String packageName) {
-        return showInternal(activity, packageName, -1, -1, -1, -1);
+        return showInternal(activity, packageName, null, -1, -1, -1, -1, 0);
     }
 
     /**
@@ -248,11 +256,35 @@ public final class PipDisplayManager {
      */
     public boolean show(Activity activity, String packageName,
                         int x, int y, int width, int height) {
-        return showInternal(activity, packageName, x, y, width, height);
+        return showInternal(activity, packageName, null, x, y, width, height, 0);
     }
 
-    private boolean showInternal(Activity activity, String packageName,
-                                 int x, int y, int width, int height) {
+    /**
+     * 在指定位置与尺寸打开画中画窗口，并显式指定启动的 Activity
+     *
+     * 部分系统应用（如原厂 360 影像）没有常规定义的启动入口，
+     * 需要由调用方直接给出组件名（形如 {@code com.pkg/.Activity}）。
+     */
+    public boolean show(Activity activity, String packageName, String componentName,
+                        int x, int y, int width, int height) {
+        return showInternal(activity, packageName, componentName, x, y, width, height, 0);
+    }
+
+    /**
+     * 在指定位置与尺寸打开画中画窗口，并指定虚拟屏像素密度
+     *
+     * 应用按 dp 排版时，较小的窗口需要配合更低的像素密度才能完整显示界面，
+     * 否则内容会按原始 dp 尺寸渲染而被裁掉。
+     *
+     * @param displayDpi 虚拟屏像素密度，<=0 表示使用桌面屏幕密度
+     */
+    public boolean show(Activity activity, String packageName, String componentName,
+                        int x, int y, int width, int height, int displayDpi) {
+        return showInternal(activity, packageName, componentName, x, y, width, height, displayDpi);
+    }
+
+    private boolean showInternal(Activity activity, String packageName, String componentName,
+                                 int x, int y, int width, int height, int displayDpi) {
         if (activity == null || packageName == null || packageName.isEmpty()) {
             return false;
         }
@@ -266,7 +298,7 @@ public final class PipDisplayManager {
         Session existing = sessions.get(packageName);
         if (existing != null && existing.card != null) {
             if (explicitBounds) {
-                applyExplicitBounds(existing, x, y, width, height);
+                applyExplicitBounds(existing, x, y, width, height, displayDpi);
             }
             layer.bringChildToFront(existing.card);
             // 任务可能被系统挪回主屏（例如桌面重建后），重新绑定画面并拉回虚拟屏
@@ -275,19 +307,23 @@ public final class PipDisplayManager {
             return true;
         }
 
-        ComponentName component = resolveLaunchComponent(packageName);
-        if (component == null) {
-            toast("该应用无法以画中画打开");
-            return false;
+        String launchComponent = componentName;
+        if (launchComponent == null || launchComponent.isEmpty()) {
+            ComponentName component = resolveLaunchComponent(packageName);
+            if (component == null) {
+                toast("该应用无法以画中画打开");
+                return false;
+            }
+            launchComponent = component.flattenToShortString();
         }
 
         Session session = existing;
         if (session == null) {
-            session = new Session(packageName, component.flattenToShortString());
+            session = new Session(packageName, launchComponent);
             sessions.put(packageName, session);
         }
         if (explicitBounds) {
-            applyExplicitBounds(session, x, y, width, height);
+            applyExplicitBounds(session, x, y, width, height, displayDpi);
         } else if (session.width <= 0 || session.height <= 0) {
             applyDefaultBounds(session);
         }
@@ -307,14 +343,17 @@ public final class PipDisplayManager {
     /**
      * 使用调用方给定的矩形作为窗口与虚拟屏尺寸
      */
-    private void applyExplicitBounds(Session session, int x, int y, int width, int height) {
+    private void applyExplicitBounds(Session session, int x, int y, int width, int height,
+                                     int displayDpi) {
         DisplayMetrics metrics = host.getResources().getDisplayMetrics();
         boolean sizeChanged = session.width != width || session.height != height;
         session.width = width;
         session.height = height;
         session.x = x;
         session.y = y;
-        if (session.dpi <= 0) {
+        if (displayDpi > 0) {
+            session.dpi = displayDpi;
+        } else if (session.dpi <= 0) {
             session.dpi = metrics.densityDpi;
         }
         if (session.card != null) {
@@ -345,6 +384,34 @@ public final class PipDisplayManager {
         detachSurface(session);
         removeCard(session);
         Log.i(TAG, "画中画已隐藏: " + packageName);
+    }
+
+    /**
+     * 彻底关闭画中画：结束应用进程后再释放虚拟屏
+     *
+     * 用于不能留在后台的窗口（如 360 影像这类实时占用摄像头的应用）。
+     * 必须先 force-stop 目标应用再释放虚拟屏，否则释放时屏内任务会被系统
+     * 挪回主屏并全屏盖住桌面。
+     *
+     * 需在主线程调用。
+     */
+    public void release(final String packageName) {
+        final Session session = sessions.remove(packageName);
+        if (session == null) {
+            return;
+        }
+        detachSurface(session);
+        removeCard(session);
+        final String command = "am force-stop " + packageName + "; echo PIP_RELEASED";
+        io.execute(() -> {
+            try {
+                String output = runShellSync(command);
+                Log.i(TAG, "结束画中画应用: " + packageName + " -> " + output);
+            } catch (Exception e) {
+                Log.e(TAG, "结束画中画应用失败: " + e.getMessage());
+            }
+            main.post(() -> releaseDisplay(session));
+        });
     }
 
     /**

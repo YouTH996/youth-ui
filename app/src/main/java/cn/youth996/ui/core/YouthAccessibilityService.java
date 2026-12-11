@@ -148,27 +148,9 @@ public class YouthAccessibilityService extends AccessibilityService {
 
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
-            Log.d(TAG, "【无障碍服务】配置服务信息:");
-            Log.d(TAG, "  - eventTypes: TYPE_WINDOW_STATE_CHANGED | TYPE_WINDOW_CONTENT_CHANGED | TYPE_VIEW_CLICKED | TYPE_VIEW_LONG_CLICKED | TYPE_VIEW_TEXT_CHANGED");
-            Log.d(TAG, "  - feedbackType: FEEDBACK_GENERIC");
-            Log.d(TAG, "  - flags: DEFAULT | FLAG_INCLUDE_NOT_IMPORTANT_VIEWS | FLAG_REPORT_VIEW_IDS | FLAG_REQUEST_TOUCH_EXPLORATION_MODE");
-            Log.d(TAG, "  - notificationTimeout: 100ms");
-
-            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED |
-                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED |
-                    AccessibilityEvent.TYPE_VIEW_CLICKED |
-                    AccessibilityEvent.TYPE_VIEW_LONG_CLICKED |
-                    AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED;
-            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            info.flags = AccessibilityServiceInfo.DEFAULT |
-                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
-                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
-                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS |
-                    AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE |
-                    AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
-            info.notificationTimeout = 100;
-
-            setServiceInfo(info);
+            // 服务能力完全由 res/xml/accessibility_service_config.xml 声明，
+            // 这里不再用 setServiceInfo 覆盖：历史上这段代码把事件类型改回 5 类并开启
+            // 触控探索模式，导致开机时大量无用事件刷爆主线程、拖慢服务绑定
             Log.i(TAG, "【无障碍服务】服务配置完成，已准备好接收事件");
         } else {
             Log.e(TAG, "【无障碍服务】服务信息为空，配置失败！");
@@ -251,11 +233,7 @@ public class YouthAccessibilityService extends AccessibilityService {
         String packageName = event.getPackageName() != null ?
                             event.getPackageName().toString() : "null";
 
-        Log.i(TAG, "┌──────────────────────────────────────────────────────────────");
-        Log.i(TAG, "│ 【窗口状态变化】");
-        Log.i(TAG, "│   包名: " + packageName);
-        Log.i(TAG, "│   类名: " + className);
-        Log.i(TAG, "└──────────────────────────────────────────────────────────────");
+        Log.d(TAG, "【窗口状态变化】包名: " + packageName + ", 类名: " + className);
 
         // 同步前台包名，供方向盘方控判断空调/360影像界面
         if (steeringKeyAssistant != null) {

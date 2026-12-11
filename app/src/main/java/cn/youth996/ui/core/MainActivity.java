@@ -325,9 +325,7 @@ public class MainActivity extends AppCompatActivity {
             cardManager.bindMusicCardControls(musicPlayerManager);
         }
         initDefaultPinnedApps();
-        loadInstalledApps();
         setupTimeUpdater();
-        initWeatherWidget();
         initCarCardGrid();
         registerCarCardsReceiver();
         registerDesktopWidgetsReceiver();
@@ -335,11 +333,21 @@ public class MainActivity extends AppCompatActivity {
         setupClickListeners();
         updateAcTempDisplay();
 
-        // 空调改为与千古桌面一致：app_process 特权服务内调用 BYD SDK
-        AcCoreBridge.get().ensureStarted(this);
-        // 桌面卡片/快捷控制优先使用应用进程内的 BYDAutoManager，提前初始化
-        CarFeatureBridge.get().isAvailable(this);
-        refreshAcStateFromCar();
+        // 扫描已安装应用、天气加载、拉起 app_process 车控服务都较耗时，
+        // 统一推迟到首帧之后执行：开机时系统会在这段时间内绑定无障碍服务，
+        // 主线程被占住会导致 bind 超时（10 秒）后一直卡在“绑定中”
+        getWindow().getDecorView().post(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            loadInstalledApps();
+            initWeatherWidget();
+            // 空调改为与千古桌面一致：app_process 特权服务内调用 BYD SDK
+            AcCoreBridge.get().ensureStarted(this);
+            // 桌面卡片/快捷控制优先使用应用进程内的 BYDAutoManager
+            CarFeatureBridge.get().isAvailable(this);
+            refreshAcStateFromCar();
+        });
 
         // 启动悬浮窗权限检查（参考BYD Launcher）
         checkOverlayPermission();
@@ -3626,6 +3634,8 @@ public class MainActivity extends AppCompatActivity {
         syncFloatingMapVisibility();
         // 画中画地图/音乐：重新绑定画面，并把被系统挪回主屏的应用任务拉回虚拟屏
         PipDisplayManager.get().resumeAll(this);
+        // 转向小窗影像：回到桌面后开始监听转向灯
+        TurnCameraWindow.get().start(this);
         
         handler.postDelayed(() -> {
             checkNotificationPermissionOnResume();
@@ -3697,6 +3707,8 @@ public class MainActivity extends AppCompatActivity {
         // 桌面完全不可见时才暂停画中画画面输出。
         // 应用抽屉等透明 Activity 只触发 onPause，画中画仍需保持可见。
         PipDisplayManager.get().pauseAll(this);
+        // 离开桌面时关闭转向小窗，避免 360 在后头继续占用摄像头
+        TurnCameraWindow.get().stop();
     }
     
     /**
@@ -3771,6 +3783,7 @@ public class MainActivity extends AppCompatActivity {
         widgetHandler.removeCallbacks(timeWidgetAutoHideRunnable);
         // 只有仍是当前宿主时才释放，避免旧实例销毁误杀新实例重建的画中画
         PipDisplayManager.get().detach(this);
+        TurnCameraWindow.get().detach(this);
         CastDisplayManager.get().hide();
         stopVehicleStatePolling();
         if (handler != null && timeUpdateRunnable != null) {

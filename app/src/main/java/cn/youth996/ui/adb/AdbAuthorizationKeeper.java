@@ -54,6 +54,9 @@ public final class AdbAuthorizationKeeper {
     private static final int MAX_ROUNDS = 12;
     private static final long ROUND_INTERVAL_MS = 10000L;
     private static final long FIRST_DELAY_MS = 12000L;
+    /** 重绑重启的最小间隔，避免反复自杀重启 */
+    private static final long REBIND_RESTART_INTERVAL_MS = 10 * 60 * 1000L;
+    private static final String KEY_LAST_REBIND_RESTART = "last_rebind_restart_at";
     /** 权限集合版本：新增权限时 +1，升级后自动补授权一次 */
     private static final int PERMISSION_SET_VERSION = 2;
     private static final String KEY_PERMISSION_VERSION = "adb_permission_version";
@@ -279,6 +282,9 @@ public final class AdbAuthorizationKeeper {
                     }
                 }
                 Log.e(TAG, "ADB 授权恢复失败：多轮重试后仍有服务未运行");
+                if (!isAccessibilityServiceRunning()) {
+                    restartSelfForRebind(appContext);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
@@ -287,6 +293,38 @@ public final class AdbAuthorizationKeeper {
                 restoring.set(false);
             }
         }, "AdbAuthRestore").start();
+    }
+
+    /**
+     * 重启应用进程以强制系统重新绑定无障碍服务。
+     *
+     * 开机早期系统绑定超时后会一直停留在“绑定中”，之后无论怎么改设置都不会重试
+     * （{@link #forceRebindAccessibility} 也无效），只有进程重启才能让系统重新发起绑定。
+     * force-stop 会清掉无障碍设置，所以要在同一条 shell 里按“启动→写设置”的顺序补回。
+     */
+    private static void restartSelfForRebind(Context context) {
+        final String packageName = context.getPackageName();
+        final String component = packageName + "/" + ACCESSIBILITY_SERVICE_CLASS;
+        long lastRestart = prefs(context).getLong(KEY_LAST_REBIND_RESTART, 0L);
+        if (System.currentTimeMillis() - lastRestart < REBIND_RESTART_INTERVAL_MS) {
+            Log.w(TAG, "近期已重启过应用，跳过本次重绑重启");
+            return;
+        }
+        prefs(context).edit()
+                .putLong(KEY_LAST_REBIND_RESTART, System.currentTimeMillis())
+                .commit();
+        Log.w(TAG, "无障碍多次绑定失败，重启应用进程以强制重新绑定");
+        try {
+            String command = "am force-stop " + packageName
+                    + "; sleep 1"
+                    + "; am start -n " + packageName + "/.core.MainActivity"
+                    + "; sleep 6"
+                    + "; settings put secure enabled_accessibility_services " + component
+                    + "; settings put secure accessibility_enabled 1";
+            Runtime.getRuntime().exec(new String[]{"sh", "-c", command});
+        } catch (Exception e) {
+            Log.e(TAG, "重启应用进程失败: " + e.getMessage());
+        }
     }
 
     /**
