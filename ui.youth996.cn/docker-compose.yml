@@ -9,12 +9,20 @@ services:
     container_name: ui-site
     restart: unless-stopped
     ports:
-      - "${SITE_PORT:-18080}:8080"
+      # 只绑定本机，由 nginx 负责 80/443 与证书
+      - "127.0.0.1:${SITE_PORT:-18080}:8080"
     environment:
       SERVER_PORT: "8080"
       SITE_ADMIN_USERNAME: "${SITE_ADMIN_USERNAME:-admin}"
       SITE_ADMIN_PASSWORD: "${SITE_ADMIN_PASSWORD:-youth996}"
       SITE_ADMIN_TOKEN_TTL: "${SITE_ADMIN_TOKEN_TTL:-120}"
+      # 微信扫码登录（可选），未配置时自动使用游客身份
+      WECHAT_APP_ID: "${WECHAT_APP_ID:-}"
+      WECHAT_APP_SECRET: "${WECHAT_APP_SECRET:-}"
+      WECHAT_REDIRECT_URI: "${WECHAT_REDIRECT_URI:-https://ui.youth996.cn/api/chat/wechat/callback}"
+      CHAT_GUEST_ENABLED: "${CHAT_GUEST_ENABLED:-true}"
+      CHAT_WS_PATH: "${CHAT_WS_PATH:-/ws/chat}"
+      CHAT_WS_URL: "${CHAT_WS_URL:-}"
       JAVA_OPTS: "-XX:MaxRAMPercentage=75 -Duser.timezone=Asia/Shanghai"
     volumes:
       # H2 数据文件持久化，首次启动自动初始化内容
