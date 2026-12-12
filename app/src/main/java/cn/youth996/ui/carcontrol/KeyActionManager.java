@@ -24,15 +24,15 @@ import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.service.MediaNotificationListenerService;
 
 /**
- * 方向盘按键自定义（参考叁迪助手 1.6.2.4）。
+ * 方向盘按键自定义。
  *
  * 支持为方向盘按键设置「单击 / 双击 / 长按」对应的功能：
  *   - 屏幕旋转键、语音唤醒键、模式键；
  *   - 上一首 / 下一首（双击、长按）；
  *   - 静音键、全景影像键、蓝牙电话键。
  *
- * 按键名称直接使用 {@link KeyEvent#keyCodeToString(int)} 的结果作为存储键，
- * 与叁迪助手保持一致（KEYCODE_AUTO_CUSTOM_KEY / KEYCODE_AUTO_MEDIA_VOICE /
+ * 按键名称直接使用 {@link KeyEvent#keyCodeToString(int)} 的结果作为存储键
+ * （KEYCODE_AUTO_CUSTOM_KEY / KEYCODE_AUTO_MEDIA_VOICE /
  * KEYCODE_AUTO_MODE 等），未设置功能的按键不拦截，保留原车默认行为。
  */
 public final class KeyActionManager {
@@ -46,7 +46,7 @@ public final class KeyActionManager {
     public static final int PRESS_DOUBLE = 1;
     public static final int PRESS_LONG = 2;
 
-    /** 与叁迪一致：单击、双击使用按键名本身，长按追加 _LP，双击追加 _DB */
+    /** 单击、双击使用按键名本身，长按追加 _LP，双击追加 _DB */
     private static final String[] PRESS_SUFFIX = {"", "_DB", "_LP"};
     private static final String[] PRESS_LABEL = {"单击", "双击", "长按"};
 
@@ -444,7 +444,7 @@ public final class KeyActionManager {
                 }
                 break;
             case "SCREENSHOT":
-                // 与叁迪一致：发送比亚迪系统截屏广播
+                // 发送比亚迪系统截屏广播
                 sendBroadcast(new Intent("com.byd.action.screenshot_from_voice"),
                         "com.android.permission.screenshot_from_voice");
                 break;

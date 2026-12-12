@@ -47,10 +47,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.RoundedBitmapDrawable;
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -208,7 +211,7 @@ public class MainActivity extends AppCompatActivity {
     // 空调命令下发后的短暂冷却：期间丢弃轮询回读，避免旧状态覆盖刚下发的指令
     private long acStateCooldownUntil = 0L;
 
-    // 音乐大卡片（黑胶唱片风格，参考叁迪UI）
+    // 音乐大卡片（黑胶唱片风格）
     private ImageView imgMusicDisc;
 
     // ==================== 桌面组件设置（基本设置页） ====================
@@ -271,6 +274,11 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver wallpaperReceiver;
     private BroadcastReceiver appearanceReceiver;
 
+    /** 设置弹窗是否在前台：前台时暂停视频壁纸，避免与预览/缩略图抽帧争抢硬解码器 */
+    private boolean settingsLayerVisible;
+    /** 本次进程内播放失败的动态壁纸：命中时直接回退静态壁纸，避免反复失败卡住 */
+    private Uri failedDynamicWallpaper;
+
     // ==================== 数据和处理器 ====================
     private Handler handler;
     private Runnable timeUpdateRunnable;
@@ -306,6 +314,9 @@ public class MainActivity extends AppCompatActivity {
         hideSystemUI();
         
         setContentView(R.layout.activity_main);
+
+        // 设置弹窗显示时暂停视频壁纸，避免与壁纸预览抽帧争抢解码器
+        registerSettingsLayerCallbacks();
 
         initViews();
         // 绑定多画中画管理器（画中画浮层挂在桌面根容器上）
@@ -966,7 +977,7 @@ public class MainActivity extends AppCompatActivity {
         // 导致 setMargins(left, top, ...) 里的 left 被 gravity=START 忽略。
         //
         // 解决方案：用 setX()/setY()（translationX/Y）绝对定位，完全绕过 FrameLayout 的 gravity-margin 机制。
-        // 这等价于 CSS position:absolute + top/left，叁迪UI 的实现思路。
+        // 这等价于 CSS position:absolute + top/left 的布局方式。
         mlp.width = widthPx;
         mlp.height = heightPx;
         mlp.gravity = Gravity.TOP | Gravity.START;   // 锚点固定在左上角，translation 从这里算起
@@ -1385,7 +1396,7 @@ public class MainActivity extends AppCompatActivity {
                                      textSongTitle, textSongArtist, btnPlayPauseCenter);
         musicPlayerManager.bindLyricsViews(layoutLyrics);
         musicPlayerManager.bindIslandViews(islandContainer, imgIslandWave, textIslandTitle, textIslandLyric);
-        // 封面模糊氛围背景（参考叁迪UI player_blur）
+        // 封面模糊氛围背景
         musicPlayerManager.bindBlurBackground(imgMusicBlurBg);
         // 圆角裁剪卡片内容（模糊背景不溢出圆角）
         if (musicPlayerCard != null) {
@@ -1444,7 +1455,7 @@ public class MainActivity extends AppCompatActivity {
         ImageView btnNextCenter = findViewById(R.id.btn_next_center);
         View musicPlayerCard = findViewById(R.id.music_player_card);
 
-        // 黑胶唱片底盘（参考叁迪UI）
+        // 黑胶唱片底盘
         loadImageFromAssets("webui/img/widget/music_disc.png", imgMusicDisc);
 
         // 唱针：以顶部圆盘（转轴）圆心为支点摆动（暂停 -15°，播放 0°）
@@ -1457,7 +1468,7 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
-        // 播放控制按钮使用叁迪UI风格图标
+        // 播放控制按钮图标
         loadUiIcon("webui/img/widget/music_btn_prev.png", btnPreviousCenter);
         loadUiIcon("webui/img/widget/music_btn_prev.png", btnNextCenter);
         if (btnNextCenter != null) {
@@ -1467,7 +1478,7 @@ public class MainActivity extends AppCompatActivity {
             musicPlayerManager.updatePlayPauseButton(false);
         }
 
-        // 初始封面：圆形显示（参考叁迪UI唱片封面）
+        // 初始封面：圆形显示
         try {
             InputStream is = getAssets().open("webui/img/widget/music_cover.jpg");
             Bitmap bitmap = BitmapFactory.decodeStream(is);
@@ -1477,7 +1488,7 @@ public class MainActivity extends AppCompatActivity {
             e.printStackTrace();
         }
 
-        // 唱片旋转动画：10s 一圈，线性循环（对应叁迪UI disc 动画）
+        // 唱片旋转动画：10s 一圈，线性循环
         if (imgAlbumCoverCenter != null) {
             discRotateAnimator = ObjectAnimator.ofFloat(imgAlbumCoverCenter, "rotation", 0f, 360f);
             discRotateAnimator.setDuration(10000);
@@ -1516,7 +1527,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 将封面设置为圆形（黑胶唱片中心封面，参考叁迪UI）
+     * 将封面设置为圆形（黑胶唱片中心封面）
      */
     private void setCircularCover(ImageView imageView, Bitmap bitmap) {
         if (imageView == null || bitmap == null) {
@@ -1528,7 +1539,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 播放状态驱动唱片旋转与唱针摆动（参考叁迪UI disc / pointer 动画）
+     * 播放状态驱动唱片旋转与唱针摆动
      * 播放：封面 10s/圈线性旋转，唱针落到 0°；暂停：旋转暂停，唱针抬起 -15°
      */
     private void updateDiscAnimation(boolean isPlaying) {
@@ -1953,6 +1964,8 @@ public class MainActivity extends AppCompatActivity {
         wallpaperReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                // 用户在设置里主动切换壁纸时允许重新尝试播放，清掉上次的失败标记
+                failedDynamicWallpaper = null;
                 applyWallpaper();
             }
         };
@@ -1975,6 +1988,49 @@ public class MainActivity extends AppCompatActivity {
         ContextCompat.registerReceiver(this, appearanceReceiver,
                 new IntentFilter(SurfaceAppearance.ACTION_APPEARANCE_CHANGED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /**
+     * 设置弹窗打开/关闭时暂停或恢复视频壁纸。
+     *
+     * 设置页里的壁纸预览和列表缩略图会抽帧解码，与桌面视频壁纸同时使用硬解，
+     * 解码通道较少的车机会直接卡死，因此在弹窗显示期间先停掉壁纸播放。
+     */
+    private void registerSettingsLayerCallbacks() {
+        getSupportFragmentManager().registerFragmentLifecycleCallbacks(
+                new FragmentManager.FragmentLifecycleCallbacks() {
+                    @Override
+                    public void onFragmentStarted(@NonNull FragmentManager fm,
+                                                  @NonNull Fragment f) {
+                        if (f instanceof cn.youth996.ui.settings.SettingsDialogFragment) {
+                            setSettingsLayerVisible(true);
+                        }
+                    }
+
+                    @Override
+                    public void onFragmentStopped(@NonNull FragmentManager fm,
+                                                  @NonNull Fragment f) {
+                        if (f instanceof cn.youth996.ui.settings.SettingsDialogFragment) {
+                            setSettingsLayerVisible(false);
+                        }
+                    }
+                }, false);
+    }
+
+    /** 设置弹窗显示期间暂停视频壁纸，关闭后恢复播放 */
+    private void setSettingsLayerVisible(boolean visible) {
+        settingsLayerVisible = visible;
+        if (wallpaperVideoView == null
+                || wallpaperVideoView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (visible) {
+            if (wallpaperVideoView.isPlaying()) {
+                wallpaperVideoView.pause();
+            }
+        } else if (!wallpaperVideoView.isPlaying()) {
+            wallpaperVideoView.start();
+        }
     }
 
     /** 应用浅色 / 深色模式下的卡片、状态栏、导航栏背景 */
@@ -2032,9 +2088,10 @@ public class MainActivity extends AppCompatActivity {
             themeManager = new ThemeManager(this);
         }
 
-        // 动态壁纸优先：视频循环播放，GIF 用 Glide 播放
+        // 动态壁纸优先：视频循环播放，GIF 用 Glide 播放；
+        // 本进程内播放失败的动态壁纸不再重试，直接回退静态壁纸，避免反复卡住
         Uri dynamicUri = themeManager.getDynamicWallpaper();
-        if (dynamicUri != null) {
+        if (dynamicUri != null && !dynamicUri.equals(failedDynamicWallpaper)) {
             if (isGifWallpaper(dynamicUri)) {
                 stopVideoWallpaper();
                 if (wallpaperGifView != null) {
@@ -2080,18 +2137,33 @@ public class MainActivity extends AppCompatActivity {
         return path != null && path.toLowerCase(Locale.ROOT).endsWith(".gif");
     }
 
-    /** 播放视频壁纸：静音循环 */
+    /** 播放视频壁纸：静音循环，播放失败时回退静态壁纸 */
     private void playVideoWallpaper(Uri uri) {
         if (wallpaperVideoView == null) {
             return;
         }
         wallpaperVideoView.setVisibility(View.VISIBLE);
-        wallpaperVideoView.setVideoURI(uri);
+        // 回调必须在 setVideoURI 之前注册，避免 prepare 很快完成时漏掉
         wallpaperVideoView.setOnPreparedListener(mp -> {
             mp.setLooping(true);
             mp.setVolume(0f, 0f);
-            wallpaperVideoView.start();
+            // 设置弹窗在前台时先不播，关闭弹窗后再恢复，避免多路解码争抢
+            if (!settingsLayerVisible) {
+                wallpaperVideoView.start();
+            }
         });
+        // 编码/分辨率不支持或文件异常时，VideoView 会黑屏并弹系统错误框；
+        // 这里自己消费错误并回退静态壁纸，保证桌面始终可正常使用
+        wallpaperVideoView.setOnErrorListener((mp, what, extra) -> {
+            Log.w(TAG, "动态壁纸播放失败 what=" + what + " extra=" + extra + " uri=" + uri);
+            failedDynamicWallpaper = uri;
+            applyWallpaper();
+            Toast.makeText(MainActivity.this,
+                    "该动态壁纸无法在本车机播放，已回退静态壁纸",
+                    Toast.LENGTH_LONG).show();
+            return true;
+        });
+        wallpaperVideoView.setVideoURI(uri);
     }
 
     /** 暂停并隐藏视频壁纸 */
@@ -2813,7 +2885,7 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * 唤醒比亚迪语音助手（小迪）。
-     * 使用语音助手内置的第三方桌面唤醒广播；直接启动 MainActivity 只会打开设置页。
+     * 使用语音助手内置的桌面唤醒广播；直接启动 MainActivity 只会打开设置页。
      */
     private void wakeVoiceAssistant() {
         Intent intent = new Intent("com.intent.action.StartVoice_From_Launcher");
@@ -2960,7 +3032,7 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
-        // 空调区按钮按下缩放反馈（参考叁迪UI :active scale，加减键放大更明显）
+        // 空调区按钮按下缩放反馈（加减键放大更明显）
         applyPressScale(findViewById(R.id.btn_car_ac), 1.2f);
         applyPressScale(findViewById(R.id.btn_ac_power), 1.2f);
         applyPressScale(findViewById(R.id.btn_ac_minus), 1.5f);
@@ -3494,7 +3566,7 @@ public class MainActivity extends AppCompatActivity {
             }
             acTempText.setTextColor(tempColor);
         }
-        // 空调开关图标：开启时切换高亮图标并叠加青色（参考叁迪UI的滤镜激活态）
+        // 空调开关图标：开启时切换高亮图标并叠加青色
         if (imgAcPower != null) {
             loadUiIcon(isAcOn
                     ? "webui/img/navbar/ac_bar_power1.png"
@@ -3504,7 +3576,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 空调类图标激活态：叠加青色（对应叁迪UI激活时的青色 CSS 滤镜）
+     * 空调类图标激活态：叠加青色
      */
     private void setAcIconActive(ImageView imageView, boolean active) {
         if (imageView == null) {
@@ -3526,7 +3598,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 按下缩放反馈（对应叁迪UI :active 时的 scale 效果）
+     * 按下缩放反馈
      */
     private void applyPressScale(View view, float scale) {
         if (view == null) {
@@ -3617,8 +3689,10 @@ public class MainActivity extends AppCompatActivity {
         cn.youth996.ui.service.GlobalBarService.sync(this);
         hideSystemUI();
         updateTimeDisplay();
-        // 回到桌面时恢复动态壁纸播放
-        if (wallpaperVideoView != null && wallpaperVideoView.getVisibility() == View.VISIBLE) {
+        // 回到桌面时恢复动态壁纸播放（设置弹窗仍在前台时保持暂停）
+        if (wallpaperVideoView != null
+                && wallpaperVideoView.getVisibility() == View.VISIBLE
+                && !settingsLayerVisible) {
             wallpaperVideoView.start();
         }
         startVehicleStatePolling();

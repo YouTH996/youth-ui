@@ -40,7 +40,7 @@ import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
 /**
  * 按键助手：方向盘按键自定义 + 方控模式开关。
  *
- * 按键自定义参考叁迪助手：为屏幕旋转键、语音唤醒键、模式键等设置
+ * 按键自定义：为屏幕旋转键、语音唤醒键、模式键等设置
  * 单击 / 双击 / 长按对应的功能，存储在 {@link KeyActionManager} 中，
  * 由无障碍服务的按键回调实时读取并执行。
  */
@@ -243,7 +243,7 @@ public class SettingsKeyAssistantFragment extends Fragment {
                 label.setText(definition.label + "（" + pressLabel + "）");
                 String value = KeyActionManager.getAction(context, definition, pressType);
                 if (value == null || value.isEmpty()) {
-                    // 未配置时只保留箭头，保持列表简洁（参考原车/叁迪样式）
+                    // 未配置时只保留箭头，保持列表简洁（参考原车样式）
                     action.setText("");
                     action.setVisibility(View.GONE);
                 } else {

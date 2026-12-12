@@ -24,7 +24,7 @@ import cn.youth996.ui.carcontrol.CarCardChipAdapter;
 import cn.youth996.ui.carcontrol.CarCardStore;
 
 /**
- * 桌面卡片设置（参考叁迪桌面）
+ * 桌面卡片设置
  *
  * 可用卡片：点击启用；已启用卡片：点击移除。
  * 卡片圆角/透明度/阴影实时应用到桌面的控车卡片。

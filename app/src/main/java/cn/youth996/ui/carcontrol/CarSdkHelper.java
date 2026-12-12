@@ -80,7 +80,7 @@ public final class CarSdkHelper {
     /**
      * 读取行车记录仪状态。
      *
-     * 优先级与第三方桌面一致：
+     * 优先级：
      * 仪表 getDrivingRecorder -> 设置 getDrivingRecorder -> 设置 getDrivingRecorderSwitchState。
      * 返回 1=录制/开启，0=关闭，-1=读取失败。
      */

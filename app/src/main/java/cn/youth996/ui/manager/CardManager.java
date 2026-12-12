@@ -848,7 +848,7 @@ public class CardManager {
     /**
      * 给单色（单通道） bitmap icon 应用基于 DayNight 模式的 PorterDuff.SRC_IN 染色。
      *
-     * 叁迪UI的 nav_btn_home / nav_btn_gongsi / car_lock* / control_trunck* 等卡片图标
+     * 部分 nav_btn_home / nav_btn_gongsi / car_lock* / control_trunck* 等卡片图标
      * 原始全是白底透明的单色 PNG，在浅色卡片上几乎看不见；深色模式下同理。
      * 统一用 Android 官方 DayNight 语义色染成"深色 or 白色"即可。
      *

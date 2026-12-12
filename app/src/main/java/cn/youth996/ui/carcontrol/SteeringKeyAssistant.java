@@ -8,13 +8,13 @@ import android.view.KeyEvent;
 import cn.youth996.ui.core.YouthAccessibilityService;
 
 /**
- * 方向盘方控（参考叁迪桌面 1.6.2.4）。
+ * 方向盘方控。
  *
  * 通过无障碍服务的按键过滤能力接管方向盘上的音量键与切歌键：
  *   - 空调方控：在原车空调界面下，音量±调节温度，上一首/下一首调节风量；
  *   - 360影像方控：在 360 全景界面下，方向盘按键切换前/后/左/右视角。
  *
- * 叁迪逻辑：读取车辆当前状态后按 ±1 相对调节，再通过 BYD 私有通道下发。
+ * 逻辑：读取车辆当前状态后按 ±1 相对调节，再通过 BYD 私有通道下发。
  * 本应用对应使用 {@link AcCoreBridge}（accore 特权通道，失败时自动语音广播兜底）。
  *
  * 只有在对应界面生效，其他界面不拦截按键，避免影响正常媒体控制。
@@ -116,7 +116,7 @@ public final class SteeringKeyAssistant {
             return false;
         }
 
-        // 与叁迪一致：命中对应界面后整组按键都交由方控处理，避免误触媒体音量
+        // 命中对应界面后整组按键都交由方控处理，避免误触媒体音量
         if (isAcModeEnabled(service) && isAcInterfaceVisible()) {
             performAcCommand(command);
             consumedKeyCode = keyCode;
@@ -257,7 +257,7 @@ public final class SteeringKeyAssistant {
     // ==================== 360 全景影像方控 ====================
 
     /**
-     * 360影像：按视角点击 com.byd.avc 的对应按钮（视角 ID 与叁迪一致）。
+     * 360影像：按视角点击 com.byd.avc 的对应按钮。
      *
      * @return true 表示已点击视角按钮并接管按键
      */

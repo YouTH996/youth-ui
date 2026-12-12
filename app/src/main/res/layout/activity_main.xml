@@ -68,7 +68,7 @@
 
     </LinearLayout>
 
-    <!-- 桌面控车卡片网格（参考叁迪桌面，显示在时间组件之上，由代码定位） -->
+    <!-- 桌面控车卡片网格（显示在时间组件之上，由代码定位） -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recycler_car_cards"
         android:layout_width="312dp"
@@ -161,7 +161,7 @@
         android:background="@drawable/card_background_transparent_rounded"
         android:padding="16dp">
 
-        <!-- 封面模糊氛围背景（参考叁迪UI player_blur） -->
+        <!-- 封面模糊氛围背景 -->
         <ImageView
             android:id="@+id/img_music_blur_bg"
             android:layout_width="match_parent"
@@ -203,7 +203,7 @@
             android:layout_marginStart="6dp"
             android:layout_marginTop="10dp" />
 
-        <!-- 中间：黑胶唱片（底盘 + 圆形封面 + 唱针，参考叁迪UI） -->
+        <!-- 中间：黑胶唱片（底盘 + 圆形封面 + 唱针） -->
         <FrameLayout
             android:id="@+id/disc_container"
             android:layout_width="150dp"

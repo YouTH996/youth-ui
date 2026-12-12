@@ -452,8 +452,8 @@ public final class AcCoreBridge {
     }
 
     /**
-     * 开关类特性：服务端先读状态再决定下发值，读不到时写 fallback（1024）。
-     * 语义与叁迪助手一致，避免 UI 侧反复连接 ADB 读取状态。
+     * 开关类特性：服务端先读状态再决定下发值，读不到时写 fallback（1024），
+     * 避免 UI 侧反复连接 ADB 读取状态。
      */
     public void toggleFeature(Context context, final String stateFeature, final String cmdFeature,
                               final int fallbackValue, final SimpleCommandCallback callback) {

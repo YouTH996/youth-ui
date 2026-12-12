@@ -42,7 +42,7 @@ import cn.youth996.ui.automation.AutomationTask;
  * 自动化任务编辑弹窗。
  *
  * 左侧为已配置的条件 / 动作，右侧为可点击添加的条件 / 动作按钮；
- * 参考叁迪桌面「触发条件编辑」「动作组编辑」的交互。
+ * 「触发条件编辑」「动作组编辑」的交互。
  */
 public class AutomationEditorDialog extends DialogFragment {
 

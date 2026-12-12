@@ -5,7 +5,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 
 import androidx.appcompat.app.AppCompatDelegate;
 import java.io.File;
@@ -13,8 +17,15 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.RandomAccessFile;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 主题管理类
@@ -58,6 +69,62 @@ public class ThemeManager {
 
     /** 动态壁纸列表键 - 存储已添加到壁纸列表的动态壁纸URI（换行分隔） */
     private static final String KEY_DYNAMIC_WALLPAPERS = "dynamic_wallpapers";
+
+    /** 动态壁纸绝对尺寸上限：4K，超过后解码/合成开销无法接受 */
+    private static final int DYNAMIC_MAX_LONG_SIDE = 3840;
+    private static final int DYNAMIC_MAX_SHORT_SIDE = 2160;
+
+    /** 免检尺寸：1080p 及以下不依赖解码器能力查询，避免误判 */
+    private static final int DYNAMIC_SAFE_LONG_SIDE = 1920;
+    private static final int DYNAMIC_SAFE_SHORT_SIDE = 1080;
+
+    /** GIF 为纯 CPU 逐帧解码，单独收紧到 1280×720 */
+    private static final int GIF_MAX_LONG_SIDE = 1280;
+    private static final int GIF_MAX_SHORT_SIDE = 720;
+
+    /** 动态壁纸首帧缩略图文件后缀（与视频同目录，避免每次预览都抽帧） */
+    private static final String THUMBNAIL_SUFFIX = ".thumb.jpg";
+
+    /** 首帧缩略图最大宽度 */
+    private static final int THUMBNAIL_MAX_WIDTH = 480;
+
+    /** 动态壁纸导入失败日志文件名（保存在壁纸目录下，方便跨车机排查） */
+    public static final String IMPORT_ERROR_LOG_NAME = "import_error.log";
+
+    /** 导入失败日志大小上限，超过后保留后半段，避免无限增长 */
+    private static final long IMPORT_LOG_MAX_BYTES = 256 * 1024;
+
+    /**
+     * 动态壁纸导入结果。
+     *
+     * 导入失败时除了返回 null，还需要把具体原因（规格超限 / 编码不支持 / 文件异常）
+     * 带回界面提示用户，因此统一封装成结果对象。
+     */
+    public static class DynamicImportResult {
+
+        /** 导入成功后的本地副本URI，失败时为 null */
+        public final Uri uri;
+
+        /** 失败原因（成功时为 null） */
+        public final String error;
+
+        private DynamicImportResult(Uri uri, String error) {
+            this.uri = uri;
+            this.error = error;
+        }
+
+        public static DynamicImportResult success(Uri uri) {
+            return new DynamicImportResult(uri, null);
+        }
+
+        public static DynamicImportResult failure(String error) {
+            return new DynamicImportResult(null, error);
+        }
+
+        public boolean isSuccess() {
+            return uri != null;
+        }
+    }
 
     /** 壁纸轮播模式键 - 取值见 {@link RotateMode} */
     private static final String KEY_WALLPAPER_ROTATE_MODE = "wallpaper_rotate_mode";
@@ -250,9 +317,17 @@ public class ThemeManager {
         }
         File file = new File(uri.getPath());
         File parent = file.getParentFile();
-        if (parent != null && "wallpapers".equals(parent.getName()) && file.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            file.delete();
+        if (parent != null && "wallpapers".equals(parent.getName())) {
+            if (file.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            }
+            // 同步删除动态壁纸的首帧缩略图
+            File thumbnail = new File(file.getAbsolutePath() + THUMBNAIL_SUFFIX);
+            if (thumbnail.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                thumbnail.delete();
+            }
         }
     }
 
@@ -322,7 +397,11 @@ public class ThemeManager {
 
     /**
      * 导入动态壁纸（视频 / GIF）到本地壁纸目录。
-     * 保留正确扩展名，便于播放器识别格式。
+     *
+     * 复制完成后会校验分辨率与编码能力，并生成首帧缩略图：
+     * 低配车机的硬解通道和 GPU 合成能力有限，4K / HEVC / 高码率视频会导致
+     * 解码阻塞甚至整机卡死，因此超限的视频在导入阶段直接拒绝；
+     * 缩略图缓存则避免列表和预览每次打开都去视频里抽帧，造成多路解码争抢。
      *
      * 传入的输入流必须在 ActivityResult 回调中打开：车机上选择结果 URI
      * 的读取授权只在回调期间有效，回调结束后再打开会抛 SecurityException。
@@ -331,29 +410,343 @@ public class ThemeManager {
      * @param source   用户选择的视频/GIF URI
      * @param in       已打开的输入流
      * @param mimeType 选择结果 URI 的 MIME 类型，可为 null
-     * @return 本地副本 file URI；导入失败返回 null
+     * @return 导入结果（成功时带本地副本 file URI，失败时带原因）
      */
-    public Uri importDynamicWallpaper(Context context, Uri source, InputStream in, String mimeType) {
+    public DynamicImportResult importDynamicWallpaper(Context context, Uri source,
+                                                      InputStream in, String mimeType) {
         if (source == null || in == null) {
+            return DynamicImportResult.failure("动态壁纸导入失败");
+        }
+        String extension = extensionForMime(mimeType);
+        Uri local;
+        try {
+            local = saveWallpaperStream(context, in, extension);
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "动态壁纸导入失败: " + source, e);
+            appendImportErrorLog(context, source, mimeType, 0, "复制动态壁纸失败", e);
+            return DynamicImportResult.failure("动态壁纸导入失败");
+        }
+        if (local == null) {
+            appendImportErrorLog(context, source, mimeType, 0, "写入壁纸目录失败", null);
+            return DynamicImportResult.failure("动态壁纸导入失败");
+        }
+
+        boolean gif = ".gif".equalsIgnoreCase(extension);
+        String error = validateDynamicWallpaper(local, gif);
+        if (error != null) {
+            // 规格不合规的副本没有保留价值，直接删除
+            long size = fileSize(local);
+            deleteWallpaperFile(local);
+            appendImportErrorLog(context, source, mimeType, size, error, null);
+            return DynamicImportResult.failure(error);
+        }
+
+        // 缩略图生成失败不影响播放，失败时列表会退回实时抽帧
+        createDynamicThumbnail(local);
+        return DynamicImportResult.success(local);
+    }
+
+    /** 按 MIME 选择正确的扩展名，避免 MediaPlayer 因扩展名异常选错解析器 */
+    private static String extensionForMime(String mimeType) {
+        if (mimeType == null) {
+            return ".mp4";
+        }
+        if (mimeType.contains("gif")) {
+            return ".gif";
+        }
+        if (mimeType.contains("matroska")) {
+            return ".mkv";
+        }
+        if (mimeType.contains("webm")) {
+            return ".webm";
+        }
+        if (mimeType.contains("quicktime")) {
+            return ".mov";
+        }
+        if (mimeType.contains("3gpp2")) {
+            return ".3g2";
+        }
+        if (mimeType.contains("3gpp")) {
+            return ".3gp";
+        }
+        if (mimeType.contains("mp4")) {
+            return ".mp4";
+        }
+        int slash = mimeType.indexOf('/');
+        if (slash > 0 && slash < mimeType.length() - 1) {
+            return "." + mimeType.substring(slash + 1);
+        }
+        return ".mp4";
+    }
+
+    /**
+     * 校验动态壁纸规格，返回 null 表示通过，否则返回可直接提示用户的原因。
+     *
+     * 判断依据以本机解码器能力为准：只有「编码不支持」或「超过 1080p 且解码器
+     * 明确不支持该尺寸」才拒绝；元数据读不出来时放行，交给播放失败回退兜底，
+     * 避免能力查询误差把正常视频全部挡掉。
+     */
+    private static String validateDynamicWallpaper(Uri localUri, boolean gif) {
+        if (localUri.getPath() == null) {
+            return "无法解析该文件，已取消导入";
+        }
+        if (gif) {
+            int[] size = readImageSize(localUri.getPath());
+            if (size == null) {
+                return "无法解析该 GIF，已取消导入";
+            }
+            if (longSide(size) > GIF_MAX_LONG_SIDE || shortSide(size) > GIF_MAX_SHORT_SIDE) {
+                return "GIF 尺寸过大（超过 1280×720），低配车机播放会卡顿，已取消导入";
+            }
             return null;
         }
-        String extension = ".mp4";
-        if (mimeType != null) {
-            if (mimeType.contains("gif")) {
-                extension = ".gif";
-            } else if (mimeType.startsWith("video/")) {
-                int slash = mimeType.indexOf('/');
-                if (slash > 0 && slash < mimeType.length() - 1) {
-                    extension = "." + mimeType.substring(slash + 1);
-                }
+
+        int width;
+        int height;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(localUri.getPath());
+            width = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            height = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "读取视频规格失败: " + localUri, e);
+            // 元数据解析失败不再直接拒绝，由播放失败回退兜底
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
             }
         }
-        try {
-            return saveWallpaperStream(context, in, extension);
-        } catch (Exception e) {
-            android.util.Log.w("ThemeManager", "导入动态壁纸失败: " + source, e);
+        if (width <= 0 || height <= 0) {
             return null;
         }
+
+        int[] size = new int[]{width, height};
+        // 绝对上限：4K，超过后合成/解码开销没有可接受的表现
+        if (longSide(size) > DYNAMIC_MAX_LONG_SIDE || shortSide(size) > DYNAMIC_MAX_SHORT_SIDE) {
+            return "视频分辨率 " + width + "×" + height + " 过大，已取消导入";
+        }
+
+        // METADATA_KEY_MIMETYPE 返回的是容器类型（video/mp4），
+        // 必须从视频轨道里取真正的编码类型（video/avc、video/hevc 等）才能匹配解码器
+        String codecMime = readVideoCodecMime(localUri.getPath());
+        if (codecMime == null) {
+            return null;
+        }
+        if (!hasVideoDecoder(codecMime)) {
+            return "本车机不支持 " + codecMime + " 编码的视频，已取消导入";
+        }
+        // 1080p 及以下普遍可用，避免能力查询误差误伤；超过 1080p 才要求解码器明确支持
+        if (longSide(size) > DYNAMIC_SAFE_LONG_SIDE || shortSide(size) > DYNAMIC_SAFE_SHORT_SIDE) {
+            if (!isVideoCodecSizeSupported(codecMime, width, height)) {
+                return "本车机不支持 " + width + "×" + height + " 的 " + codecMime
+                        + " 视频，已取消导入";
+            }
+        }
+        return null;
+    }
+
+    /** 从视频轨道读取真正的编码类型（如 video/avc），读不到返回 null */
+    private static String readVideoCodecMime(String path) {
+        android.media.MediaExtractor extractor = new android.media.MediaExtractor();
+        try {
+            extractor.setDataSource(path);
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                android.media.MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(android.media.MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    return mime;
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "读取视频编码类型失败: " + path, e);
+        } finally {
+            try {
+                extractor.release();
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 本机是否存在该编码的视频解码器（不校验尺寸） */
+    private static boolean hasVideoDecoder(String mime) {
+        try {
+            MediaCodecList codecList = new MediaCodecList(MediaCodecList.ALL_CODECS);
+            for (MediaCodecInfo info : codecList.getCodecInfos()) {
+                if (info.isEncoder()) {
+                    continue;
+                }
+                for (String type : info.getSupportedTypes()) {
+                    if (type.equalsIgnoreCase(mime)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 查询异常时放行，避免误伤
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 查询本机是否存在能解码该编码 / 尺寸的视频解码器。
+     *
+     * 只用系统上报的能力做粗筛，查询异常时放行，最终由播放失败回退兜底。
+     */
+    private static boolean isVideoCodecSizeSupported(String mime, int width, int height) {
+        try {
+            MediaCodecList codecList = new MediaCodecList(MediaCodecList.ALL_CODECS);
+            for (MediaCodecInfo info : codecList.getCodecInfos()) {
+                if (info.isEncoder()) {
+                    continue;
+                }
+                for (String type : info.getSupportedTypes()) {
+                    if (!type.equalsIgnoreCase(mime)) {
+                        continue;
+                    }
+                    MediaCodecInfo.VideoCapabilities capabilities =
+                            info.getCapabilitiesForType(type).getVideoCapabilities();
+                    if (capabilities != null && capabilities.isSizeSupported(width, height)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            return true;
+        }
+        return false;
+    }
+
+    /** 只读取图片头部尺寸，不真正解码像素 */
+    private static int[] readImageSize(String path) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, options);
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            return null;
+        }
+        return new int[]{options.outWidth, options.outHeight};
+    }
+
+    private static int longSide(int[] size) {
+        return Math.max(size[0], size[1]);
+    }
+
+    private static int shortSide(int[] size) {
+        return Math.min(size[0], size[1]);
+    }
+
+    private static int parseInt(String value) {
+        if (value == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** 取动态壁纸首帧缩略图（不存在返回 null） */
+    public static Uri getDynamicThumbnail(Uri dynamicUri) {
+        File file = thumbnailFile(dynamicUri);
+        if (file != null && file.exists() && file.length() > 0) {
+            return Uri.fromFile(file);
+        }
+        return null;
+    }
+
+    /**
+     * 为本地动态壁纸补齐首帧缩略图，已存在则跳过。
+     *
+     * @return true 表示本次新生成了缩略图
+     */
+    public static boolean ensureDynamicThumbnail(Uri localUri) {
+        if (localUri == null || getDynamicThumbnail(localUri) != null) {
+            return false;
+        }
+        return createDynamicThumbnail(localUri);
+    }
+
+    /** 缩略图与动态壁纸同目录，文件名追加 .thumb.jpg */
+    private static File thumbnailFile(Uri uri) {
+        if (uri == null || !"file".equals(uri.getScheme()) || uri.getPath() == null) {
+            return null;
+        }
+        File file = new File(uri.getPath());
+        File parent = file.getParentFile();
+        if (parent == null || !"wallpapers".equals(parent.getName())) {
+            return null;
+        }
+        return new File(file.getAbsolutePath() + THUMBNAIL_SUFFIX);
+    }
+
+    /**
+     * 生成首帧缩略图（视频用 MediaMetadataRetriever 抽首帧，GIF 用 BitmapFactory 取第一帧）。
+     * 只在导入或列表首次打开的后台线程调用。
+     */
+    private static boolean createDynamicThumbnail(Uri localUri) {
+        File target = thumbnailFile(localUri);
+        if (target == null || localUri.getPath() == null) {
+            return false;
+        }
+        Bitmap frame = null;
+        MediaMetadataRetriever retriever = null;
+        try {
+            String path = localUri.getPath();
+            if (path.toLowerCase(java.util.Locale.ROOT).endsWith(".gif")) {
+                frame = BitmapFactory.decodeFile(path);
+            } else {
+                retriever = new MediaMetadataRetriever();
+                retriever.setDataSource(path);
+                frame = retriever.getFrameAtTime(0,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            }
+            if (frame == null) {
+                return false;
+            }
+            Bitmap thumb = scaleToMaxWidth(frame, THUMBNAIL_MAX_WIDTH);
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                thumb.compress(Bitmap.CompressFormat.JPEG, 80, out);
+            }
+            if (thumb != frame) {
+                thumb.recycle();
+            }
+            return true;
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "生成动态壁纸缩略图失败: " + localUri, e);
+            if (target.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            }
+            return false;
+        } finally {
+            if (retriever != null) {
+                try {
+                    retriever.release();
+                } catch (Exception ignored) {
+                }
+            }
+            if (frame != null && !frame.isRecycled()) {
+                frame.recycle();
+            }
+        }
+    }
+
+    /** 等比缩放到指定最大宽度 */
+    private static Bitmap scaleToMaxWidth(Bitmap source, int maxWidth) {
+        int width = source.getWidth();
+        if (width <= maxWidth || width <= 0) {
+            return source;
+        }
+        int height = Math.max(1,
+                Math.round(source.getHeight() * (maxWidth / (float) width)));
+        return Bitmap.createScaledBitmap(source, maxWidth, height, true);
     }
 
     /** 获取当前动态壁纸（视频/GIF），未设置时返回 null */
@@ -501,12 +894,8 @@ public class ThemeManager {
         if (in == null) {
             return null;
         }
-        File base = context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
-        if (base == null) {
-            base = context.getFilesDir();
-        }
-        File dir = new File(base, "wallpapers");
-        if (!dir.exists() && !dir.mkdirs()) {
+        File dir = wallpaperDir(context);
+        if (dir == null) {
             return null;
         }
         File target = new File(dir, "wall_" + System.currentTimeMillis() + extension);
@@ -526,6 +915,103 @@ public class ThemeManager {
             return null;
         }
         return Uri.fromFile(target);
+    }
+
+    /** 壁纸目录：外部私有 Pictures/wallpapers，不可用时回退内部私有目录 */
+    private static File wallpaperDir(Context context) {
+        File base = context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
+        if (base == null) {
+            base = context.getFilesDir();
+        }
+        if (base == null) {
+            return null;
+        }
+        File dir = new File(base, "wallpapers");
+        if (!dir.exists() && !dir.mkdirs()) {
+            return null;
+        }
+        return dir;
+    }
+
+    private static long fileSize(Uri uri) {
+        if (uri == null || uri.getPath() == null) {
+            return 0;
+        }
+        File file = new File(uri.getPath());
+        return file.exists() ? file.length() : 0;
+    }
+
+    /**
+     * 记录动态壁纸导入失败日志。
+     *
+     * 写入壁纸目录下的 import_error.log
+     * （Android/data/包名/files/Pictures/wallpapers/import_error.log），
+     * 没有 adb 的车机上也能直接查看失败原因；日志超过上限时保留后半段，避免无限增长。
+     *
+     * @param context  上下文
+     * @param source   用户选择的原始 URI
+     * @param mimeType 选择结果的 MIME 类型，可为 null
+     * @param fileSize 已复制副本的字节数，未知时传 0
+     * @param reason   失败原因
+     * @param error    异常对象，可为 null
+     */
+    public static void appendImportErrorLog(Context context, Uri source, String mimeType,
+                                            long fileSize, String reason, Throwable error) {
+        if (context == null) {
+            return;
+        }
+        File dir = wallpaperDir(context);
+        if (dir == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("---- ")
+                .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
+                        .format(new Date()))
+                .append(" ----\n");
+        sb.append("原因: ").append(reason).append('\n');
+        sb.append("来源: ").append(source).append('\n');
+        sb.append("MIME: ").append(mimeType).append('\n');
+        sb.append("文件大小: ").append(fileSize).append(" 字节\n");
+        android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+        sb.append("车机: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(" / Android ").append(Build.VERSION.RELEASE)
+                .append(" (API ").append(Build.VERSION.SDK_INT).append(')')
+                .append(" / 屏幕 ").append(metrics.widthPixels).append('x')
+                .append(metrics.heightPixels).append('\n');
+        if (error != null) {
+            StringWriter writer = new StringWriter();
+            error.printStackTrace(new PrintWriter(writer));
+            sb.append(writer);
+        }
+        sb.append('\n');
+
+        File logFile = new File(dir, IMPORT_ERROR_LOG_NAME);
+        try {
+            trimImportLog(logFile);
+            try (FileOutputStream out = new FileOutputStream(logFile, true)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "写入动态壁纸导入日志失败", e);
+        }
+    }
+
+    /** 日志超过上限时只保留后半段，避免无限增长 */
+    private static void trimImportLog(File logFile) {
+        if (!logFile.exists() || logFile.length() <= IMPORT_LOG_MAX_BYTES) {
+            return;
+        }
+        try (RandomAccessFile raf = new RandomAccessFile(logFile, "rw")) {
+            int keep = (int) (IMPORT_LOG_MAX_BYTES / 2);
+            byte[] tail = new byte[keep];
+            raf.seek(raf.length() - keep);
+            raf.readFully(tail);
+            raf.setLength(0);
+            raf.write(tail);
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "裁剪动态壁纸导入日志失败", e);
+        }
     }
 
     /**
