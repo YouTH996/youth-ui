@@ -98,7 +98,7 @@ public class SettingsAboutFragment extends Fragment {
         } catch (Exception e) {
             e.printStackTrace();
             if (textVersion != null) {
-                textVersion.setText("版本 1.0.1");
+                textVersion.setText("版本 1.0.2");
             }
         }
     }
