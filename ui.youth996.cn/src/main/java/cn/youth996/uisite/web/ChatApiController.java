@@ -22,6 +22,7 @@ import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -160,6 +161,15 @@ public class ChatApiController {
         return ChatUserView.from(chatService.requireUser(token));
     }
 
+    /**
+     * 修改自己的昵称（游客默认为「访客XXXX」）。
+     */
+    @PostMapping("/nickname")
+    public ChatUserView updateNickname(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                       @RequestBody Map<String, String> body) {
+        return chatService.updateNickname(token, body == null ? null : body.get("nickname"));
+    }
+
     @GetMapping("/rooms")
     public List<ChatRoomView> rooms(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
         chatService.requireUser(token);
@@ -198,6 +208,44 @@ public class ChatApiController {
                                  @RequestParam("file") MultipartFile file) {
         chatService.requireUser(token);
         return new ChatUploadView(uploadService.store(file));
+    }
+
+    /**
+     * 上传自定义头像：服务端统一裁剪缩放到 100x100。
+     */
+    @PostMapping("/avatar")
+    public ChatUserView uploadAvatar(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                     @RequestParam("file") MultipartFile file) {
+        chatService.requireUser(token);
+        return chatService.updateAvatar(token, uploadService.storeAvatar(file));
+    }
+
+    /**
+     * 使用网络图片作为头像：服务端下载后裁剪缩放到 100x100。
+     */
+    @PostMapping("/avatar/url")
+    public ChatUserView avatarFromUrl(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                      @RequestBody Map<String, String> body) {
+        chatService.requireUser(token);
+        return chatService.updateAvatar(token, uploadService.storeAvatarFromUrl(body == null ? null : body.get("url")));
+    }
+
+    /**
+     * 使用 WeAvatar 生成随机头像（服务端裁剪缩放到 100x100）。
+     */
+    @PostMapping("/avatar/random")
+    public ChatUserView randomAvatar(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
+        chatService.requireUser(token);
+        return chatService.updateAvatar(token, uploadService.storeRandomAvatar());
+    }
+
+    /**
+     * 移除自定义头像，恢复昵称首字头像。
+     */
+    @DeleteMapping("/avatar")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeAvatar(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
+        chatService.updateAvatar(token, null);
     }
 
     @PostMapping("/upload/file")

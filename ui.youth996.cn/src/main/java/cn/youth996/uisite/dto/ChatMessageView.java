@@ -15,6 +15,9 @@ public record ChatMessageView(
         boolean recalled,
         List<String> mentions,
         List<Long> mentionIds,
+        Long quoteId,
+        String quoteNickname,
+        String quotePreview,
         String createdAt
 ) {
 }

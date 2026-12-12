@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#05070b">
   <title>群聊 · 轻语桌面</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2343e6ff'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%23041018'%3E%E8%BD%BB%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/assets/shared.css?v=20261212-5">
-  <link rel="stylesheet" href="/assets/chat.css?v=20261212-5">
+  <link rel="stylesheet" href="/assets/shared.css?v=20261213-5">
+  <link rel="stylesheet" href="/assets/chat.css?v=20261213-5">
 </head>
 <body class="chat-page">
 <div id="app" v-cloak :class="{ 'top-collapsed': mobileTopHidden }">
@@ -34,10 +34,11 @@
       </div>
       <div class="chat-top-actions">
         <template v-if="me">
-          <span class="chat-user">
+          <button class="chat-user" type="button" title="修改昵称" @click="openNicknameModal">
             <chat-avatar cls="self-avatar" :name="me.nickname" :color="me.avatarColor" :url="me.avatarUrl"></chat-avatar>
             <span class="chat-user-name">{{ me.nickname }}</span>
-          </span>
+            <span class="chat-user-edit" aria-hidden="true">✎</span>
+          </button>
           <button class="ghost-link" @click="logout">退出登录</button>
         </template>
         <a class="ghost-link" href="/">返回官网</a>
@@ -84,6 +85,7 @@
           <strong>{{ me.nickname }}</strong>
           <small>{{ me.guest ? '游客身份 · 绑定本机与 IP' : '已登录 · 身份保存在本机' }}</small>
         </span>
+        <button class="ghost-link self-edit" @click="openNicknameModal">改昵称</button>
       </div>
     </aside>
 
@@ -134,7 +136,13 @@
               <div
                 :key="message.id"
                 class="msg-row"
+                :data-message-id="message.id"
                 :class="{ mine: message.userId === me.id, mentioned: mentionsMe(message) }"
+                @contextmenu.prevent="openMsgMenu($event, message)"
+                @touchstart="startLongPress($event, message)"
+                @touchend="cancelLongPress"
+                @touchmove="cancelLongPress"
+                @touchcancel="cancelLongPress"
               >
                 <chat-avatar cls="msg-avatar" :name="message.nickname" :color="message.avatarColor" :url="message.avatarUrl"></chat-avatar>
                 <div class="msg-body">
@@ -147,21 +155,34 @@
                   <div v-if="message.recalled" class="msg-recalled">
                     {{ message.userId === me.id ? '你' : message.nickname }} 撤回了一条消息
                   </div>
-                  <div v-else-if="message.contentType === 'IMAGE'" class="msg-image">
-                    <img :src="message.content" alt="聊天图片" loading="lazy" @load="onImageLoaded" @click="openLightbox(message.content)">
-                  </div>
-                  <div v-else-if="message.contentType === 'FILE'" class="msg-file">
-                    <a class="file-card" :href="fileHref(message)" :download="filePayload(message).name" target="_blank" rel="noopener noreferrer">
-                      <span class="file-icon">{{ fileExt(message) }}</span>
-                      <span class="file-info">
-                        <strong>{{ filePayload(message).name }}</strong>
-                        <small>{{ formatBytes(filePayload(message).size) }}</small>
-                      </span>
-                      <span class="file-action">下载</span>
-                    </a>
-                  </div>
-                  <div v-else class="msg-bubble" v-html="renderText(message)"></div>
+                  <template v-else>
+                    <div v-if="message.quoteId" class="msg-quote" @click="scrollToMessage(message.quoteId)">
+                      <strong>{{ message.quoteNickname }}</strong>
+                      <span>{{ message.quotePreview || '原消息' }}</span>
+                    </div>
+                    <div v-if="message.contentType === 'IMAGE'" class="msg-image">
+                      <img :src="message.content" alt="聊天图片" loading="lazy" @load="onImageLoaded" @click="onImageTap(message.content)">
+                    </div>
+                    <div v-else-if="message.contentType === 'FILE'" class="msg-file">
+                      <a class="file-card" :href="fileHref(message)" :download="filePayload(message).name" target="_blank" rel="noopener noreferrer">
+                        <span class="file-icon">{{ fileExt(message) }}</span>
+                        <span class="file-info">
+                          <strong>{{ filePayload(message).name }}</strong>
+                          <small>{{ formatBytes(filePayload(message).size) }}</small>
+                        </span>
+                        <span class="file-action">下载</span>
+                      </a>
+                    </div>
+                    <div v-else class="msg-bubble" v-html="renderText(message)"></div>
+                  </template>
                 </div>
+                <button
+                  class="msg-more"
+                  type="button"
+                  title="更多操作：@ / 回复 / 拍一拍"
+                  aria-label="更多操作"
+                  @click.stop="openMsgMenuFromButton($event, message)"
+                >⋯</button>
               </div>
             </template>
           </template>
@@ -185,6 +206,13 @@
           </div>
           <div v-if="emojiOpen" class="emoji-panel">
             <button v-for="emoji in emojis" :key="emoji" @mousedown.prevent="insertEmoji(emoji)">{{ emoji }}</button>
+          </div>
+          <div v-if="replyTo" class="reply-bar">
+            <div class="reply-bar-text">
+              <span>回复 <strong>{{ replyTo.nickname }}</strong></span>
+              <small>{{ replyTo.preview }}</small>
+            </div>
+            <button class="reply-close" type="button" @click="replyTo = null">×</button>
           </div>
           <div class="composer-tools">
             <button class="tool-btn" :class="{ active: emojiOpen }" @click="emojiOpen = !emojiOpen" title="表情">☺</button>
@@ -334,6 +362,92 @@
     </div>
   </div>
 
+  <!-- 修改昵称 -->
+  <!-- 个人资料：昵称 + 头像 -->
+  <div v-if="nicknameModal.open" class="modal-mask" @click.self="closeNicknameModal">
+    <div class="modal narrow profile-modal">
+      <header class="modal-head">
+        <div>
+          <span class="eyebrow">PROFILE</span>
+          <h2>编辑个人资料</h2>
+        </div>
+        <button class="modal-close" @click="closeNicknameModal">×</button>
+      </header>
+      <div class="modal-body">
+        <div class="avatar-editor">
+          <chat-avatar cls="profile-avatar" :name="me ? me.nickname : ''" :color="me ? me.avatarColor : '#43e6ff'" :url="me ? me.avatarUrl : ''"></chat-avatar>
+          <div class="avatar-actions">
+            <button class="btn-ghost sm" type="button" @click="$refs.avatarInput.click()">上传图片</button>
+            <button class="btn-ghost sm" type="button" :disabled="nicknameModal.avatarLoading" @click="randomAvatar">
+              {{ nicknameModal.avatarLoading ? '生成中…' : '随机头像' }}
+            </button>
+            <button class="btn-ghost sm" type="button" v-if="me && me.avatarUrl" @click="removeAvatar">恢复默认</button>
+          </div>
+        </div>
+        <p class="field-hint">上传图片后可拖动裁剪、缩放；随机头像由 WeAvatar 生成，最终都是 100×100 像素。</p>
+
+        <div class="avatar-source">
+          <input v-model.trim="nicknameModal.avatarUrl" placeholder="粘贴网络图片地址（http/https）" @keydown.enter.prevent="useNetworkAvatar">
+          <button class="btn-ghost sm" type="button" :disabled="nicknameModal.avatarLoading" @click="useNetworkAvatar">
+            {{ nicknameModal.avatarLoading ? '获取中…' : '获取' }}
+          </button>
+        </div>
+
+        <div v-if="crop.open" class="crop-wrap">
+          <div
+            class="crop-stage"
+            @pointerdown="startCropDrag"
+            @pointermove="onCropDrag"
+            @pointerup="endCropDrag"
+            @pointercancel="endCropDrag"
+            @pointerleave="endCropDrag"
+          >
+            <img :src="crop.src" :style="cropImageStyle" alt="头像裁剪预览" draggable="false">
+            <span class="crop-frame"></span>
+          </div>
+          <label class="crop-zoom">
+            <span>缩放</span>
+            <input type="range" min="1" max="3" step="0.01" v-model.number="crop.zoom" @input="onCropZoom">
+            <em>{{ Math.round(crop.zoom * 100) }}%</em>
+          </label>
+          <p class="field-hint">拖动图片调整位置，滑动缩放，保存后为 100×100 像素。</p>
+        </div>
+
+        <label class="field">
+          <span>昵称</span>
+          <input
+            v-model.trim="nicknameModal.value"
+            maxlength="20"
+            placeholder="2-20 个字符"
+            @keydown.enter.prevent="saveProfile"
+          >
+        </label>
+        <p class="field-hint" v-if="me && !me.guest">下次微信 / QQ 授权登录会恢复平台昵称与头像。</p>
+        <p class="form-error" v-if="nicknameModal.error">{{ nicknameModal.error }}</p>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn-ghost" @click="closeNicknameModal">取消</button>
+        <button class="btn-primary" :disabled="nicknameModal.saving" @click="saveProfile">
+          {{ nicknameModal.saving ? '保存中…' : '保存' }}
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <input ref="avatarInput" type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden @change="onAvatarFileChange">
+
+  <!-- 消息右键 / 长按菜单 -->
+  <div v-if="msgMenu.open" class="msg-menu-mask" @click="closeMsgMenu" @contextmenu.prevent="closeMsgMenu"></div>
+  <div v-if="msgMenu.open" class="msg-menu" :style="{ left: msgMenu.x + 'px', top: msgMenu.y + 'px' }">
+    <button type="button" @click="menuMention">@ 提及 Ta</button>
+    <button type="button" @click="menuReply">回复</button>
+    <button
+      type="button"
+      :disabled="msgMenu.message && me && msgMenu.message.userId === me.id"
+      @click="menuNudge"
+    >拍一拍</button>
+  </div>
+
   <!-- 创建群组 -->
   <div v-if="roomModal.open" class="modal-mask" @click.self="closeRoomModal">
     <div class="modal">
@@ -383,6 +497,6 @@
 
 <script src="/vendor/vue.min.js"></script>
 <script src="/vendor/axios.min.js"></script>
-<script src="/assets/chat.js?v=20261212-5"></script>
+<script src="/assets/chat.js?v=20261213-5"></script>
 </body>
 </html>

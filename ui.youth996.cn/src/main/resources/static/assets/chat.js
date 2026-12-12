@@ -82,6 +82,10 @@
       mentionRequestId: 0,
       remoteMentionUsers: [],
       pickedMentions: [],
+      replyTo: null,
+      msgMenu: { open: false, x: 0, y: 0, message: null },
+      longPressTimer: null,
+      suppressClickUntil: 0,
       typingLabel: '',
       typingTimer: null,
       lastTypingAt: 0,
@@ -94,6 +98,23 @@
       lightbox: '',
       wechat: { enabled: false, qqEnabled: false, guestEnabled: false, ready: false, error: '', redirecting: false, qqRedirecting: false },
       roomModal: { open: false, name: '', description: '', announcement: '', error: '', saving: false },
+      nicknameModal: { open: false, value: '', avatarUrl: '', error: '', saving: false, avatarLoading: false },
+      stageSize: 220,
+      crop: {
+        open: false,
+        src: '',
+        naturalW: 0,
+        naturalH: 0,
+        zoom: 1,
+        scale: 0,
+        x: 0,
+        y: 0,
+        dragging: false,
+        startX: 0,
+        startY: 0,
+        originX: 0,
+        originY: 0
+      },
       toast: { message: '' },
       toastTimer: null,
       nowTick: Date.now(),
@@ -126,6 +147,18 @@
           total += unread[key] || 0;
         });
         return total;
+      },
+      cropImageStyle: function () {
+        var crop = this.crop;
+        if (!crop.open || !crop.scale) {
+          return {};
+        }
+        return {
+          width: (crop.naturalW * crop.scale) + 'px',
+          height: (crop.naturalH * crop.scale) + 'px',
+          left: crop.x + 'px',
+          top: crop.y + 'px'
+        };
       }
     },
     watch: {
@@ -523,6 +556,8 @@
         this.memberOpen = false;
         this.mobileTopHidden = false;
         this.lastScrollTop = 0;
+        this.replyTo = null;
+        this.closeMsgMenu();
         if (this.activeRoomId === room.id) {
           return;
         }
@@ -608,25 +643,57 @@
           return;
         }
         var top = scroller.scrollTop;
-        var now = Date.now();
-        if (now < this.suppressHideUntil) {
-          this.lastScrollTop = top;
-        } else if (window.innerWidth <= 900) {
-          if (top <= 10) {
-            this.mobileTopHidden = false;
-          } else if (top > this.lastScrollTop + 10) {
-            this.mobileTopHidden = true;
-          } else if (top < this.lastScrollTop - 10) {
-            this.mobileTopHidden = false;
-          }
-        } else {
-          this.mobileTopHidden = false;
-        }
+        var delta = top - this.lastScrollTop;
         this.lastScrollTop = top;
-        this.stickToBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+        var distance = scroller.scrollHeight - top - scroller.clientHeight;
+        this.stickToBottom = distance < 120;
         if (this.stickToBottom) {
           this.newMessageHint = 0;
         }
+        if (this.msgMenu.open) {
+          this.closeMsgMenu();
+        }
+        // 收起/展开顶部会改变可视高度并触发滚动事件，这段窗口内只同步基线，避免来回抖动
+        if (Date.now() < this.suppressHideUntil) {
+          return;
+        }
+        if (window.innerWidth > 900) {
+          this.setTopHidden(false);
+          return;
+        }
+        if (top <= 12) {
+          this.setTopHidden(false);
+          return;
+        }
+        if (delta > 8) {
+          this.setTopHidden(true);
+        } else if (delta < -8) {
+          this.setTopHidden(false);
+        }
+      },
+      /**
+       * 切换手机端顶部收纳：切换后进入短暂静默期，并把贴底滚动位置重新对齐，避免底部来回晃动。
+       */
+      setTopHidden: function (hidden) {
+        if (this.mobileTopHidden === hidden) {
+          return;
+        }
+        var scroller = this.$refs.scroll;
+        var pinnedBottom = scroller
+          ? (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 48
+          : false;
+        this.mobileTopHidden = hidden;
+        this.suppressHideUntil = Date.now() + 420;
+        if (!scroller) {
+          return;
+        }
+        var vm = this;
+        this.$nextTick(function () {
+          if (pinnedBottom) {
+            scroller.scrollTop = scroller.scrollHeight;
+          }
+          vm.lastScrollTop = scroller.scrollTop;
+        });
       },
       handleResize: function () {
         if (window.innerWidth > 900) {
@@ -812,6 +879,163 @@
           vm.resetInputHeight();
         });
       },
+      openMsgMenu: function (event, message) {
+        if (!message) {
+          return;
+        }
+        var width = 150;
+        var height = 152;
+        this.msgMenu = {
+          open: true,
+          x: Math.max(8, Math.min(event.clientX || 0, window.innerWidth - width - 8)),
+          y: Math.max(8, Math.min(event.clientY || 0, window.innerHeight - height - 8)),
+          message: message
+        };
+      },
+      closeMsgMenu: function () {
+        this.msgMenu.open = false;
+      },
+      openMsgMenuFromButton: function (event, message) {
+        var rect = event.currentTarget.getBoundingClientRect();
+        this.openMsgMenu({ clientX: rect.left + rect.width / 2, clientY: rect.bottom + 6 }, message);
+      },
+      onImageTap: function (url) {
+        if (Date.now() < this.suppressClickUntil) {
+          return;
+        }
+        this.openLightbox(url);
+      },
+      startLongPress: function (event, message) {
+        this.cancelLongPress();
+        var touch = event.touches && event.touches[0];
+        if (!touch) {
+          return;
+        }
+        var vm = this;
+        var point = { clientX: touch.clientX, clientY: touch.clientY };
+        this.longPressTimer = setTimeout(function () {
+          vm.longPressTimer = null;
+          vm.suppressClickUntil = Date.now() + 700;
+          vm.openMsgMenu(point, message);
+        }, 480);
+      },
+      cancelLongPress: function () {
+        if (this.longPressTimer) {
+          clearTimeout(this.longPressTimer);
+          this.longPressTimer = null;
+        }
+      },
+      menuMention: function () {
+        var message = this.msgMenu.message;
+        this.closeMsgMenu();
+        if (!message) {
+          return;
+        }
+        if (!this.me || message.userId === this.me.id) {
+          this.showToast('不能 @ 自己');
+          return;
+        }
+        var gap = this.draft && !/\s$/.test(this.draft) ? ' ' : '';
+        this.draft = this.draft + gap + '@' + message.nickname + ' ';
+        var exists = this.pickedMentions.some(function (item) {
+          return item.id === message.userId;
+        });
+        if (!exists) {
+          this.pickedMentions.push({ id: message.userId, nickname: message.nickname });
+        }
+        this.mentionSuggestions = [];
+        this.mentionIndex = 0;
+        var vm = this;
+        this.$nextTick(function () {
+          var input = vm.$refs.input;
+          if (input) {
+            input.focus();
+          }
+          vm.resetInputHeight();
+        });
+      },
+      menuReply: function () {
+        var message = this.msgMenu.message;
+        this.closeMsgMenu();
+        if (!message) {
+          return;
+        }
+        this.replyTo = {
+          id: message.id,
+          nickname: message.nickname,
+          preview: this.messagePreview(message)
+        };
+        var vm = this;
+        this.$nextTick(function () {
+          var input = vm.$refs.input;
+          if (input) {
+            input.focus();
+          }
+        });
+      },
+      menuNudge: function () {
+        var message = this.msgMenu.message;
+        this.closeMsgMenu();
+        if (!message || !this.me) {
+          return;
+        }
+        if (message.userId === this.me.id) {
+          this.showToast('不能拍自己');
+          return;
+        }
+        if (!this.isOnline) {
+          this.showToast('连接已断开，正在自动重连…');
+          return;
+        }
+        this.sendWs({ type: 'NUDGE', roomId: this.activeRoomId, targetUserId: message.userId });
+      },
+      messagePreview: function (message) {
+        if (!message) {
+          return '';
+        }
+        if (message.recalled) {
+          return '消息已撤回';
+        }
+        if (message.contentType === 'IMAGE') {
+          return '[图片]';
+        }
+        if (message.contentType === 'FILE') {
+          var payload = this.filePayload(message);
+          return '[文件] ' + (payload && payload.name ? payload.name : '');
+        }
+        var text = (message.content || '').replace(/\s+/g, ' ').trim();
+        return text.length > 40 ? text.slice(0, 40) + '…' : text;
+      },
+      scrollToMessage: function (messageId) {
+        var rows = this.$el.querySelectorAll('[data-message-id]');
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].getAttribute('data-message-id') === String(messageId)) {
+            var row = rows[i];
+            row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            row.classList.add('msg-flash');
+            setTimeout(function () {
+              row.classList.remove('msg-flash');
+            }, 1600);
+            return;
+          }
+        }
+        this.showToast('原消息已不在当前消息列表');
+      },
+      handleNudge: function (data) {
+        if (!data) {
+          return;
+        }
+        var mine = this.me && this.me.id;
+        var text;
+        if (data.toUserId === mine) {
+          text = data.fromNickname + ' 拍了拍你';
+        } else if (data.fromUserId === mine) {
+          text = '你拍了拍 ' + data.toNickname;
+        } else {
+          text = data.fromNickname + ' 拍了拍 ' + data.toNickname;
+        }
+        this.showToast(text);
+      },
       sendText: function () {
         var text = this.draft.trim();
         if (!text || this.sending) {
@@ -832,9 +1056,11 @@
           roomId: this.activeRoomId,
           contentType: 'TEXT',
           content: text,
-          mentionIds: mentionIds
+          mentionIds: mentionIds,
+          quoteId: this.replyTo ? this.replyTo.id : null
         }, true);
         if (sent) {
+          this.replyTo = null;
           this.draft = '';
           this.emojiOpen = false;
           this.mentionSuggestions = [];
@@ -966,6 +1192,245 @@
       },
       openLightbox: function (url) {
         this.lightbox = url;
+      },
+      openNicknameModal: function () {
+        if (!this.me) {
+          return;
+        }
+        this.nicknameModal = { open: true, value: this.me.nickname, avatarUrl: '', error: '', saving: false, avatarLoading: false };
+      },
+      closeNicknameModal: function () {
+        this.nicknameModal = { open: false, value: '', avatarUrl: '', error: '', saving: false, avatarLoading: false };
+        this.resetCrop();
+      },
+      saveProfile: async function () {
+        if (!this.me) {
+          this.closeNicknameModal();
+          return;
+        }
+        var nickname = (this.nicknameModal.value || '').trim();
+        if (nickname.length < 2) {
+          this.nicknameModal.error = '昵称至少 2 个字符';
+          return;
+        }
+        if (nickname.length > 20) {
+          this.nicknameModal.error = '昵称最多 20 个字符';
+          return;
+        }
+        if (nickname === this.me.nickname && !this.crop.open) {
+          this.closeNicknameModal();
+          return;
+        }
+        this.nicknameModal.saving = true;
+        this.nicknameModal.error = '';
+        var previous = this.me.nickname;
+        try {
+          if (this.crop.open) {
+            var blob = await this.buildAvatarBlob();
+            if (!blob) {
+              throw new Error('头像生成失败，请重新选择图片');
+            }
+            var form = new FormData();
+            form.append('file', blob, 'avatar.jpg');
+            var avatarResponse = await http.post('/avatar', form, { timeout: 60000 });
+            this.me = avatarResponse.data;
+            this.resetCrop();
+          }
+          if (nickname !== this.me.nickname) {
+            var response = await http.post('/nickname', { nickname: nickname });
+            this.me = response.data;
+            this.rooms.forEach(function (room) {
+              if (room.lastMessageNickname === previous) {
+                room.lastMessageNickname = nickname;
+              }
+            });
+          }
+          this.closeNicknameModal();
+          this.showToast('资料已更新');
+        } catch (error) {
+          this.nicknameModal.error = this.messageFrom(error, '资料保存失败');
+        } finally {
+          this.nicknameModal.saving = false;
+        }
+      },
+      onAvatarFileChange: function (event) {
+        var file = event.target.files && event.target.files[0];
+        event.target.value = '';
+        if (!file) {
+          return;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          this.nicknameModal.error = '头像图片不能超过 8MB';
+          return;
+        }
+        var vm = this;
+        var reader = new FileReader();
+        reader.onload = function () {
+          var image = new Image();
+          image.onload = function () {
+            var base = vm.stageSize / Math.max(1, Math.min(image.naturalWidth, image.naturalHeight));
+            vm.cropImageEl = image;
+            vm.crop = {
+              open: true,
+              src: reader.result,
+              naturalW: image.naturalWidth,
+              naturalH: image.naturalHeight,
+              zoom: 1,
+              scale: base,
+              x: (vm.stageSize - image.naturalWidth * base) / 2,
+              y: (vm.stageSize - image.naturalHeight * base) / 2,
+              dragging: false,
+              startX: 0,
+              startY: 0,
+              originX: 0,
+              originY: 0
+            };
+            vm.clampCrop();
+            vm.nicknameModal.error = '';
+          };
+          image.onerror = function () {
+            vm.nicknameModal.error = '图片读取失败，请换一张图片';
+          };
+          image.src = reader.result;
+        };
+        reader.onerror = function () {
+          vm.nicknameModal.error = '图片读取失败，请换一张图片';
+        };
+        reader.readAsDataURL(file);
+      },
+      resetCrop: function () {
+        this.cropImageEl = null;
+        this.crop = {
+          open: false,
+          src: '',
+          naturalW: 0,
+          naturalH: 0,
+          zoom: 1,
+          scale: 0,
+          x: 0,
+          y: 0,
+          dragging: false,
+          startX: 0,
+          startY: 0,
+          originX: 0,
+          originY: 0
+        };
+      },
+      clampCrop: function () {
+        var crop = this.crop;
+        if (!crop.open) {
+          return;
+        }
+        var width = crop.naturalW * crop.scale;
+        var height = crop.naturalH * crop.scale;
+        crop.x = Math.min(0, Math.max(this.stageSize - width, crop.x));
+        crop.y = Math.min(0, Math.max(this.stageSize - height, crop.y));
+      },
+      onCropZoom: function () {
+        var crop = this.crop;
+        if (!crop.open) {
+          return;
+        }
+        var scale = (this.stageSize / Math.max(1, Math.min(crop.naturalW, crop.naturalH))) * crop.zoom;
+        var ratio = crop.scale > 0 ? scale / crop.scale : 1;
+        crop.x = this.stageSize / 2 - (this.stageSize / 2 - crop.x) * ratio;
+        crop.y = this.stageSize / 2 - (this.stageSize / 2 - crop.y) * ratio;
+        crop.scale = scale;
+        this.clampCrop();
+      },
+      startCropDrag: function (event) {
+        var crop = this.crop;
+        if (!crop.open) {
+          return;
+        }
+        crop.dragging = true;
+        crop.startX = event.clientX;
+        crop.startY = event.clientY;
+        crop.originX = crop.x;
+        crop.originY = crop.y;
+        if (event.currentTarget && event.currentTarget.setPointerCapture) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+      },
+      onCropDrag: function (event) {
+        var crop = this.crop;
+        if (!crop.open || !crop.dragging) {
+          return;
+        }
+        crop.x = crop.originX + (event.clientX - crop.startX);
+        crop.y = crop.originY + (event.clientY - crop.startY);
+        this.clampCrop();
+      },
+      endCropDrag: function () {
+        this.crop.dragging = false;
+      },
+      buildAvatarBlob: function () {
+        var crop = this.crop;
+        var image = this.cropImageEl;
+        if (!crop.open || !image || !crop.scale) {
+          return Promise.resolve(null);
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = 100;
+        canvas.height = 100;
+        var context = canvas.getContext('2d');
+        var sourceSize = this.stageSize / crop.scale;
+        context.drawImage(image, -crop.x / crop.scale, -crop.y / crop.scale, sourceSize, sourceSize, 0, 0, 100, 100);
+        return new Promise(function (resolve) {
+          canvas.toBlob(function (blob) {
+            resolve(blob);
+          }, 'image/jpeg', 0.92);
+        });
+      },
+      useNetworkAvatar: async function () {
+        var url = (this.nicknameModal.avatarUrl || '').trim();
+        if (!/^https?:\/\//i.test(url)) {
+          this.nicknameModal.error = '请输入 http/https 开头的图片地址';
+          return;
+        }
+        this.nicknameModal.avatarLoading = true;
+        this.nicknameModal.error = '';
+        try {
+          var response = await http.post('/avatar/url', { url: url }, { timeout: 90000 });
+          this.me = response.data;
+          this.nicknameModal.avatarUrl = '';
+          this.resetCrop();
+          this.showToast('头像已更新');
+        } catch (error) {
+          this.nicknameModal.error = this.messageFrom(error, '网络头像获取失败');
+        } finally {
+          this.nicknameModal.avatarLoading = false;
+        }
+      },
+      randomAvatar: async function () {
+        if (this.nicknameModal.avatarLoading) {
+          return;
+        }
+        this.nicknameModal.avatarLoading = true;
+        this.nicknameModal.error = '';
+        try {
+          var response = await http.post('/avatar/random', null, { timeout: 90000 });
+          this.me = response.data;
+          this.resetCrop();
+          this.showToast('已生成随机头像');
+        } catch (error) {
+          this.nicknameModal.error = this.messageFrom(error, '随机头像生成失败');
+        } finally {
+          this.nicknameModal.avatarLoading = false;
+        }
+      },
+      removeAvatar: async function () {
+        this.nicknameModal.saving = true;
+        this.nicknameModal.error = '';
+        try {
+          await http.delete('/avatar');
+          this.me = Object.assign({}, this.me, { avatarUrl: '' });
+          this.showToast('已恢复默认头像');
+        } catch (error) {
+          this.nicknameModal.error = this.messageFrom(error, '头像重置失败');
+        } finally {
+          this.nicknameModal.saving = false;
+        }
       },
       openRoomModal: function () {
         this.roomModal = {
@@ -1171,6 +1636,9 @@
           case 'TYPING':
             this.handleTyping(data);
             break;
+          case 'NUDGE':
+            this.handleNudge(data);
+            break;
           case 'ERROR':
             this.showToast(data.message || '操作失败');
             break;
@@ -1222,6 +1690,9 @@
         this.messages.forEach(function (message) {
           if (message.userId === user.id) {
             message.tag = user.tag || '';
+            message.nickname = user.nickname || message.nickname;
+            message.avatarColor = user.avatarColor || message.avatarColor;
+            message.avatarUrl = user.avatarUrl || '';
           }
         });
       },
@@ -1312,9 +1783,7 @@
         }, 2600);
       },
       logout: function () {
-        var message = this.wechat.enabled
-          ? '退出后需要重新微信扫码登录，确定继续吗？'
-          : '退出后将以新的游客身份进入，确定继续吗？';
+        var message = '退出后需要重新登录，确定继续吗？';
         if (!window.confirm(message)) {
           return;
         }
@@ -1350,12 +1819,26 @@
           if (this.roomModal.open) {
             this.closeRoomModal();
           }
+          if (this.nicknameModal.open) {
+            this.closeNicknameModal();
+          }
         }
       }
     },
     mounted: function () {
       window.addEventListener('resize', this.handleResize);
       this.init();
+      var vm = this;
+      // 手机端首次进入提示一次长按菜单
+      if (window.matchMedia('(max-width: 900px)').matches
+          && localStorage.getItem('youth-ui-chat-menu-hint') !== '1') {
+        setTimeout(function () {
+          if (vm.me && vm.activeRoomId) {
+            vm.showToast('长按消息可 @、回复、拍一拍');
+            localStorage.setItem('youth-ui-chat-menu-hint', '1');
+          }
+        }, 2600);
+      }
     },
     beforeDestroy: function () {
       window.removeEventListener('resize', this.handleResize);

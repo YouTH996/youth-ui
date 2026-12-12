@@ -4,6 +4,7 @@ import cn.youth996.uisite.domain.ChatMessage;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -31,4 +32,13 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     Page<ChatMessage> searchForAdmin(@Param("roomId") Long roomId,
                                      @Param("keyword") String keyword,
                                      Pageable pageable);
+
+    /**
+     * 用户修改昵称后，同步历史消息里的昵称与头像配色快照。
+     */
+    @Modifying
+    @Query("update ChatMessage m set m.nickname = :nickname, m.avatarColor = :avatarColor where m.userId = :userId")
+    int updateAuthorProfile(@Param("userId") Long userId,
+                            @Param("nickname") String nickname,
+                            @Param("avatarColor") String avatarColor);
 }

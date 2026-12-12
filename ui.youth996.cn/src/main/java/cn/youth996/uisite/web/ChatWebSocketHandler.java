@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 群聊 WebSocket 处理器：加入群组、发送消息、撤回、输入状态与在线成员广播。
@@ -34,6 +35,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final ObjectMapper objectMapper;
     private final ChatService chatService;
     private final ChatPresenceService presenceService;
+    /** 记录每个连接最近一次拍一拍时间，避免刷屏。 */
+    private final Map<String, Long> lastNudgeAt = new ConcurrentHashMap<>();
 
     public ChatWebSocketHandler(ObjectMapper objectMapper,
                                 ChatService chatService,
@@ -75,6 +78,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 case "SEND_MESSAGE" -> handleSendMessage(session, user, payload);
                 case "RECALL" -> handleRecall(user, payload);
                 case "TYPING" -> handleTyping(session, user, payload);
+                case "NUDGE" -> handleNudge(session, user, payload);
                 case "PING" -> presenceService.send(session, Map.of("type", "PONG"));
                 default -> sendError(session, "不支持的操作");
             }
@@ -137,7 +141,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 roomId,
                 stringValue(payload.get("contentType")),
                 stringValue(payload.get("content")),
-                longList(payload.get("mentionIds"))
+                longList(payload.get("mentionIds")),
+                longValue(payload.get("quoteId"))
         );
         Map<String, Object> messageEvent = new LinkedHashMap<>();
         messageEvent.put("type", "MESSAGE");
@@ -159,6 +164,41 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         presenceService.broadcastRoom(view.roomId(), recallEvent);
 
         presenceService.broadcastAll(activityEvent(view, "消息已撤回"));
+    }
+
+    /**
+     * 拍一拍：只广播给当前群组在线成员，不落库；同一连接 3 秒内只允许一次。
+     */
+    private void handleNudge(WebSocketSession session, ChatUserView user, Map<String, Object> payload) {
+        Long roomId = longValue(payload.get("roomId"));
+        Long targetUserId = longValue(payload.get("targetUserId"));
+        if (roomId == null || targetUserId == null
+                || !Objects.equals(presenceService.roomOf(session), roomId)
+                || targetUserId.equals(user.id())) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long last = lastNudgeAt.get(session.getId());
+        if (last != null && now - last < 3000) {
+            return;
+        }
+        lastNudgeAt.put(session.getId(), now);
+
+        ChatUserView target = presenceService.members(roomId).stream()
+                .filter(member -> targetUserId.equals(member.id()))
+                .findFirst()
+                .orElse(null);
+        if (target == null) {
+            return;
+        }
+        Map<String, Object> nudge = new LinkedHashMap<>();
+        nudge.put("type", "NUDGE");
+        nudge.put("roomId", roomId);
+        nudge.put("fromUserId", user.id());
+        nudge.put("fromNickname", user.nickname());
+        nudge.put("toUserId", target.id());
+        nudge.put("toNickname", target.nickname());
+        presenceService.broadcastRoom(roomId, nudge);
     }
 
     private void handleTyping(WebSocketSession session, ChatUserView user, Map<String, Object> payload) {

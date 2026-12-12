@@ -173,6 +173,54 @@ public class ChatService {
         return user;
     }
 
+    /**
+     * 修改昵称：游客默认为「访客XXXX」，允许自行修改；历史消息里的昵称与配色快照一并更新。
+     */
+    @Transactional
+    public ChatUserView updateNickname(String token, String rawNickname) {
+        ChatUser user = requireUser(token);
+        String nickname = validateNickname(rawNickname);
+        user.setNickname(nickname);
+        user.setAvatarColor(avatarColor(nickname));
+        userRepository.save(user);
+        messageRepository.updateAuthorProfile(user.getId(), nickname, user.getAvatarColor());
+        ChatUserView view = ChatUserView.from(user);
+        presenceService.refreshUser(view);
+        presenceService.broadcastAll(Map.of("type", "USER_UPDATED", "user", view));
+        return view;
+    }
+
+    /**
+     * 更新头像地址（上传或网络拉取后的本地地址），并同步在线状态。
+     */
+    @Transactional
+    public ChatUserView updateAvatar(String token, String avatarUrl) {
+        ChatUser user = requireUser(token);
+        String value = avatarUrl == null ? "" : avatarUrl.strip();
+        user.setAvatarUrl(value.isEmpty() ? null : value);
+        userRepository.save(user);
+        ChatUserView view = ChatUserView.from(user);
+        presenceService.refreshUser(view);
+        presenceService.broadcastAll(Map.of("type", "USER_UPDATED", "user", view));
+        return view;
+    }
+
+    private static String validateNickname(String rawNickname) {
+        String nickname = rawNickname == null ? "" : rawNickname
+                .replace("@", "")
+                .replaceAll("[\\r\\n\\t]", " ")
+                .replaceAll("\\s{2,}", " ")
+                .strip();
+        int length = nickname.codePointCount(0, nickname.length());
+        if (length < 2) {
+            throw new IllegalArgumentException("昵称至少 2 个字符");
+        }
+        if (length > 20) {
+            throw new IllegalArgumentException("昵称最多 20 个字符");
+        }
+        return nickname;
+    }
+
     private static String bannedReason(ChatUser user) {
         String reason = user.getBanReason();
         return reason == null || reason.isBlank() ? "请联系管理员" : reason;
@@ -230,7 +278,7 @@ public class ChatService {
 
     @Transactional
     public ChatMessageView sendMessage(ChatUserView user, Long roomId, String contentType, String rawContent,
-                                       List<Long> requestedMentionIds) {
+                                       List<Long> requestedMentionIds, Long quoteId) {
         ChatRoom room = getRoom(roomId);
         String type = contentType == null ? "TEXT" : contentType.toUpperCase(Locale.ROOT);
         String content;
@@ -262,8 +310,38 @@ public class ChatService {
         message.setContentType(type);
         message.setContent(content);
         message.setMentionIds(joinIds("TEXT".equals(type) ? resolveMentions(content, requestedMentionIds) : List.of()));
+        ChatMessage quoted = resolveQuotedMessage(room.getId(), quoteId);
+        if (quoted != null) {
+            message.setQuoteId(quoted.getId());
+            message.setQuoteNickname(quoted.getNickname());
+            message.setQuotePreview(quotePreview(quoted));
+        }
         messageRepository.save(message);
         return toMessageView(message);
+    }
+
+    private ChatMessage resolveQuotedMessage(Long roomId, Long quoteId) {
+        if (quoteId == null) {
+            return null;
+        }
+        ChatMessage quoted = messageRepository.findById(quoteId).orElse(null);
+        if (quoted == null || quoted.isRecalled() || !roomId.equals(quoted.getRoomId())) {
+            return null;
+        }
+        return quoted;
+    }
+
+    private static String quotePreview(ChatMessage message) {
+        String type = message.getContentType();
+        if ("IMAGE".equals(type)) {
+            return "[图片]";
+        }
+        if ("FILE".equals(type)) {
+            return "[文件]";
+        }
+        String content = message.getContent() == null ? "" : message.getContent().strip();
+        content = content.replaceAll("\\s+", " ");
+        return content.length() > 60 ? content.substring(0, 60) + "…" : content;
     }
 
     /**
@@ -433,6 +511,9 @@ public class ChatService {
         boolean textMessage = "TEXT".equals(message.getContentType());
         ChatUser author = users.get(message.getUserId());
         String tag = author == null || author.getTag() == null ? "" : author.getTag();
+        String avatarUrl = author == null ? message.getAvatarUrl() : author.getAvatarUrl();
+        String avatarColor = author == null || author.getAvatarColor() == null
+                ? message.getAvatarColor() : author.getAvatarColor();
         List<Long> mentionIds = (recalled || !textMessage) ? List.of() : parseIds(message.getMentionIds());
         List<String> mentions = new ArrayList<>();
         if (!recalled && textMessage) {
@@ -452,14 +533,17 @@ public class ChatService {
                 message.getRoomId(),
                 message.getUserId(),
                 message.getNickname(),
-                message.getAvatarColor(),
-                message.getAvatarUrl(),
+                avatarColor,
+                avatarUrl,
                 tag,
                 message.getContentType(),
                 recalled ? "" : nullable(message.getContent()),
                 recalled,
                 mentions,
                 mentionIds,
+                message.getQuoteId(),
+                message.getQuoteNickname(),
+                recalled ? "" : nullable(message.getQuotePreview()),
                 message.getCreatedAt().toString()
         );
     }

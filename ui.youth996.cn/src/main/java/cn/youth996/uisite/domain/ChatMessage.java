@@ -52,6 +52,16 @@ public class ChatMessage {
     @Column(name = "mention_ids", length = 255)
     private String mentionIds;
 
+    /** 被引用的消息快照（回复功能），为空表示普通消息。 */
+    @Column(name = "quote_id")
+    private Long quoteId;
+
+    @Column(name = "quote_nickname", length = 24)
+    private String quoteNickname;
+
+    @Column(name = "quote_preview", length = 120)
+    private String quotePreview;
+
     @Column(nullable = false)
     private boolean recalled;
 
