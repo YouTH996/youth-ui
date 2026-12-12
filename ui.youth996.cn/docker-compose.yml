@@ -20,6 +20,10 @@ services:
       WECHAT_APP_ID: "${WECHAT_APP_ID:-}"
       WECHAT_APP_SECRET: "${WECHAT_APP_SECRET:-}"
       WECHAT_REDIRECT_URI: "${WECHAT_REDIRECT_URI:-https://ui.youth996.cn/api/chat/wechat/callback}"
+      # QQ 登录（可选），未配置时不展示 QQ 入口
+      QQ_APP_ID: "${QQ_APP_ID:-}"
+      QQ_APP_SECRET: "${QQ_APP_SECRET:-}"
+      QQ_REDIRECT_URI: "${QQ_REDIRECT_URI:-https://ui.youth996.cn/api/chat/qq/callback}"
       CHAT_GUEST_ENABLED: "${CHAT_GUEST_ENABLED:-true}"
       CHAT_WS_PATH: "${CHAT_WS_PATH:-/ws/chat}"
       CHAT_WS_URL: "${CHAT_WS_URL:-}"

@@ -49,6 +49,11 @@ site:
       app-id: ${WECHAT_APP_ID:}
       app-secret: ${WECHAT_APP_SECRET:}
       redirect-uri: ${WECHAT_REDIRECT_URI:https://ui.youth996.cn/api/chat/wechat/callback}
+    qq:
+      # QQ 互联网站应用的 AppID 与 AppKey，留空时不展示 QQ 登录入口
+      app-id: ${QQ_APP_ID:}
+      app-secret: ${QQ_APP_SECRET:}
+      redirect-uri: ${QQ_REDIRECT_URI:https://ui.youth996.cn/api/chat/qq/callback}
     websocket:
       # WebSocket 路径；url 留空时前端按当前域名 + path 自动拼接
       path: ${CHAT_WS_PATH:/ws/chat}

@@ -70,10 +70,23 @@ public class ChatService {
      */
     @Transactional
     public ChatLoginResponse loginWithWechat(String openId, String unionId, String rawNickname, String rawAvatarUrl) {
+        return loginWithOpenId(openId, unionId, rawNickname, rawAvatarUrl, "微信用户");
+    }
+
+    /**
+     * 使用 QQ 身份登录：同一 openId 复用同一账号与 token。
+     */
+    @Transactional
+    public ChatLoginResponse loginWithQq(String openId, String rawNickname, String rawAvatarUrl) {
+        return loginWithOpenId(openId, null, rawNickname, rawAvatarUrl, "QQ用户");
+    }
+
+    private ChatLoginResponse loginWithOpenId(String openId, String unionId, String rawNickname,
+                                              String rawAvatarUrl, String nicknamePrefix) {
         if (openId == null || openId.isBlank()) {
-            throw new IllegalArgumentException("微信身份信息不完整");
+            throw new IllegalArgumentException("登录身份信息不完整");
         }
-        String nickname = normalizeNickname(rawNickname, openId);
+        String nickname = normalizeNickname(rawNickname, openId, nicknamePrefix);
         ChatUser user = userRepository.findByOpenId(openId).orElse(null);
         if (user != null && user.isBanned()) {
             throw new ChatBannedException("账号已被封禁：" + bannedReason(user));
@@ -93,10 +106,11 @@ public class ChatService {
     }
 
     /**
-     * 微信审核通过前的临时身份：未配置微信登录时，按浏览器 token + 客户端 IP 摘要自动生成游客身份。
+     * 游客身份：优先复用 token，其次复用同一设备（IP + User-Agent 摘要）的既有身份，
+     * 避免浏览器本地存储被清空后每次进入都变成新用户。
      */
     @Transactional
-    public ChatLoginResponse loginAsGuest(String ipHash, String token) {
+    public ChatLoginResponse loginAsGuest(String ipHash, String deviceHash, String token) {
         ChatUser existing = findByToken(token);
         if (existing != null) {
             if (existing.isBanned()) {
@@ -105,9 +119,20 @@ public class ChatService {
             existing.setLastActiveAt(Instant.now());
             if (existing.getOpenId() == null) {
                 existing.setGuestIpHash(ipHash);
+                existing.setGuestDeviceHash(deviceHash);
             }
             userRepository.save(existing);
             return new ChatLoginResponse(existing.getToken(), ChatUserView.from(existing));
+        }
+        ChatUser bound = findBoundGuest(deviceHash);
+        if (bound != null) {
+            if (bound.isBanned()) {
+                throw new ChatBannedException("账号已被封禁：" + bannedReason(bound));
+            }
+            bound.setGuestIpHash(ipHash);
+            bound.setLastActiveAt(Instant.now());
+            userRepository.save(bound);
+            return new ChatLoginResponse(bound.getToken(), ChatUserView.from(bound));
         }
         if (ipHash != null && !ipHash.isBlank() && userRepository.existsByGuestIpHashAndBannedTrue(ipHash)) {
             throw new ChatBannedException("当前网络已被限制，无法创建新的游客身份");
@@ -117,8 +142,16 @@ public class ChatService {
         user.setToken(UUID.randomUUID().toString().replace("-", ""));
         user.setAvatarColor(avatarColor(user.getNickname()));
         user.setGuestIpHash(ipHash);
+        user.setGuestDeviceHash(deviceHash);
         userRepository.save(user);
         return new ChatLoginResponse(user.getToken(), ChatUserView.from(user));
+    }
+
+    private ChatUser findBoundGuest(String deviceHash) {
+        if (deviceHash == null || deviceHash.isBlank()) {
+            return null;
+        }
+        return userRepository.findFirstByGuestDeviceHashOrderByLastActiveAtDesc(deviceHash).orElse(null);
     }
 
     public ChatUser findByToken(String token) {
@@ -192,11 +225,12 @@ public class ChatService {
                 : messageRepository.findByRoomIdAndIdLessThanOrderByIdDesc(roomId, beforeId, pageable);
         List<ChatMessage> ordered = new ArrayList<>(messages);
         Collections.reverse(ordered);
-        return ordered.stream().map(this::toMessageView).toList();
+        return toMessageViews(ordered);
     }
 
     @Transactional
-    public ChatMessageView sendMessage(ChatUserView user, Long roomId, String contentType, String rawContent) {
+    public ChatMessageView sendMessage(ChatUserView user, Long roomId, String contentType, String rawContent,
+                                       List<Long> requestedMentionIds) {
         ChatRoom room = getRoom(roomId);
         String type = contentType == null ? "TEXT" : contentType.toUpperCase(Locale.ROOT);
         String content;
@@ -227,8 +261,20 @@ public class ChatService {
         message.setAvatarUrl(user.avatarUrl());
         message.setContentType(type);
         message.setContent(content);
+        message.setMentionIds(joinIds("TEXT".equals(type) ? resolveMentions(content, requestedMentionIds) : List.of()));
         messageRepository.save(message);
         return toMessageView(message);
+    }
+
+    /**
+     * 提及候选用户：供前端 @ 联想使用，包含不在线的用户。
+     */
+    @Transactional(readOnly = true)
+    public List<ChatUserView> searchMentionableUsers(String keyword) {
+        String query = keyword == null ? "" : keyword.strip();
+        return userRepository.searchMentionable(query, PageRequest.of(0, 8)).stream()
+                .map(ChatUserView::from)
+                .toList();
     }
 
     @Transactional
@@ -364,9 +410,43 @@ public class ChatService {
     }
 
     private ChatMessageView toMessageView(ChatMessage message) {
+        return toMessageViews(List.of(message)).get(0);
+    }
+
+    private List<ChatMessageView> toMessageViews(List<ChatMessage> messages) {
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (ChatMessage message : messages) {
+            userIds.add(message.getUserId());
+            userIds.addAll(parseIds(message.getMentionIds()));
+        }
+        Map<Long, ChatUser> users = new LinkedHashMap<>();
+        userRepository.findAllById(userIds).forEach(user -> users.put(user.getId(), user));
+        List<ChatMessageView> views = new ArrayList<>(messages.size());
+        for (ChatMessage message : messages) {
+            views.add(toMessageView(message, users));
+        }
+        return views;
+    }
+
+    private ChatMessageView toMessageView(ChatMessage message, Map<Long, ChatUser> users) {
         boolean recalled = message.isRecalled();
-        List<String> mentions = (recalled || "FILE".equals(message.getContentType()))
-                ? List.of() : extractMentions(message.getContent());
+        boolean textMessage = "TEXT".equals(message.getContentType());
+        ChatUser author = users.get(message.getUserId());
+        String tag = author == null || author.getTag() == null ? "" : author.getTag();
+        List<Long> mentionIds = (recalled || !textMessage) ? List.of() : parseIds(message.getMentionIds());
+        List<String> mentions = new ArrayList<>();
+        if (!recalled && textMessage) {
+            if (!mentionIds.isEmpty()) {
+                for (Long mentionId : mentionIds) {
+                    ChatUser mentioned = users.get(mentionId);
+                    if (mentioned != null) {
+                        mentions.add(mentioned.getNickname());
+                    }
+                }
+            } else {
+                mentions.addAll(extractMentions(message.getContent()));
+            }
+        }
         return new ChatMessageView(
                 message.getId(),
                 message.getRoomId(),
@@ -374,12 +454,66 @@ public class ChatService {
                 message.getNickname(),
                 message.getAvatarColor(),
                 message.getAvatarUrl(),
+                tag,
                 message.getContentType(),
                 recalled ? "" : nullable(message.getContent()),
                 recalled,
                 mentions,
+                mentionIds,
                 message.getCreatedAt().toString()
         );
+    }
+
+    /**
+     * 优先使用前端选中的用户 ID，其次按昵称解析正文中的 @ 文本。
+     */
+    private List<Long> resolveMentions(String content, List<Long> requestedMentionIds) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (requestedMentionIds != null) {
+            for (Long id : requestedMentionIds) {
+                if (id == null) {
+                    continue;
+                }
+                userRepository.findById(id)
+                        .filter(user -> !user.isBanned())
+                        .ifPresent(user -> ids.add(user.getId()));
+            }
+        }
+        if (ids.isEmpty()) {
+            for (String nickname : extractMentions(content)) {
+                userRepository.findFirstByNicknameIgnoreCase(nickname).ifPresent(user -> ids.add(user.getId()));
+            }
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private static String joinIds(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return null;
+        }
+        StringBuilder builder = new StringBuilder();
+        for (Long id : ids) {
+            if (builder.length() > 0) {
+                builder.append(',');
+            }
+            builder.append(id);
+        }
+        return builder.length() > 255 ? builder.substring(0, 255) : builder.toString();
+    }
+
+    private static List<Long> parseIds(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+        List<Long> ids = new ArrayList<>();
+        for (String part : value.split(",")) {
+            try {
+                ids.add(Long.parseLong(part.strip()));
+            } catch (NumberFormatException ignored) {
+                // 忽略非法 ID
+            }
+        }
+        return ids;
     }
 
     private static String trimTo(String value, int max) {
@@ -408,11 +542,11 @@ public class ChatService {
         return "访客" + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
     }
 
-    private static String normalizeNickname(String rawNickname, String openId) {
+    private static String normalizeNickname(String rawNickname, String openId, String prefix) {
         String nickname = rawNickname == null ? "" : rawNickname.strip();
         if (nickname.isEmpty()) {
             String suffix = openId.length() > 4 ? openId.substring(openId.length() - 4) : openId;
-            nickname = "微信用户" + suffix;
+            nickname = prefix + suffix;
         }
         return truncate(nickname, 20);
     }

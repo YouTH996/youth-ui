@@ -77,6 +77,11 @@
       emojiOpen: false,
       emojis: EMOJIS,
       mentionSuggestions: [],
+      mentionIndex: 0,
+      mentionTimer: null,
+      mentionRequestId: 0,
+      remoteMentionUsers: [],
+      pickedMentions: [],
       typingLabel: '',
       typingTimer: null,
       lastTypingAt: 0,
@@ -87,12 +92,15 @@
       stickToBottom: true,
       memberOpen: false,
       lightbox: '',
-      wechat: { enabled: false, guestEnabled: false, ready: false, error: '', redirecting: false },
+      wechat: { enabled: false, qqEnabled: false, guestEnabled: false, ready: false, error: '', redirecting: false, qqRedirecting: false },
       roomModal: { open: false, name: '', description: '', announcement: '', error: '', saving: false },
       toast: { message: '' },
       toastTimer: null,
       nowTick: Date.now(),
-      nowTimer: null
+      nowTimer: null,
+      mobileTopHidden: false,
+      lastScrollTop: 0,
+      suppressHideUntil: 0
     },
     computed: {
       isOnline: function () {
@@ -161,19 +169,46 @@
           .replace(/"/g, '&quot;')
           .replace(/'/g, '&#39;');
       },
+      escapeRegExp: function (text) {
+        return String(text || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      },
+      tagStyle: function (tag) {
+        var text = String(tag || '');
+        var hue = 0;
+        for (var i = 0; i < text.length; i++) {
+          hue = (hue * 31 + text.charCodeAt(i)) % 360;
+        }
+        return {
+          color: 'hsl(' + hue + ', 85%, 74%)',
+          borderColor: 'hsla(' + hue + ', 85%, 62%, .42)',
+          background: 'hsla(' + hue + ', 85%, 62%, .14)'
+        };
+      },
       renderText: function (message) {
         if (message.recalled) {
           return '';
         }
-        return this.escapeHtml(message.content)
-          .replace(/@([A-Za-z0-9_\-\u4e00-\u9fa5]{1,16})/g, '<span class="mention">@$1</span>')
-          .replace(/\n/g, '<br>');
+        var html = this.escapeHtml(message.content);
+        var vm = this;
+        var names = (message.mentions || []).filter(Boolean).slice().sort(function (a, b) {
+          return b.length - a.length;
+        });
+        if (names.length) {
+          var pattern = names.map(function (name) {
+            return vm.escapeRegExp(vm.escapeHtml(name));
+          }).join('|');
+          html = html.replace(new RegExp('@(' + pattern + ')', 'g'), '<span class="mention">@$1</span>');
+        }
+        return html.replace(/\n/g, '<br>');
       },
       mentionsMe: function (message) {
-        return !!this.me
-          && message.userId !== this.me.id
-          && message.mentions
-          && message.mentions.indexOf(this.me.nickname) !== -1;
+        if (!this.me || !message || message.userId === this.me.id) {
+          return false;
+        }
+        if (message.mentionIds && message.mentionIds.length) {
+          return message.mentionIds.indexOf(this.me.id) !== -1;
+        }
+        return !!(message.mentions && message.mentions.indexOf(this.me.nickname) !== -1);
       },
       canRecall: function (message) {
         if (!this.me || message.userId !== this.me.id || message.recalled) {
@@ -255,14 +290,20 @@
         var params = new URLSearchParams(window.location.search);
         var ticket = params.get('wechatTicket');
         var wechatError = params.get('wechatError');
-        if (ticket || wechatError) {
+        var qqTicket = params.get('qqTicket');
+        var qqError = params.get('qqError');
+        if (ticket || wechatError || qqTicket || qqError) {
           this.stripWechatQuery();
         }
-        this.wechat.error = wechatError || '';
+        this.wechat.error = wechatError || qqError || '';
 
         Promise.all([vm.loadWechatStatus(), vm.loadChatConfig()]).then(function () {
           if (ticket) {
             vm.exchangeWechatTicket(ticket);
+            return;
+          }
+          if (qqTicket) {
+            vm.exchangeQqTicket(qqTicket);
             return;
           }
           var token = localStorage.getItem(TOKEN_KEY);
@@ -270,7 +311,7 @@
             vm.restoreSession(token);
             return;
           }
-          if (!vm.wechat.enabled && vm.wechat.guestEnabled) {
+          if (!vm.wechat.enabled && !vm.wechat.qqEnabled && vm.wechat.guestEnabled) {
             vm.guestLogin();
             return;
           }
@@ -291,10 +332,12 @@
         var vm = this;
         return http.get('/wechat/status', { timeout: 6000 }).then(function (response) {
           vm.wechat.enabled = !!(response.data && response.data.enabled);
+          vm.wechat.qqEnabled = !!(response.data && response.data.qqEnabled);
           vm.wechat.guestEnabled = !!(response.data && response.data.guestEnabled);
           vm.wechat.ready = true;
         }).catch(function () {
           vm.wechat.enabled = false;
+          vm.wechat.qqEnabled = false;
           vm.wechat.guestEnabled = false;
           vm.wechat.ready = true;
           if (!vm.wechat.error) {
@@ -332,6 +375,12 @@
             return;
           }
           vm.me = user;
+          if (user.guest) {
+            // 绑定设备指纹，浏览器本地存储被清空后仍能复用同一游客身份
+            http.post('/guest/login').catch(function () {
+              // 绑定失败不影响正常进入群聊
+            });
+          }
           return vm.enterChat().then(function () {
             vm.booting = false;
           });
@@ -396,6 +445,37 @@
           this.booting = false;
         }
       },
+      exchangeQqTicket: async function (ticket) {
+        this.booting = true;
+        try {
+          var response = await http.post('/qq/exchange', { ticket: ticket });
+          this.token = response.data.token;
+          this.me = response.data.user;
+          localStorage.setItem(TOKEN_KEY, this.token);
+          this.wechat.error = '';
+          await this.enterChat();
+        } catch (error) {
+          if (error && error.response && error.response.status === 403) {
+            this.token = '';
+            this.banned = true;
+            this.banMessage = this.messageFrom(error, '账号已被封禁');
+            this.manualClose = true;
+            return;
+          }
+          this.token = '';
+          this.wechat.error = this.messageFrom(error, 'QQ 登录已失效，请重新登录');
+        } finally {
+          this.booting = false;
+        }
+      },
+      qqLogin: function () {
+        if (!this.wechat.qqEnabled || !this.wechat.ready || this.wechat.qqRedirecting) {
+          return;
+        }
+        this.wechat.qqRedirecting = true;
+        this.wechat.error = '';
+        window.location.href = '/api/chat/qq/authorize';
+      },
       wechatLogin: function () {
         if (!this.wechat.enabled || !this.wechat.ready || this.wechat.redirecting) {
           return;
@@ -441,6 +521,8 @@
       },
       switchRoom: function (room) {
         this.memberOpen = false;
+        this.mobileTopHidden = false;
+        this.lastScrollTop = 0;
         if (this.activeRoomId === room.id) {
           return;
         }
@@ -452,6 +534,10 @@
         this.hasMore = false;
         this.newMessageHint = 0;
         this.typingLabel = '';
+        this.mentionSuggestions = [];
+        this.mentionIndex = 0;
+        this.pickedMentions = [];
+        this.remoteMentionUsers = [];
         var vm = this;
         this.loadMessages().then(function () {
           if (vm.isOnline && vm.activeRoomId === room.id) {
@@ -509,6 +595,7 @@
               scroller.scrollTop = scroller.scrollHeight - previousHeight + previousTop;
             }
           });
+          this.suppressHideUntil = Date.now() + 500;
         } catch (error) {
           this.toastError(error, '更早的消息加载失败');
         } finally {
@@ -520,9 +607,30 @@
         if (!scroller) {
           return;
         }
+        var top = scroller.scrollTop;
+        var now = Date.now();
+        if (now < this.suppressHideUntil) {
+          this.lastScrollTop = top;
+        } else if (window.innerWidth <= 900) {
+          if (top <= 10) {
+            this.mobileTopHidden = false;
+          } else if (top > this.lastScrollTop + 10) {
+            this.mobileTopHidden = true;
+          } else if (top < this.lastScrollTop - 10) {
+            this.mobileTopHidden = false;
+          }
+        } else {
+          this.mobileTopHidden = false;
+        }
+        this.lastScrollTop = top;
         this.stickToBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
         if (this.stickToBottom) {
           this.newMessageHint = 0;
+        }
+      },
+      handleResize: function () {
+        if (window.innerWidth > 900) {
+          this.mobileTopHidden = false;
         }
       },
       scrollToBottom: function (animate) {
@@ -530,6 +638,7 @@
         if (!scroller) {
           return;
         }
+        this.suppressHideUntil = Date.now() + 500;
         if (animate && scroller.scrollTo) {
           scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
         } else {
@@ -572,7 +681,28 @@
         if (event.key === 'Escape') {
           this.emojiOpen = false;
           this.mentionSuggestions = [];
+          this.mentionIndex = 0;
           return;
+        }
+        if (this.mentionSuggestions.length) {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            this.mentionIndex = (this.mentionIndex + 1) % this.mentionSuggestions.length;
+            return;
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            this.mentionIndex = (this.mentionIndex - 1 + this.mentionSuggestions.length) % this.mentionSuggestions.length;
+            return;
+          }
+          if (event.key === 'Enter' || event.key === 'Tab') {
+            if (event.isComposing || event.keyCode === 229) {
+              return;
+            }
+            event.preventDefault();
+            this.applyMention(this.mentionSuggestions[this.mentionIndex] || this.mentionSuggestions[0]);
+            return;
+          }
         }
         if (event.key === 'Enter' && !event.shiftKey) {
           if (event.isComposing || event.keyCode === 229) {
@@ -584,31 +714,77 @@
       },
       updateMentionQuery: function () {
         var input = this.$refs.input;
-        if (!input || !this.me) {
+        if (!input || !this.me || !this.activeRoomId) {
           this.mentionSuggestions = [];
           return;
         }
         var position = input.selectionStart || 0;
         var before = this.draft.slice(0, position);
-        var match = before.match(/@([A-Za-z0-9_\-\u4e00-\u9fa5]*)$/);
+        var match = before.match(/@([^\s@]{0,20})$/);
         if (!match) {
           this.mentionSuggestions = [];
+          this.mentionIndex = 0;
           return;
         }
-        var query = match[1].toLowerCase();
+        var query = match[1];
+        this.mergeMentionCandidates(query);
+        this.scheduleMentionSearch(query);
+      },
+      mergeMentionCandidates: function (query) {
         var self = this.me;
-        this.mentionSuggestions = this.onlineMembers.filter(function (member) {
-          return member.id !== self.id && (!query || member.nickname.toLowerCase().indexOf(query) !== -1);
-        }).slice(0, 6);
+        var lowered = String(query || '').toLowerCase();
+        var seen = {};
+        var candidates = [];
+        var push = function (member) {
+          if (!member || !self || member.id === self.id || seen[member.id]) {
+            return;
+          }
+          seen[member.id] = true;
+          candidates.push(member);
+        };
+        this.onlineMembers.forEach(push);
+        this.remoteMentionUsers.forEach(push);
+        this.mentionSuggestions = candidates.filter(function (member) {
+          return !lowered || String(member.nickname || '').toLowerCase().indexOf(lowered) !== -1;
+        }).slice(0, 8);
+        if (this.mentionIndex >= this.mentionSuggestions.length) {
+          this.mentionIndex = 0;
+        }
+      },
+      scheduleMentionSearch: function (query) {
+        var vm = this;
+        clearTimeout(this.mentionTimer);
+        this.mentionTimer = setTimeout(function () {
+          var requestId = ++vm.mentionRequestId;
+          http.get('/users', { params: { keyword: query || '' }, timeout: 6000 }).then(function (response) {
+            if (requestId !== vm.mentionRequestId) {
+              return;
+            }
+            vm.remoteMentionUsers = response.data || [];
+            vm.mergeMentionCandidates(query);
+          }).catch(function () {
+            // 候选用户搜索失败时仅使用在线成员
+          });
+        }, 220);
       },
       applyMention: function (member) {
+        if (!member) {
+          return;
+        }
         var input = this.$refs.input;
         var position = input ? (input.selectionStart || this.draft.length) : this.draft.length;
         var before = this.draft.slice(0, position);
         var after = this.draft.slice(position);
-        var replaced = before.replace(/@([A-Za-z0-9_\-\u4e00-\u9fa5]*)$/, '@' + member.nickname + ' ');
+        var replaced = before.replace(/@([^\s@]{0,20})$/, '@' + member.nickname + ' ');
         this.draft = replaced + after;
+        var exists = this.pickedMentions.some(function (item) {
+          return item.id === member.id;
+        });
+        if (!exists) {
+          this.pickedMentions.push({ id: member.id, nickname: member.nickname });
+        }
         this.mentionSuggestions = [];
+        this.mentionIndex = 0;
         var vm = this;
         this.$nextTick(function () {
           if (!input) {
@@ -646,16 +822,25 @@
           return;
         }
         this.sending = true;
+        var mentionIds = this.pickedMentions.filter(function (item) {
+          return text.indexOf('@' + item.nickname) !== -1;
+        }).map(function (item) {
+          return item.id;
+        });
         var sent = this.sendWs({
           type: 'SEND_MESSAGE',
           roomId: this.activeRoomId,
           contentType: 'TEXT',
-          content: text
+          content: text,
+          mentionIds: mentionIds
         }, true);
         if (sent) {
           this.draft = '';
           this.emojiOpen = false;
           this.mentionSuggestions = [];
+          this.mentionIndex = 0;
+          this.pickedMentions = [];
+          this.remoteMentionUsers = [];
           var vm = this;
           this.$nextTick(function () {
             vm.resetInputHeight();
@@ -980,6 +1165,9 @@
           case 'ROOM_PRESENCE':
             this.handleRoomPresence(data);
             break;
+          case 'USER_UPDATED':
+            this.handleUserUpdated(data.user);
+            break;
           case 'TYPING':
             this.handleTyping(data);
             break;
@@ -1020,6 +1208,22 @@
         if (this.mentionsMe(message)) {
           this.showToast(message.nickname + ' 在群聊中 @ 了你');
         }
+      },
+      handleUserUpdated: function (user) {
+        if (!user || user.id == null) {
+          return;
+        }
+        if (this.me && this.me.id === user.id) {
+          this.me = user;
+        }
+        this.onlineMembers = this.onlineMembers.map(function (member) {
+          return member.id === user.id ? user : member;
+        });
+        this.messages.forEach(function (message) {
+          if (message.userId === user.id) {
+            message.tag = user.tag || '';
+          }
+        });
       },
       handleRecalled: function (data) {
         if (data.roomId !== this.activeRoomId) {
@@ -1150,9 +1354,11 @@
       }
     },
     mounted: function () {
+      window.addEventListener('resize', this.handleResize);
       this.init();
     },
     beforeDestroy: function () {
+      window.removeEventListener('resize', this.handleResize);
       this.manualClose = true;
       clearTimeout(this.reconnectTimer);
       clearTimeout(this.typingTimer);

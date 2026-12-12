@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#05070b">
   <title>轻语桌面 · 官网控制台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffb457'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%23120900'%3E%E8%BD%BB%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/assets/shared.css">
+  <link rel="stylesheet" href="/assets/shared.css?v=20261212-3">
   <link rel="stylesheet" href="/vendor/quill.snow.css">
-  <link rel="stylesheet" href="/assets/admin.css">
+  <link rel="stylesheet" href="/assets/admin.css?v=20261212-3">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -291,6 +291,7 @@
               <thead>
               <tr>
                 <th>用户</th>
+                <th>标签</th>
                 <th>身份</th>
                 <th>OpenID / IP</th>
                 <th>最近活跃</th>
@@ -307,6 +308,10 @@
                   </div>
                 </td>
                 <td>
+                  <span v-if="user.tag" class="tag-chip" :style="tagStyle(user.tag)">{{ user.tag }}</span>
+                  <span v-else class="tag-empty">—</span>
+                </td>
+                <td>
                   <span class="platform-tag" :class="user.guest ? 'sender' : 'car'">
                     {{ user.guest ? '游客' : '微信' }}
                   </span>
@@ -318,12 +323,13 @@
                   <span v-else class="ok-tag">正常</span>
                 </td>
                 <td class="right actions">
+                  <button @click="editUserTag(user)">标签</button>
                   <button v-if="!user.banned" class="danger" @click="banChatUser(user)">封禁</button>
                   <button v-else @click="unbanChatUser(user)">解封</button>
                 </td>
               </tr>
               <tr v-if="!chatUsers.length">
-                <td colspan="6" class="empty-cell">{{ usersLoading ? '正在加载用户…' : '暂无用户' }}</td>
+                <td colspan="7" class="empty-cell">{{ usersLoading ? '正在加载用户…' : '暂无用户' }}</td>
               </tr>
               </tbody>
             </table>
@@ -429,6 +435,6 @@
 <script src="/vendor/vue.min.js"></script>
 <script src="/vendor/axios.min.js"></script>
 <script src="/vendor/quill.min.js"></script>
-<script src="/assets/admin.js"></script>
+<script src="/assets/admin.js?v=20261212-3"></script>
 </body>
 </html>

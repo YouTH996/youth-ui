@@ -48,6 +48,10 @@ public class ChatMessage {
     @Column(columnDefinition = "TEXT")
     private String content;
 
+    /** 被 @ 的用户 ID，逗号分隔；为空表示没有提及任何人。 */
+    @Column(name = "mention_ids", length = 255)
+    private String mentionIds;
+
     @Column(nullable = false)
     private boolean recalled;
 

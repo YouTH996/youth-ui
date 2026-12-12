@@ -9,10 +9,12 @@ public record ChatMessageView(
         String nickname,
         String avatarColor,
         String avatarUrl,
+        String tag,
         String contentType,
         String content,
         boolean recalled,
         List<String> mentions,
+        List<Long> mentionIds,
         String createdAt
 ) {
 }

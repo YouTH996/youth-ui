@@ -8,6 +8,7 @@ public record AdminChatUserView(
         boolean guest,
         String openId,
         String ipHash,
+        String tag,
         boolean banned,
         String banReason,
         String createdAt,

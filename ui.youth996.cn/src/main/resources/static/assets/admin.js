@@ -503,6 +503,31 @@
           this.usersLoading = false;
         }
       },
+      tagStyle: function (tag) {
+        var text = String(tag || '');
+        var hue = 0;
+        for (var i = 0; i < text.length; i++) {
+          hue = (hue * 31 + text.charCodeAt(i)) % 360;
+        }
+        return {
+          color: 'hsl(' + hue + ', 85%, 74%)',
+          borderColor: 'hsla(' + hue + ', 85%, 62%, .42)',
+          background: 'hsla(' + hue + ', 85%, 62%, .14)'
+        };
+      },
+      editUserTag: async function (user) {
+        var input = window.prompt('为「' + user.nickname + '」设置标签（例如：开发者），留空可清除：', user.tag || '');
+        if (input === null) {
+          return;
+        }
+        try {
+          await http.post('/chat/users/' + user.id + '/tag', { tag: input });
+          this.showToast(input.trim() ? '标签已更新' : '标签已清除');
+          await this.loadChatUsers();
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '标签设置失败'), 'error');
+        }
+      },
       banChatUser: async function (user) {
         if (!window.confirm('确定封禁「' + user.nickname + '」吗？封禁后该用户会立即断开连接。')) {
           return;

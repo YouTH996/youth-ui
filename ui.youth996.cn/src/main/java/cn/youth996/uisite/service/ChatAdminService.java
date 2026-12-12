@@ -6,6 +6,7 @@ import cn.youth996.uisite.dto.AdminChatMessagePage;
 import cn.youth996.uisite.dto.AdminChatMessageView;
 import cn.youth996.uisite.dto.AdminChatUserPage;
 import cn.youth996.uisite.dto.AdminChatUserView;
+import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.repository.ChatMessageRepository;
 import cn.youth996.uisite.repository.ChatRoomRepository;
 import cn.youth996.uisite.repository.ChatUserRepository;
@@ -122,6 +123,26 @@ public class ChatAdminService {
         log.info("admin unbanned user {}", userId);
     }
 
+    /**
+     * 为用户分配身份标签（例如「开发者」），传空字符串表示清除。
+     */
+    @Transactional
+    public ChatUserView updateTag(Long userId, String rawTag) {
+        ChatUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new NoSuchElementException("用户不存在"));
+        String tag = rawTag == null ? "" : rawTag.strip();
+        if (tag.length() > 16) {
+            tag = tag.substring(0, 16);
+        }
+        user.setTag(tag.isEmpty() ? null : tag);
+        userRepository.save(user);
+        ChatUserView view = ChatUserView.from(user);
+        presenceService.refreshUser(view);
+        presenceService.broadcastAll(Map.of("type", "USER_UPDATED", "user", view));
+        log.info("admin set tag of user {} to {}", userId, tag);
+        return view;
+    }
+
     private AdminChatUserView toUserView(ChatUser user) {
         return new AdminChatUserView(
                 user.getId(),
@@ -131,6 +152,7 @@ public class ChatAdminService {
                 user.getOpenId() == null,
                 mask(user.getOpenId()),
                 mask(user.getGuestIpHash()),
+                user.getTag() == null ? "" : user.getTag(),
                 user.isBanned(),
                 user.getBanReason(),
                 user.getCreatedAt().toString(),
