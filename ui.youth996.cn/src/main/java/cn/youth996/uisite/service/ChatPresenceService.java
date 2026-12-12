@@ -28,7 +28,7 @@ public class ChatPresenceService {
 
     private static final class SessionState {
         private final WebSocketSession session;
-        private final ChatUserView user;
+        private volatile ChatUserView user;
         private volatile Long roomId;
 
         private SessionState(WebSocketSession session, ChatUserView user) {
@@ -51,6 +51,20 @@ public class ChatPresenceService {
     public ChatUserView userOf(WebSocketSession session) {
         SessionState state = sessions.get(session.getId());
         return state == null ? null : state.user;
+    }
+
+    /**
+     * 刷新在线会话中缓存的用户信息（例如管理员修改标签后），保证在线成员列表使用最新数据。
+     */
+    public void refreshUser(ChatUserView user) {
+        if (user == null) {
+            return;
+        }
+        for (SessionState state : sessions.values()) {
+            if (user.id().equals(state.user.id())) {
+                state.user = user;
+            }
+        }
     }
 
     public Long roomOf(WebSocketSession session) {

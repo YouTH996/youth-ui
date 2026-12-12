@@ -52,6 +52,14 @@ public class ChatUser {
     @Column(name = "guest_ip_hash", length = 64)
     private String guestIpHash;
 
+    /** 游客身份绑定的设备指纹摘要（IP + User-Agent），用于浏览器本地存储被清空后仍能复用同一身份。 */
+    @Column(name = "guest_device_hash", length = 64)
+    private String guestDeviceHash;
+
+    /** 管理员分配的身份标签，例如「开发者」；为空表示无标签。 */
+    @Column(length = 16)
+    private String tag;
+
     /** 是否被管理员封禁。 */
     @Column(nullable = false, columnDefinition = "boolean default false")
     private boolean banned;

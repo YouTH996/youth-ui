@@ -1228,3 +1228,17 @@ button {
   color: #4ade80;
   font-size: 11px;
 }
+
+.tag-chip {
+  display: inline-flex;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tag-empty {
+  color: var(--dim);
+  font-size: 12px;
+}

@@ -9,9 +9,12 @@ import cn.youth996.uisite.dto.ChatRoomView;
 import cn.youth996.uisite.dto.ChatUploadView;
 import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.dto.ChatWechatExchangeRequest;
+import cn.youth996.uisite.dto.QqProfile;
 import cn.youth996.uisite.dto.WechatProfile;
 import cn.youth996.uisite.service.ChatService;
 import cn.youth996.uisite.service.ChatUploadService;
+import cn.youth996.uisite.service.QqLoginException;
+import cn.youth996.uisite.service.QqLoginService;
 import cn.youth996.uisite.service.WechatLoginException;
 import cn.youth996.uisite.service.WechatLoginService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -45,17 +48,20 @@ public class ChatApiController {
     private final ChatService chatService;
     private final ChatUploadService uploadService;
     private final WechatLoginService wechatLoginService;
+    private final QqLoginService qqLoginService;
     private final ChatWebSocketProperties websocketProperties;
     private final boolean guestEnabled;
 
     public ChatApiController(ChatService chatService,
                              ChatUploadService uploadService,
                              WechatLoginService wechatLoginService,
+                             QqLoginService qqLoginService,
                              ChatWebSocketProperties websocketProperties,
                              @Value("${site.chat.guest.enabled:true}") boolean guestEnabled) {
         this.chatService = chatService;
         this.uploadService = uploadService;
         this.wechatLoginService = wechatLoginService;
+        this.qqLoginService = qqLoginService;
         this.websocketProperties = websocketProperties;
         this.guestEnabled = guestEnabled;
     }
@@ -70,7 +76,11 @@ public class ChatApiController {
 
     @GetMapping("/wechat/status")
     public Map<String, Object> wechatStatus() {
-        return Map.of("enabled", wechatLoginService.isEnabled(), "guestEnabled", guestEnabled);
+        return Map.of(
+                "enabled", wechatLoginService.isEnabled(),
+                "qqEnabled", qqLoginService.isEnabled(),
+                "guestEnabled", guestEnabled
+        );
     }
 
     /**
@@ -80,9 +90,11 @@ public class ChatApiController {
     public ChatLoginResponse guestLogin(@RequestHeader(value = "X-Chat-Token", required = false) String token,
                                         HttpServletRequest request) {
         if (!guestEnabled) {
-            throw new IllegalArgumentException("游客登录已关闭，请使用微信扫码登录");
+            throw new IllegalArgumentException("游客登录已关闭，请使用微信或 QQ 登录");
         }
-        return chatService.loginAsGuest(hashIp(clientIp(request)), token);
+        String ip = clientIp(request);
+        String userAgent = request.getHeader("User-Agent");
+        return chatService.loginAsGuest(hashIp(ip), hashDevice(ip, userAgent), token);
     }
 
     @GetMapping("/wechat/authorize")
@@ -114,6 +126,35 @@ public class ChatApiController {
         return wechatLoginService.consumeTicket(request.ticket());
     }
 
+    @GetMapping("/qq/authorize")
+    public ResponseEntity<Void> qqAuthorize() {
+        if (!qqLoginService.isEnabled()) {
+            return redirectWithError("qqError", "QQ 登录尚未配置");
+        }
+        return redirect(qqLoginService.authorizeUrl());
+    }
+
+    @GetMapping("/qq/callback")
+    public ResponseEntity<Void> qqCallback(@RequestParam(required = false) String code,
+                                           @RequestParam(required = false) String state) {
+        try {
+            if (!qqLoginService.isEnabled()) {
+                return redirectWithError("qqError", "QQ 登录尚未配置");
+            }
+            QqProfile profile = qqLoginService.fetchProfile(code, state);
+            ChatLoginResponse login = chatService.loginWithQq(
+                    profile.openId(), profile.nickname(), profile.avatarUrl());
+            return redirect("/chat?qqTicket=" + encode(qqLoginService.createTicket(login)));
+        } catch (QqLoginException | IllegalArgumentException ex) {
+            return redirectWithError("qqError", ex.getMessage());
+        }
+    }
+
+    @PostMapping("/qq/exchange")
+    public ChatLoginResponse qqExchange(@Valid @RequestBody ChatWechatExchangeRequest request) {
+        return qqLoginService.consumeTicket(request.ticket());
+    }
+
     @GetMapping("/me")
     public ChatUserView me(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
         return ChatUserView.from(chatService.requireUser(token));
@@ -123,6 +164,16 @@ public class ChatApiController {
     public List<ChatRoomView> rooms(@RequestHeader(value = "X-Chat-Token", required = false) String token) {
         chatService.requireUser(token);
         return chatService.listRooms();
+    }
+
+    /**
+     * @ 提及的候选用户，包含不在线的用户。
+     */
+    @GetMapping("/users")
+    public List<ChatUserView> mentionUsers(@RequestHeader(value = "X-Chat-Token", required = false) String token,
+                                           @RequestParam(required = false) String keyword) {
+        chatService.requireUser(token);
+        return chatService.searchMentionableUsers(keyword);
     }
 
     @PostMapping("/rooms")
@@ -157,7 +208,11 @@ public class ChatApiController {
     }
 
     private static ResponseEntity<Void> redirectWithError(String message) {
-        return redirect("/chat?wechatError=" + encode(message == null ? "微信登录失败" : message));
+        return redirectWithError("wechatError", message == null ? "微信登录失败" : message);
+    }
+
+    private static ResponseEntity<Void> redirectWithError(String param, String message) {
+        return redirect("/chat?" + param + "=" + encode(message == null ? "登录失败，请重试" : message));
     }
 
     private static ResponseEntity<Void> redirect(String location) {
@@ -204,12 +259,23 @@ public class ChatApiController {
     }
 
     private static String hashIp(String ip) {
+        return sha256("youth-ui-guest:" + ip);
+    }
+
+    /**
+     * 设备指纹：IP + User-Agent，用于在浏览器本地存储被清空时仍复用同一游客身份。
+     */
+    private static String hashDevice(String ip, String userAgent) {
+        return sha256("youth-ui-device:" + ip + "|" + (userAgent == null ? "" : userAgent));
+    }
+
+    private static String sha256(String raw) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(("youth-ui-guest:" + ip).getBytes(StandardCharsets.UTF_8));
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("无法初始化 IP 摘要算法", ex);
+            throw new IllegalStateException("无法初始化摘要算法", ex);
         }
     }
 }

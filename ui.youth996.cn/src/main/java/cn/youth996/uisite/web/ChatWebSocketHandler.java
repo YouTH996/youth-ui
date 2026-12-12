@@ -16,6 +16,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -135,7 +136,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 user,
                 roomId,
                 stringValue(payload.get("contentType")),
-                stringValue(payload.get("content"))
+                stringValue(payload.get("content")),
+                longList(payload.get("mentionIds"))
         );
         Map<String, Object> messageEvent = new LinkedHashMap<>();
         messageEvent.put("type", "MESSAGE");
@@ -235,5 +237,19 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+
+    private static List<Long> longList(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        List<Long> ids = new ArrayList<>();
+        for (Object item : list) {
+            Long id = longValue(item);
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        return ids;
     }
 }

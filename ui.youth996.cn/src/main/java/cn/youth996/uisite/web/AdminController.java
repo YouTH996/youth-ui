@@ -3,6 +3,7 @@ package cn.youth996.uisite.web;
 import cn.youth996.uisite.dto.AdminChatMessagePage;
 import cn.youth996.uisite.dto.AdminChatUserPage;
 import cn.youth996.uisite.dto.ChatRoomView;
+import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.dto.ContentUpdateRequest;
 import cn.youth996.uisite.dto.ContentView;
 import cn.youth996.uisite.dto.VersionRequest;
@@ -123,5 +124,11 @@ public class AdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void unbanChatUser(@PathVariable Long id) {
         chatAdminService.unbanUser(id);
+    }
+
+    @PostMapping("/chat/users/{id}/tag")
+    public ChatUserView updateChatUserTag(@PathVariable Long id,
+                                          @RequestBody(required = false) Map<String, String> body) {
+        return chatAdminService.updateTag(id, body == null ? null : body.get("tag"));
     }
 }

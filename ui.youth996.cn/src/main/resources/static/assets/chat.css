@@ -1086,6 +1086,18 @@
   background: rgba(67, 230, 255, .1);
 }
 
+.suggest-panel button.active {
+  background: rgba(67, 230, 255, .16);
+}
+
+.suggest-panel .suggest-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mini-avatar {
   width: 26px;
   height: 26px;
@@ -1164,6 +1176,18 @@
   font-size: 9.5px;
   font-style: normal;
   font-weight: 700;
+}
+
+.user-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
 .member-foot {
@@ -1445,6 +1469,26 @@
 .guest-btn:hover:not(:disabled) {
   background: linear-gradient(135deg, var(--cyan), #35c8ff);
   filter: brightness(1.06);
+}
+
+.qq-btn {
+  margin-top: 10px;
+  background: linear-gradient(135deg, #12b7f5, #0a84ff);
+  box-shadow: 0 14px 32px rgba(18, 183, 245, .2);
+}
+
+.qq-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #12b7f5, #0a84ff);
+  filter: brightness(1.06);
+}
+
+.qq-mark {
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, .55);
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .04em;
 }
 
 .guest-link {
@@ -1737,6 +1781,8 @@
 @media (max-width: 900px) {
   .chat-top {
     height: 60px;
+    overflow: hidden;
+    transition: height .22s ease, border-color .22s ease;
   }
 
   .chat-top-inner {
@@ -1753,10 +1799,23 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 104px minmax(0, 1fr);
     gap: 12px;
+    transition: grid-template-rows .22s ease, padding .22s ease, gap .22s ease;
   }
 
   .room-pane {
     border-radius: 14px;
+    overflow: hidden;
+  }
+
+  .top-collapsed .chat-top {
+    height: 0;
+    border-bottom-color: transparent;
+  }
+
+  .top-collapsed .chat-shell {
+    grid-template-rows: 0 minmax(0, 1fr);
+    padding-top: 0;
+    gap: 0;
   }
 
   .room-pane .pane-head,
