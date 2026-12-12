@@ -70,9 +70,13 @@ public class ThemeManager {
     /** 动态壁纸列表键 - 存储已添加到壁纸列表的动态壁纸URI（换行分隔） */
     private static final String KEY_DYNAMIC_WALLPAPERS = "dynamic_wallpapers";
 
-    /** 动态壁纸尺寸上限：长边 1920、短边 1080，超过后低配车机硬解/渲染会卡死 */
-    private static final int DYNAMIC_MAX_LONG_SIDE = 1920;
-    private static final int DYNAMIC_MAX_SHORT_SIDE = 1080;
+    /** 动态壁纸绝对尺寸上限：4K，超过后解码/合成开销无法接受 */
+    private static final int DYNAMIC_MAX_LONG_SIDE = 3840;
+    private static final int DYNAMIC_MAX_SHORT_SIDE = 2160;
+
+    /** 免检尺寸：1080p 及以下不依赖解码器能力查询，避免误判 */
+    private static final int DYNAMIC_SAFE_LONG_SIDE = 1920;
+    private static final int DYNAMIC_SAFE_SHORT_SIDE = 1080;
 
     /** GIF 为纯 CPU 逐帧解码，单独收紧到 1280×720 */
     private static final int GIF_MAX_LONG_SIDE = 1280;
@@ -477,6 +481,10 @@ public class ThemeManager {
 
     /**
      * 校验动态壁纸规格，返回 null 表示通过，否则返回可直接提示用户的原因。
+     *
+     * 判断依据以本机解码器能力为准：只有「编码不支持」或「超过 1080p 且解码器
+     * 明确不支持该尺寸」才拒绝；元数据读不出来时放行，交给播放失败回退兜底，
+     * 避免能力查询误差把正常视频全部挡掉。
      */
     private static String validateDynamicWallpaper(Uri localUri, boolean gif) {
         if (localUri.getPath() == null) {
@@ -493,34 +501,96 @@ public class ThemeManager {
             return null;
         }
 
+        int width;
+        int height;
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             retriever.setDataSource(localUri.getPath());
-            int width = parseInt(retriever.extractMetadata(
+            width = parseInt(retriever.extractMetadata(
                     MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
-            int height = parseInt(retriever.extractMetadata(
+            height = parseInt(retriever.extractMetadata(
                     MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-            if (width <= 0 || height <= 0) {
-                return "无法解析该视频，已取消导入";
-            }
-            if (longSide(new int[]{width, height}) > DYNAMIC_MAX_LONG_SIDE
-                    || shortSide(new int[]{width, height}) > DYNAMIC_MAX_SHORT_SIDE) {
-                return "视频分辨率超过 1080p，本车机播放会卡顿，已取消导入";
-            }
-            String mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE);
-            if (mime != null && !isVideoCodecSizeSupported(mime, width, height)) {
-                return "本车机不支持该视频的编码格式，已取消导入";
-            }
-            return null;
         } catch (Exception e) {
             android.util.Log.w("ThemeManager", "读取视频规格失败: " + localUri, e);
-            return "无法解析该视频文件，已取消导入";
+            // 元数据解析失败不再直接拒绝，由播放失败回退兜底
+            return null;
         } finally {
             try {
                 retriever.release();
             } catch (Exception ignored) {
             }
         }
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
+
+        int[] size = new int[]{width, height};
+        // 绝对上限：4K，超过后合成/解码开销没有可接受的表现
+        if (longSide(size) > DYNAMIC_MAX_LONG_SIDE || shortSide(size) > DYNAMIC_MAX_SHORT_SIDE) {
+            return "视频分辨率 " + width + "×" + height + " 过大，已取消导入";
+        }
+
+        // METADATA_KEY_MIMETYPE 返回的是容器类型（video/mp4），
+        // 必须从视频轨道里取真正的编码类型（video/avc、video/hevc 等）才能匹配解码器
+        String codecMime = readVideoCodecMime(localUri.getPath());
+        if (codecMime == null) {
+            return null;
+        }
+        if (!hasVideoDecoder(codecMime)) {
+            return "本车机不支持 " + codecMime + " 编码的视频，已取消导入";
+        }
+        // 1080p 及以下普遍可用，避免能力查询误差误伤；超过 1080p 才要求解码器明确支持
+        if (longSide(size) > DYNAMIC_SAFE_LONG_SIDE || shortSide(size) > DYNAMIC_SAFE_SHORT_SIDE) {
+            if (!isVideoCodecSizeSupported(codecMime, width, height)) {
+                return "本车机不支持 " + width + "×" + height + " 的 " + codecMime
+                        + " 视频，已取消导入";
+            }
+        }
+        return null;
+    }
+
+    /** 从视频轨道读取真正的编码类型（如 video/avc），读不到返回 null */
+    private static String readVideoCodecMime(String path) {
+        android.media.MediaExtractor extractor = new android.media.MediaExtractor();
+        try {
+            extractor.setDataSource(path);
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                android.media.MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(android.media.MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    return mime;
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ThemeManager", "读取视频编码类型失败: " + path, e);
+        } finally {
+            try {
+                extractor.release();
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 本机是否存在该编码的视频解码器（不校验尺寸） */
+    private static boolean hasVideoDecoder(String mime) {
+        try {
+            MediaCodecList codecList = new MediaCodecList(MediaCodecList.ALL_CODECS);
+            for (MediaCodecInfo info : codecList.getCodecInfos()) {
+                if (info.isEncoder()) {
+                    continue;
+                }
+                for (String type : info.getSupportedTypes()) {
+                    if (type.equalsIgnoreCase(mime)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 查询异常时放行，避免误伤
+            return true;
+        }
+        return false;
     }
 
     /**
