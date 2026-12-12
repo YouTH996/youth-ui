@@ -113,6 +113,7 @@ public class SettingsThemeFragment extends Fragment {
         loadSettings();
         updateWallpaperPreview();
         setupListeners();
+        ensureDynamicThumbnails();
     }
 
     private ThemeManager getThemeManager() {
@@ -530,10 +531,15 @@ public class SettingsThemeFragment extends Fragment {
             mimeType = requireContext().getContentResolver().getType(uri);
         } catch (Exception e) {
             Log.w(TAG, "打开动态壁纸失败: " + uri, e);
+            // 选择结果的读取授权失效等错误也写入壁纸目录日志，便于在车机上直接排查
+            ThemeManager.appendImportErrorLog(appContext, uri, null, 0,
+                    "打开动态壁纸失败", e);
             Toast.makeText(requireContext(), "动态壁纸导入失败", Toast.LENGTH_SHORT).show();
             return;
         }
         if (input == null) {
+            ThemeManager.appendImportErrorLog(appContext, uri, null, 0,
+                    "文件选择器返回了空的输入流", null);
             Toast.makeText(requireContext(), "动态壁纸导入失败", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -541,27 +547,30 @@ public class SettingsThemeFragment extends Fragment {
         Toast.makeText(requireContext(), "正在导入动态壁纸…", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
-            Uri local;
+            ThemeManager.DynamicImportResult result;
             try {
-                local = new ThemeManager(appContext)
+                result = new ThemeManager(appContext)
                     .importDynamicWallpaper(appContext, uri, input, mimeType);
             } catch (Exception e) {
                 // 兜底：任何导入异常都不能让进程崩溃
                 Log.w(TAG, "动态壁纸导入失败: " + uri, e);
-                local = null;
+                ThemeManager.appendImportErrorLog(appContext, uri, mimeType, 0,
+                        "导入动态壁纸异常", e);
+                result = ThemeManager.DynamicImportResult.failure("动态壁纸导入失败");
             }
-            final Uri localUri = local;
+            final ThemeManager.DynamicImportResult finalResult = result;
             mainHandler.post(() -> {
                 if (!isAdded() || getContext() == null) {
                     return;
                 }
-                if (localUri == null) {
-                    Toast.makeText(requireContext(), "动态壁纸导入失败", Toast.LENGTH_SHORT).show();
+                if (!finalResult.isSuccess()) {
+                    // 分辨率超限 / 编码不支持等具体原因直接提示用户
+                    Toast.makeText(requireContext(), finalResult.error, Toast.LENGTH_LONG).show();
                     return;
                 }
-                getThemeManager().setDynamicWallpaper(localUri);
+                getThemeManager().setDynamicWallpaper(finalResult.uri);
                 // 动态壁纸同样加入壁纸列表，列表里可以点击切换或长按删除
-                getThemeManager().addDynamicWallpaper(localUri);
+                getThemeManager().addDynamicWallpaper(finalResult.uri);
                 dynamicWallpapers = getThemeManager().getDynamicWallpapers();
                 if (adapter != null) {
                     adapter.notifyDataSetChanged();
@@ -684,8 +693,53 @@ public class SettingsThemeFragment extends Fragment {
             source = ThemeManager.getBuiltInWallpaperUri(getThemeManager().getWallpaperIndex());
         }
 
-        // frame() 让视频壁纸取首帧作为预览图，图片/GIF 会忽略该选项
-        Glide.with(this).load(source).frame(1_000_000L).centerCrop().into(imgCurrentWallpaper);
+        // 预览图限制解码尺寸，避免按原始分辨率解码大图占用内存
+        int width = dp(640);
+        int height = dp(320);
+        if (dynamicUri != null) {
+            // 优先使用导入时缓存的首帧缩略图，避免每次预览都从视频抽帧：
+            // 抽帧与桌面播放会同时占用硬解码器，通道少的车机会直接卡死
+            Uri thumbnail = ThemeManager.getDynamicThumbnail(dynamicUri);
+            if (thumbnail != null) {
+                Glide.with(this).load(thumbnail)
+                    .override(width, height).centerCrop().into(imgCurrentWallpaper);
+            } else {
+                Glide.with(this).load(dynamicUri).frame(1_000_000L)
+                    .override(width, height).centerCrop().into(imgCurrentWallpaper);
+            }
+            return;
+        }
+        Glide.with(this).load(source)
+            .override(width, height).centerCrop().into(imgCurrentWallpaper);
+    }
+
+    /**
+     * 后台为旧版本导入的动态壁纸补齐首帧缩略图。
+     *
+     * 旧数据没有缩略图时，列表和预览每次打开都要从视频抽帧，
+     * 与桌面视频壁纸同时使用硬解码，低配车机会卡住。
+     */
+    private void ensureDynamicThumbnails() {
+        if (dynamicWallpapers.isEmpty()) {
+            return;
+        }
+        final List<Uri> targets = new ArrayList<>(dynamicWallpapers);
+        new Thread(() -> {
+            boolean generated = false;
+            for (Uri uri : targets) {
+                generated |= ThemeManager.ensureDynamicThumbnail(uri);
+            }
+            if (!generated) {
+                return;
+            }
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                if (!isAdded() || adapter == null) {
+                    return;
+                }
+                adapter.notifyDataSetChanged();
+                updateWallpaperPreview();
+            });
+        }, "wallpaper-thumbnails").start();
     }
 
     private int dp(int value) {
@@ -825,12 +879,22 @@ public class SettingsThemeFragment extends Fragment {
                     return;
                 }
                 final Uri uri = dynamicWallpapers.get(dynamicIndex);
-                Glide.with(SettingsThemeFragment.this)
-                    .load(uri)
-                    .frame(1_000_000L)
-                    .override(dp(120), dp(68))
-                    .centerCrop()
-                    .into(holder.image);
+                Uri thumbnail = ThemeManager.getDynamicThumbnail(uri);
+                if (thumbnail != null) {
+                    // 直接使用导入时缓存的静态缩略图，列表里不再逐帧解码
+                    Glide.with(SettingsThemeFragment.this)
+                        .load(thumbnail)
+                        .override(dp(120), dp(68))
+                        .centerCrop()
+                        .into(holder.image);
+                } else {
+                    Glide.with(SettingsThemeFragment.this)
+                        .load(uri)
+                        .frame(1_000_000L)
+                        .override(dp(120), dp(68))
+                        .centerCrop()
+                        .into(holder.image);
+                }
 
                 bindDynamicTag(holder.tag);
                 boolean selected = uri.equals(getThemeManager().getDynamicWallpaper());

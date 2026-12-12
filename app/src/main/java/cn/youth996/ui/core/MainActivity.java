@@ -47,10 +47,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.RoundedBitmapDrawable;
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -271,6 +274,11 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver wallpaperReceiver;
     private BroadcastReceiver appearanceReceiver;
 
+    /** 设置弹窗是否在前台：前台时暂停视频壁纸，避免与预览/缩略图抽帧争抢硬解码器 */
+    private boolean settingsLayerVisible;
+    /** 本次进程内播放失败的动态壁纸：命中时直接回退静态壁纸，避免反复失败卡住 */
+    private Uri failedDynamicWallpaper;
+
     // ==================== 数据和处理器 ====================
     private Handler handler;
     private Runnable timeUpdateRunnable;
@@ -306,6 +314,9 @@ public class MainActivity extends AppCompatActivity {
         hideSystemUI();
         
         setContentView(R.layout.activity_main);
+
+        // 设置弹窗显示时暂停视频壁纸，避免与壁纸预览抽帧争抢解码器
+        registerSettingsLayerCallbacks();
 
         initViews();
         // 绑定多画中画管理器（画中画浮层挂在桌面根容器上）
@@ -1953,6 +1964,8 @@ public class MainActivity extends AppCompatActivity {
         wallpaperReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                // 用户在设置里主动切换壁纸时允许重新尝试播放，清掉上次的失败标记
+                failedDynamicWallpaper = null;
                 applyWallpaper();
             }
         };
@@ -1975,6 +1988,49 @@ public class MainActivity extends AppCompatActivity {
         ContextCompat.registerReceiver(this, appearanceReceiver,
                 new IntentFilter(SurfaceAppearance.ACTION_APPEARANCE_CHANGED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /**
+     * 设置弹窗打开/关闭时暂停或恢复视频壁纸。
+     *
+     * 设置页里的壁纸预览和列表缩略图会抽帧解码，与桌面视频壁纸同时使用硬解，
+     * 解码通道较少的车机会直接卡死，因此在弹窗显示期间先停掉壁纸播放。
+     */
+    private void registerSettingsLayerCallbacks() {
+        getSupportFragmentManager().registerFragmentLifecycleCallbacks(
+                new FragmentManager.FragmentLifecycleCallbacks() {
+                    @Override
+                    public void onFragmentStarted(@NonNull FragmentManager fm,
+                                                  @NonNull Fragment f) {
+                        if (f instanceof cn.youth996.ui.settings.SettingsDialogFragment) {
+                            setSettingsLayerVisible(true);
+                        }
+                    }
+
+                    @Override
+                    public void onFragmentStopped(@NonNull FragmentManager fm,
+                                                  @NonNull Fragment f) {
+                        if (f instanceof cn.youth996.ui.settings.SettingsDialogFragment) {
+                            setSettingsLayerVisible(false);
+                        }
+                    }
+                }, false);
+    }
+
+    /** 设置弹窗显示期间暂停视频壁纸，关闭后恢复播放 */
+    private void setSettingsLayerVisible(boolean visible) {
+        settingsLayerVisible = visible;
+        if (wallpaperVideoView == null
+                || wallpaperVideoView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (visible) {
+            if (wallpaperVideoView.isPlaying()) {
+                wallpaperVideoView.pause();
+            }
+        } else if (!wallpaperVideoView.isPlaying()) {
+            wallpaperVideoView.start();
+        }
     }
 
     /** 应用浅色 / 深色模式下的卡片、状态栏、导航栏背景 */
@@ -2032,9 +2088,10 @@ public class MainActivity extends AppCompatActivity {
             themeManager = new ThemeManager(this);
         }
 
-        // 动态壁纸优先：视频循环播放，GIF 用 Glide 播放
+        // 动态壁纸优先：视频循环播放，GIF 用 Glide 播放；
+        // 本进程内播放失败的动态壁纸不再重试，直接回退静态壁纸，避免反复卡住
         Uri dynamicUri = themeManager.getDynamicWallpaper();
-        if (dynamicUri != null) {
+        if (dynamicUri != null && !dynamicUri.equals(failedDynamicWallpaper)) {
             if (isGifWallpaper(dynamicUri)) {
                 stopVideoWallpaper();
                 if (wallpaperGifView != null) {
@@ -2080,18 +2137,33 @@ public class MainActivity extends AppCompatActivity {
         return path != null && path.toLowerCase(Locale.ROOT).endsWith(".gif");
     }
 
-    /** 播放视频壁纸：静音循环 */
+    /** 播放视频壁纸：静音循环，播放失败时回退静态壁纸 */
     private void playVideoWallpaper(Uri uri) {
         if (wallpaperVideoView == null) {
             return;
         }
         wallpaperVideoView.setVisibility(View.VISIBLE);
-        wallpaperVideoView.setVideoURI(uri);
+        // 回调必须在 setVideoURI 之前注册，避免 prepare 很快完成时漏掉
         wallpaperVideoView.setOnPreparedListener(mp -> {
             mp.setLooping(true);
             mp.setVolume(0f, 0f);
-            wallpaperVideoView.start();
+            // 设置弹窗在前台时先不播，关闭弹窗后再恢复，避免多路解码争抢
+            if (!settingsLayerVisible) {
+                wallpaperVideoView.start();
+            }
         });
+        // 编码/分辨率不支持或文件异常时，VideoView 会黑屏并弹系统错误框；
+        // 这里自己消费错误并回退静态壁纸，保证桌面始终可正常使用
+        wallpaperVideoView.setOnErrorListener((mp, what, extra) -> {
+            Log.w(TAG, "动态壁纸播放失败 what=" + what + " extra=" + extra + " uri=" + uri);
+            failedDynamicWallpaper = uri;
+            applyWallpaper();
+            Toast.makeText(MainActivity.this,
+                    "该动态壁纸无法在本车机播放，已回退静态壁纸",
+                    Toast.LENGTH_LONG).show();
+            return true;
+        });
+        wallpaperVideoView.setVideoURI(uri);
     }
 
     /** 暂停并隐藏视频壁纸 */
@@ -3617,8 +3689,10 @@ public class MainActivity extends AppCompatActivity {
         cn.youth996.ui.service.GlobalBarService.sync(this);
         hideSystemUI();
         updateTimeDisplay();
-        // 回到桌面时恢复动态壁纸播放
-        if (wallpaperVideoView != null && wallpaperVideoView.getVisibility() == View.VISIBLE) {
+        // 回到桌面时恢复动态壁纸播放（设置弹窗仍在前台时保持暂停）
+        if (wallpaperVideoView != null
+                && wallpaperVideoView.getVisibility() == View.VISIBLE
+                && !settingsLayerVisible) {
             wallpaperVideoView.start();
         }
         startVehicleStatePolling();
