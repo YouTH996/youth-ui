@@ -2,6 +2,7 @@ package cn.youth996.uisite.web;
 
 import cn.youth996.uisite.dto.AdminChatMessagePage;
 import cn.youth996.uisite.dto.AdminChatUserPage;
+import cn.youth996.uisite.dto.ChatBannedWordView;
 import cn.youth996.uisite.dto.ChatRoomView;
 import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.dto.ContentUpdateRequest;
@@ -9,6 +10,7 @@ import cn.youth996.uisite.dto.ContentView;
 import cn.youth996.uisite.dto.VersionRequest;
 import cn.youth996.uisite.dto.VersionView;
 import cn.youth996.uisite.service.ChatAdminService;
+import cn.youth996.uisite.service.ChatModerationService;
 import cn.youth996.uisite.service.ChatService;
 import cn.youth996.uisite.service.SiteService;
 import cn.youth996.uisite.service.VersionService;
@@ -36,13 +38,16 @@ public class AdminController {
     private final VersionService versionService;
     private final ChatAdminService chatAdminService;
     private final ChatService chatService;
+    private final ChatModerationService moderationService;
 
     public AdminController(SiteService siteService, VersionService versionService,
-                           ChatAdminService chatAdminService, ChatService chatService) {
+                           ChatAdminService chatAdminService, ChatService chatService,
+                           ChatModerationService moderationService) {
         this.siteService = siteService;
         this.versionService = versionService;
         this.chatAdminService = chatAdminService;
         this.chatService = chatService;
+        this.moderationService = moderationService;
     }
 
     @GetMapping("/settings")
@@ -130,5 +135,22 @@ public class AdminController {
     public ChatUserView updateChatUserTag(@PathVariable Long id,
                                           @RequestBody(required = false) Map<String, String> body) {
         return chatAdminService.updateTag(id, body == null ? null : body.get("tag"));
+    }
+
+    @GetMapping("/chat/banned-words")
+    public List<ChatBannedWordView> bannedWords() {
+        return moderationService.list();
+    }
+
+    @PostMapping("/chat/banned-words")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ChatBannedWordView addBannedWord(@RequestBody(required = false) Map<String, String> body) {
+        return moderationService.add(body == null ? null : body.get("word"));
+    }
+
+    @DeleteMapping("/chat/banned-words/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeBannedWord(@PathVariable Long id) {
+        moderationService.remove(id);
     }
 }

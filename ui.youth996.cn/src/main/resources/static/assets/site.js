@@ -105,6 +105,15 @@
       handleScroll: function () {
         this.scrolled = window.scrollY > 12;
       },
+      // 切换端后直接让新列表显现，避免重建的节点没被观察器捕捉而一直透明
+      revealVersionItems: function () {
+        var items = this.$el.querySelectorAll('.version-item');
+        items.forEach(function (el, index) {
+          setTimeout(function () {
+            el.classList.add('is-visible');
+          }, index * 40);
+        });
+      },
       initReveal: function () {
         if (!('IntersectionObserver' in window)) {
           document.querySelectorAll('.reveal').forEach(function (el) {
@@ -112,16 +121,18 @@
           });
           return;
         }
-        var observer = new IntersectionObserver(function (entries) {
-          entries.forEach(function (entry) {
-            if (entry.isIntersecting) {
-              entry.target.classList.add('is-visible');
-              observer.unobserve(entry.target);
-            }
-          });
-        }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
-
-        document.querySelectorAll('.reveal').forEach(function (el) {
+        if (!this.revealObserver) {
+          this.revealObserver = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+              if (entry.isIntersecting) {
+                entry.target.classList.add('is-visible');
+                this.unobserve(entry.target);
+              }
+            });
+          }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+        }
+        var observer = this.revealObserver;
+        document.querySelectorAll('.reveal:not(.is-visible)').forEach(function (el) {
           observer.observe(el);
         });
       },
@@ -145,6 +156,16 @@
             vm.initReveal();
           });
         }
+      }
+    },
+    watch: {
+      // 切换车机端 / 手机端会重建版本列表，需要重新显现
+      versionTab: function () {
+        var vm = this;
+        this.$nextTick(function () {
+          vm.revealVersionItems();
+          vm.initReveal();
+        });
       }
     },
     mounted: function () {

@@ -11,6 +11,7 @@ import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.repository.ChatMessageRepository;
 import cn.youth996.uisite.repository.ChatRoomRepository;
 import cn.youth996.uisite.repository.ChatUserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -51,17 +52,25 @@ public class ChatService {
     private final ChatRoomRepository roomRepository;
     private final ChatMessageRepository messageRepository;
     private final ChatPresenceService presenceService;
+    private final ChatModerationService moderationService;
     private final ObjectMapper objectMapper;
+
+    private static final String BOT_OPEN_ID = "bot:doubao";
+
+    @Value("${site.chat.bot.name:豆包}")
+    private String botName;
 
     public ChatService(ChatUserRepository userRepository,
                        ChatRoomRepository roomRepository,
                        ChatMessageRepository messageRepository,
                        ChatPresenceService presenceService,
+                       ChatModerationService moderationService,
                        ObjectMapper objectMapper) {
         this.userRepository = userRepository;
         this.roomRepository = roomRepository;
         this.messageRepository = messageRepository;
         this.presenceService = presenceService;
+        this.moderationService = moderationService;
         this.objectMapper = objectMapper;
     }
 
@@ -86,7 +95,7 @@ public class ChatService {
         if (openId == null || openId.isBlank()) {
             throw new IllegalArgumentException("登录身份信息不完整");
         }
-        String nickname = normalizeNickname(rawNickname, openId, nicknamePrefix);
+        String nickname = moderationService.mask(normalizeNickname(rawNickname, openId, nicknamePrefix));
         ChatUser user = userRepository.findByOpenId(openId).orElse(null);
         if (user != null && user.isBanned()) {
             throw new ChatBannedException("账号已被封禁：" + bannedReason(user));
@@ -180,6 +189,9 @@ public class ChatService {
     public ChatUserView updateNickname(String token, String rawNickname) {
         ChatUser user = requireUser(token);
         String nickname = validateNickname(rawNickname);
+        if (moderationService.contains(nickname)) {
+            throw new IllegalArgumentException("昵称包含违禁词，请换一个");
+        }
         user.setNickname(nickname);
         user.setAvatarColor(avatarColor(nickname));
         userRepository.save(user);
@@ -202,6 +214,68 @@ public class ChatService {
         ChatUserView view = ChatUserView.from(user);
         presenceService.refreshUser(view);
         presenceService.broadcastAll(Map.of("type", "USER_UPDATED", "user", view));
+        return view;
+    }
+
+    /**
+     * 机器人账号：复用同一 openId，在群聊里以普通用户身份展示。
+     */
+    @Transactional
+    public ChatUser ensureBotUser() {
+        ChatUser bot = userRepository.findByOpenId(BOT_OPEN_ID).orElseGet(() -> {
+            ChatUser created = new ChatUser();
+            created.setOpenId(BOT_OPEN_ID);
+            created.setToken("bot-" + UUID.randomUUID().toString().replace("-", ""));
+            created.setNickname(botName);
+            created.setAvatarColor("#7c9cff");
+            created.setTag("AI");
+            created.setLastActiveAt(Instant.now());
+            return userRepository.save(created);
+        });
+        // 机器人没有 WS 会话，注册后始终显示在在线成员列表中
+        presenceService.registerBot(ChatUserView.from(bot));
+        return bot;
+    }
+
+    /**
+     * 机器人回帖：落库后广播消息与群聊活动，让在线用户即时看到。
+     */
+    @Transactional
+    public ChatMessageView sendBotMessage(Long roomId, String rawContent) {
+        getRoom(roomId);
+        String content = rawContent == null ? "" : rawContent.strip();
+        if (content.isEmpty()) {
+            return null;
+        }
+        if (content.length() > MAX_TEXT_LENGTH) {
+            content = content.substring(0, MAX_TEXT_LENGTH);
+        }
+        ChatUser bot = ensureBotUser();
+        ChatMessage message = new ChatMessage();
+        message.setRoomId(roomId);
+        message.setUserId(bot.getId());
+        message.setNickname(bot.getNickname());
+        message.setAvatarColor(bot.getAvatarColor());
+        message.setAvatarUrl(bot.getAvatarUrl());
+        message.setContentType("TEXT");
+        message.setContent(moderationService.mask(content));
+        messageRepository.save(message);
+
+        ChatMessageView view = toMessageView(message);
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", "MESSAGE");
+        event.put("message", view);
+        presenceService.broadcastRoom(roomId, event);
+
+        Map<String, Object> activity = new LinkedHashMap<>();
+        activity.put("type", "ROOM_ACTIVITY");
+        activity.put("roomId", roomId);
+        activity.put("messageId", view.id());
+        activity.put("userId", view.userId());
+        activity.put("nickname", view.nickname());
+        activity.put("preview", preview(view));
+        activity.put("createdAt", view.createdAt());
+        presenceService.broadcastAll(activity);
         return view;
     }
 
@@ -253,6 +327,11 @@ public class ChatService {
         if (name.length() < 2 || name.length() > 20) {
             throw new IllegalArgumentException("群组名称需在 2-20 个字符之间");
         }
+        if (moderationService.contains(name)
+                || moderationService.contains(request.description())
+                || moderationService.contains(request.announcement())) {
+            throw new IllegalArgumentException("群组名称或简介包含违禁词，请修改后重试");
+        }
         ChatRoom room = new ChatRoom();
         room.setName(name);
         room.setDescription(trimTo(request.description(), 80));
@@ -301,6 +380,12 @@ public class ChatService {
             throw new IllegalArgumentException("不支持的消息类型");
         }
 
+        List<Long> mentionIds = "TEXT".equals(type) ? resolveMentions(content, requestedMentionIds) : List.of();
+        // 先解析 @ 再过滤违禁词，避免过滤影响提及识别
+        if ("TEXT".equals(type)) {
+            content = moderationService.mask(content);
+        }
+
         ChatMessage message = new ChatMessage();
         message.setRoomId(room.getId());
         message.setUserId(user.id());
@@ -309,7 +394,7 @@ public class ChatService {
         message.setAvatarUrl(user.avatarUrl());
         message.setContentType(type);
         message.setContent(content);
-        message.setMentionIds(joinIds("TEXT".equals(type) ? resolveMentions(content, requestedMentionIds) : List.of()));
+        message.setMentionIds(joinIds(mentionIds));
         ChatMessage quoted = resolveQuotedMessage(room.getId(), quoteId);
         if (quoted != null) {
             message.setQuoteId(quoted.getId());

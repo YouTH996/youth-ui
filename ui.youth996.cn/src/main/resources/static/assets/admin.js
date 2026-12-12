@@ -96,7 +96,8 @@
         { key: 'contents', label: '页面内容', code: '02' },
         { key: 'versions', label: '版本管理', code: '03' },
         { key: 'chat', label: '群聊消息', code: '04' },
-        { key: 'users', label: '用户管理', code: '05' }
+        { key: 'users', label: '用户管理', code: '05' },
+        { key: 'moderation', label: '违禁词', code: '06' }
       ],
       settings: {
         siteName: '',
@@ -127,6 +128,10 @@
       usersKeyword: '',
       usersBanned: '',
       usersLoading: false,
+      bannedWords: [],
+      bannedWordInput: '',
+      bannedWordsLoading: false,
+      bannedWordSaving: false,
       loading: false,
       savingSettings: false,
       savingContent: false,
@@ -157,6 +162,9 @@
         }
         if (value === 'users' && this.token) {
           this.loadChatUsers();
+        }
+        if (value === 'moderation' && this.token) {
+          this.loadBannedWords();
         }
       }
     },
@@ -478,6 +486,52 @@
         }
         this.usersPage += 1;
         this.loadChatUsers();
+      },
+      loadBannedWords: async function () {
+        if (!this.token) {
+          return;
+        }
+        this.bannedWordsLoading = true;
+        try {
+          var response = await http.get('/chat/banned-words');
+          this.bannedWords = response.data || [];
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '违禁词加载失败'), 'error');
+        } finally {
+          this.bannedWordsLoading = false;
+        }
+      },
+      addBannedWord: async function () {
+        var word = (this.bannedWordInput || '').trim();
+        if (word.length < 2) {
+          this.showToast('违禁词至少 2 个字符', 'error');
+          return;
+        }
+        this.bannedWordSaving = true;
+        try {
+          var response = await http.post('/chat/banned-words', { word: word });
+          this.bannedWords.unshift(response.data);
+          this.bannedWordInput = '';
+          this.showToast('已添加违禁词：' + response.data.word, 'success');
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '添加失败'), 'error');
+        } finally {
+          this.bannedWordSaving = false;
+        }
+      },
+      removeBannedWord: async function (word) {
+        if (!window.confirm('确定删除违禁词「' + word.word + '」吗？')) {
+          return;
+        }
+        try {
+          await http.delete('/chat/banned-words/' + word.id);
+          this.bannedWords = this.bannedWords.filter(function (item) {
+            return item.id !== word.id;
+          });
+          this.showToast('已删除', 'success');
+        } catch (error) {
+          this.showToast(this.messageFrom(error, '删除失败'), 'error');
+        }
       },
       loadChatUsers: async function () {
         if (!this.token) {

@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffb457'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%23120900'%3E%E8%BD%BB%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/shared.css?v=20261212-3">
   <link rel="stylesheet" href="/vendor/quill.snow.css">
-  <link rel="stylesheet" href="/assets/admin.css?v=20261212-3">
+  <link rel="stylesheet" href="/assets/admin.css?v=20261213-1">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -340,6 +340,31 @@
             <button class="btn-outline" :disabled="usersPage + 1 >= usersPages || usersLoading" @click="nextUsersPage">下一页</button>
           </div>
         </section>
+
+        <section v-show="tab === 'moderation'" class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>违禁词</h2>
+              <p>命中的聊天内容会被替换为等长星号；昵称、群名与群简介命中时会被拒绝。修改立即生效。</p>
+            </div>
+            <button class="btn-outline" @click="loadBannedWords" :disabled="bannedWordsLoading">
+              {{ bannedWordsLoading ? '加载中…' : '刷新' }}
+            </button>
+          </div>
+          <div class="chat-filters">
+            <input v-model.trim="bannedWordInput" placeholder="输入违禁词（2-16 个字符）" maxlength="16" @keyup.enter="addBannedWord">
+            <button class="btn-primary" :disabled="bannedWordSaving" @click="addBannedWord">
+              {{ bannedWordSaving ? '添加中…' : '添加' }}
+            </button>
+          </div>
+          <div class="word-list">
+            <span v-for="word in bannedWords" :key="word.id" class="word-chip">
+              {{ word.word }}
+              <button type="button" title="删除" @click="removeBannedWord(word)">×</button>
+            </span>
+            <p v-if="!bannedWords.length" class="empty-cell">{{ bannedWordsLoading ? '正在加载…' : '暂无违禁词' }}</p>
+          </div>
+        </section>
       </template>
     </main>
   </div>
@@ -435,6 +460,6 @@
 <script src="/vendor/vue.min.js"></script>
 <script src="/vendor/axios.min.js"></script>
 <script src="/vendor/quill.min.js"></script>
-<script src="/assets/admin.js?v=20261212-3"></script>
+<script src="/assets/admin.js?v=20261213-1"></script>
 </body>
 </html>

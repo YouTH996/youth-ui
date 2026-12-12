@@ -4,6 +4,7 @@ import cn.youth996.uisite.config.ChatHandshakeInterceptor;
 import cn.youth996.uisite.dto.ChatMessageView;
 import cn.youth996.uisite.dto.ChatUserView;
 import cn.youth996.uisite.service.ChatAuthException;
+import cn.youth996.uisite.service.ChatBotService;
 import cn.youth996.uisite.service.ChatPresenceService;
 import cn.youth996.uisite.service.ChatService;
 import org.slf4j.Logger;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -35,15 +37,20 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final ObjectMapper objectMapper;
     private final ChatService chatService;
     private final ChatPresenceService presenceService;
+    private final ChatBotService chatBotService;
     /** 记录每个连接最近一次拍一拍时间，避免刷屏。 */
     private final Map<String, Long> lastNudgeAt = new ConcurrentHashMap<>();
+    /** 记录每个群组最近一次机器人回答时间，避免连续 @ 时刷屏。 */
+    private final Map<Long, Long> lastBotReplyAt = new ConcurrentHashMap<>();
 
     public ChatWebSocketHandler(ObjectMapper objectMapper,
                                 ChatService chatService,
-                                ChatPresenceService presenceService) {
+                                ChatPresenceService presenceService,
+                                ChatBotService chatBotService) {
         this.objectMapper = objectMapper;
         this.chatService = chatService;
         this.presenceService = presenceService;
+        this.chatBotService = chatBotService;
     }
 
     @Override
@@ -150,6 +157,31 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         presenceService.broadcastRoom(roomId, messageEvent);
 
         presenceService.broadcastAll(activityEvent(view, ChatService.preview(view)));
+        triggerBot(roomId, view);
+    }
+
+    /**
+     * 文本里出现「@豆包」时异步请求机器人回答，同一群组 3 秒内只答一次。
+     */
+    private void triggerBot(Long roomId, ChatMessageView view) {
+        if (!chatBotService.isEnabled() || !"TEXT".equals(view.contentType())
+                || !chatBotService.shouldReply(view.content())) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long last = lastBotReplyAt.get(roomId);
+        if (last != null && now - last < 3000) {
+            return;
+        }
+        lastBotReplyAt.put(roomId, now);
+        CompletableFuture.runAsync(() -> {
+            try {
+                List<ChatMessageView> history = chatService.listMessages(roomId, null, 8);
+                chatService.sendBotMessage(roomId, chatBotService.reply(history));
+            } catch (RuntimeException ex) {
+                log.warn("doubao reply failed: {}", ex.getMessage());
+            }
+        });
     }
 
     private void handleRecall(ChatUserView user, Map<String, Object> payload) {

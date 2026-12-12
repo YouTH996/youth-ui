@@ -39,9 +39,15 @@ public class ChatPresenceService {
 
     private final Map<String, SessionState> sessions = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
+    /** 机器人账号：没有 WebSocket 会话，但始终出现在在线成员列表里。 */
+    private volatile ChatUserView botUser;
 
     public ChatPresenceService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    public void registerBot(ChatUserView bot) {
+        this.botUser = bot;
     }
 
     public void register(WebSocketSession session, ChatUserView user) {
@@ -107,6 +113,10 @@ public class ChatPresenceService {
                 unique.putIfAbsent(state.user.id(), state.user);
             }
         }
+        ChatUserView bot = botUser;
+        if (bot != null) {
+            unique.putIfAbsent(bot.id(), bot);
+        }
         List<ChatUserView> result = new ArrayList<>(unique.values());
         result.sort(Comparator.comparing(ChatUserView::nickname, String.CASE_INSENSITIVE_ORDER));
         return result;
@@ -118,6 +128,10 @@ public class ChatPresenceService {
             if (roomId.equals(state.roomId)) {
                 userIds.add(state.user.id());
             }
+        }
+        ChatUserView bot = botUser;
+        if (bot != null) {
+            userIds.add(bot.id());
         }
         return userIds.size();
     }

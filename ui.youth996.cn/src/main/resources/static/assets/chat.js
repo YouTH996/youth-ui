@@ -884,7 +884,7 @@
           return;
         }
         var width = 150;
-        var height = 152;
+        var height = 196;
         this.msgMenu = {
           open: true,
           x: Math.max(8, Math.min(event.clientX || 0, window.innerWidth - width - 8)),
@@ -923,6 +923,13 @@
         if (this.longPressTimer) {
           clearTimeout(this.longPressTimer);
           this.longPressTimer = null;
+        }
+      },
+      menuRecall: function () {
+        var message = this.msgMenu.message;
+        this.closeMsgMenu();
+        if (message) {
+          this.recall(message);
         }
       },
       menuMention: function () {

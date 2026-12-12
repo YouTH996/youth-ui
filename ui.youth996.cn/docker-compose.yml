@@ -27,6 +27,12 @@ services:
       CHAT_GUEST_ENABLED: "${CHAT_GUEST_ENABLED:-true}"
       CHAT_WS_PATH: "${CHAT_WS_PATH:-/ws/chat}"
       CHAT_WS_URL: "${CHAT_WS_URL:-}"
+      # 豆包机器人（可选）：群聊里 @豆包 触发；未配置密钥时只回复提示
+      CHAT_BOT_ENABLED: "${CHAT_BOT_ENABLED:-true}"
+      CHAT_BOT_NAME: "${CHAT_BOT_NAME:-豆包}"
+      DOUBAO_API_KEY: "${DOUBAO_API_KEY:-}"
+      DOUBAO_MODEL: "${DOUBAO_MODEL:-}"
+      DOUBAO_BASE_URL: "${DOUBAO_BASE_URL:-https://ark.cn-beijing.volces.com/api/v3}"
       JAVA_OPTS: "-XX:MaxRAMPercentage=75 -Duser.timezone=Asia/Shanghai"
     volumes:
       # H2 数据文件持久化，首次启动自动初始化内容

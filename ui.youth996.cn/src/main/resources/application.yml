@@ -61,3 +61,12 @@ site:
     guest:
       # 微信审核通过前可保留游客登录；正式启用微信后可设为 false 关闭
       enabled: ${CHAT_GUEST_ENABLED:true}
+    bot:
+      # 群聊里 @豆包 触发回答；api-key / model 留空时只提示未配置
+      enabled: ${CHAT_BOT_ENABLED:true}
+      name: ${CHAT_BOT_NAME:豆包}
+      api-key: ${DOUBAO_API_KEY:}
+      # 火山方舟推理接入点 ID（ep-xxxx）或模型名
+      model: ${DOUBAO_MODEL:}
+      base-url: ${DOUBAO_BASE_URL:https://ark.cn-beijing.volces.com/api/v3}
+      system-prompt: ${CHAT_BOT_PROMPT:你是轻语桌面群聊里的助手豆包，回答简洁友好，控制在 200 字以内。}
