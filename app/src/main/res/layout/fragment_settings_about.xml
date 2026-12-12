@@ -71,7 +71,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="轻语桌面是一款基于Android平台开发的现代化车机桌面系统。参考叁迪UI桌面的设计风格，为用户提供流畅、美观、实用的桌面体验。"
+                android:text="轻语桌面是一款基于Android平台开发的现代化车机桌面系统，为用户提供流畅、美观、实用的桌面体验。"
                 android:textSize="15sp"
                 android:textColor="@color/dark_tech_text_secondary"
                 android:lineSpacingExtra="4dp"
@@ -218,6 +218,26 @@
                 android:textColor="@color/dark_tech_accent"
                 android:textStyle="bold"
                 android:paddingBottom="12dp" />
+
+            <Button
+                android:id="@+id/btn_check_update"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:text="检查更新"
+                android:textSize="15sp"
+                android:textColor="@color/dark_tech_text"
+                android:background="@drawable/button_background_dark"
+                android:layout_marginBottom="10dp" />
+
+            <TextView
+                android:id="@+id/text_update_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="13sp"
+                android:textColor="@color/dark_tech_text_secondary"
+                android:gravity="center"
+                android:paddingBottom="10dp"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/btn_feedback"

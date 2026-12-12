@@ -211,7 +211,7 @@ public class MainActivity extends AppCompatActivity {
     // 空调命令下发后的短暂冷却：期间丢弃轮询回读，避免旧状态覆盖刚下发的指令
     private long acStateCooldownUntil = 0L;
 
-    // 音乐大卡片（黑胶唱片风格，参考叁迪UI）
+    // 音乐大卡片（黑胶唱片风格）
     private ImageView imgMusicDisc;
 
     // ==================== 桌面组件设置（基本设置页） ====================
@@ -977,7 +977,7 @@ public class MainActivity extends AppCompatActivity {
         // 导致 setMargins(left, top, ...) 里的 left 被 gravity=START 忽略。
         //
         // 解决方案：用 setX()/setY()（translationX/Y）绝对定位，完全绕过 FrameLayout 的 gravity-margin 机制。
-        // 这等价于 CSS position:absolute + top/left，叁迪UI 的实现思路。
+        // 这等价于 CSS position:absolute + top/left 的布局方式。
         mlp.width = widthPx;
         mlp.height = heightPx;
         mlp.gravity = Gravity.TOP | Gravity.START;   // 锚点固定在左上角，translation 从这里算起
@@ -1396,7 +1396,7 @@ public class MainActivity extends AppCompatActivity {
                                      textSongTitle, textSongArtist, btnPlayPauseCenter);
         musicPlayerManager.bindLyricsViews(layoutLyrics);
         musicPlayerManager.bindIslandViews(islandContainer, imgIslandWave, textIslandTitle, textIslandLyric);
-        // 封面模糊氛围背景（参考叁迪UI player_blur）
+        // 封面模糊氛围背景
         musicPlayerManager.bindBlurBackground(imgMusicBlurBg);
         // 圆角裁剪卡片内容（模糊背景不溢出圆角）
         if (musicPlayerCard != null) {
@@ -1455,7 +1455,7 @@ public class MainActivity extends AppCompatActivity {
         ImageView btnNextCenter = findViewById(R.id.btn_next_center);
         View musicPlayerCard = findViewById(R.id.music_player_card);
 
-        // 黑胶唱片底盘（参考叁迪UI）
+        // 黑胶唱片底盘
         loadImageFromAssets("webui/img/widget/music_disc.png", imgMusicDisc);
 
         // 唱针：以顶部圆盘（转轴）圆心为支点摆动（暂停 -15°，播放 0°）
@@ -1468,7 +1468,7 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
-        // 播放控制按钮使用叁迪UI风格图标
+        // 播放控制按钮图标
         loadUiIcon("webui/img/widget/music_btn_prev.png", btnPreviousCenter);
         loadUiIcon("webui/img/widget/music_btn_prev.png", btnNextCenter);
         if (btnNextCenter != null) {
@@ -1478,7 +1478,7 @@ public class MainActivity extends AppCompatActivity {
             musicPlayerManager.updatePlayPauseButton(false);
         }
 
-        // 初始封面：圆形显示（参考叁迪UI唱片封面）
+        // 初始封面：圆形显示
         try {
             InputStream is = getAssets().open("webui/img/widget/music_cover.jpg");
             Bitmap bitmap = BitmapFactory.decodeStream(is);
@@ -1488,7 +1488,7 @@ public class MainActivity extends AppCompatActivity {
             e.printStackTrace();
         }
 
-        // 唱片旋转动画：10s 一圈，线性循环（对应叁迪UI disc 动画）
+        // 唱片旋转动画：10s 一圈，线性循环
         if (imgAlbumCoverCenter != null) {
             discRotateAnimator = ObjectAnimator.ofFloat(imgAlbumCoverCenter, "rotation", 0f, 360f);
             discRotateAnimator.setDuration(10000);
@@ -1527,7 +1527,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 将封面设置为圆形（黑胶唱片中心封面，参考叁迪UI）
+     * 将封面设置为圆形（黑胶唱片中心封面）
      */
     private void setCircularCover(ImageView imageView, Bitmap bitmap) {
         if (imageView == null || bitmap == null) {
@@ -1539,7 +1539,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 播放状态驱动唱片旋转与唱针摆动（参考叁迪UI disc / pointer 动画）
+     * 播放状态驱动唱片旋转与唱针摆动
      * 播放：封面 10s/圈线性旋转，唱针落到 0°；暂停：旋转暂停，唱针抬起 -15°
      */
     private void updateDiscAnimation(boolean isPlaying) {
@@ -2885,7 +2885,7 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * 唤醒比亚迪语音助手（小迪）。
-     * 使用语音助手内置的第三方桌面唤醒广播；直接启动 MainActivity 只会打开设置页。
+     * 使用语音助手内置的桌面唤醒广播；直接启动 MainActivity 只会打开设置页。
      */
     private void wakeVoiceAssistant() {
         Intent intent = new Intent("com.intent.action.StartVoice_From_Launcher");
@@ -3032,7 +3032,7 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
-        // 空调区按钮按下缩放反馈（参考叁迪UI :active scale，加减键放大更明显）
+        // 空调区按钮按下缩放反馈（加减键放大更明显）
         applyPressScale(findViewById(R.id.btn_car_ac), 1.2f);
         applyPressScale(findViewById(R.id.btn_ac_power), 1.2f);
         applyPressScale(findViewById(R.id.btn_ac_minus), 1.5f);
@@ -3566,7 +3566,7 @@ public class MainActivity extends AppCompatActivity {
             }
             acTempText.setTextColor(tempColor);
         }
-        // 空调开关图标：开启时切换高亮图标并叠加青色（参考叁迪UI的滤镜激活态）
+        // 空调开关图标：开启时切换高亮图标并叠加青色
         if (imgAcPower != null) {
             loadUiIcon(isAcOn
                     ? "webui/img/navbar/ac_bar_power1.png"
@@ -3576,7 +3576,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 空调类图标激活态：叠加青色（对应叁迪UI激活时的青色 CSS 滤镜）
+     * 空调类图标激活态：叠加青色
      */
     private void setAcIconActive(ImageView imageView, boolean active) {
         if (imageView == null) {
@@ -3598,7 +3598,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 按下缩放反馈（对应叁迪UI :active 时的 scale 效果）
+     * 按下缩放反馈
      */
     private void applyPressScale(View view, float scale) {
         if (view == null) {

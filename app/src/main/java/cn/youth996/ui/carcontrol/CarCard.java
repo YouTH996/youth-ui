@@ -1,10 +1,10 @@
 package cn.youth996.ui.carcontrol;
 
 /**
- * 桌面控车卡片（参考叁迪桌面）
+ * 桌面控车卡片
  *
  * 每张卡片对应一个上下车控功能：图标 + 名称 + 车控指令。
- * 指令来源为叁迪桌面反编译得到的 BYD 特性名，运行时由 accore 特权服务解析特性 ID 下发。
+ * 指令来源为 BYD 车控特性名，运行时由 accore 特权服务解析特性 ID 下发。
  */
 public final class CarCard {
 

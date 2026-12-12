@@ -62,7 +62,7 @@ public class MusicPlayerManager {
     private Bitmap btnPlayBitmap;
     private Bitmap btnPauseBitmap;
 
-    // 封面模糊氛围背景（参考叁迪UI player_blur）
+    // 封面模糊氛围背景
     private ImageView imgBlurBackground;
     private Bitmap lastCoverBitmap = null;
 
@@ -100,7 +100,7 @@ public class MusicPlayerManager {
     }
 
     /**
-     * 加载播放控制按钮素材（叁迪UI风格）
+     * 加载播放控制按钮素材
      */
     private void loadControlButtonBitmaps() {
         try {
@@ -114,7 +114,7 @@ public class MusicPlayerManager {
     }
 
     /**
-     * 切换播放/暂停按钮图标（叁迪UI风格素材）
+     * 切换播放/暂停按钮图标
      * 注意素材命名与直觉相反：music_btn_play.png 是暂停双杠（播放中显示），
      * music_btn_pause.png 是三角（暂停时显示）
      */
@@ -125,7 +125,7 @@ public class MusicPlayerManager {
     }
 
     /**
-     * 绑定封面模糊氛围背景（参考叁迪UI player_blur）
+     * 绑定封面模糊氛围背景
      */
     public void bindBlurBackground(ImageView blurBackground) {
         this.imgBlurBackground = blurBackground;
@@ -306,7 +306,7 @@ public class MusicPlayerManager {
         
         if (imgAlbumCover != null && currentAlbumArt != null && currentAlbumArt != lastCoverBitmap) {
             lastCoverBitmap = currentAlbumArt;
-            // 圆形封面（黑胶唱片中心，参考叁迪UI）
+            // 圆形封面（黑胶唱片中心）
             RoundedBitmapDrawable circular = RoundedBitmapDrawableFactory.create(
                     activity.getResources(), currentAlbumArt);
             circular.setCircular(true);
@@ -444,7 +444,7 @@ public class MusicPlayerManager {
 
     /**
      * 按可用行数渲染歌词：当前行（高亮）居中，上下各显示若干行（淡色小号）
-     * 参考叁迪UI 音乐卡歌词显示风格
+     * 音乐卡歌词显示风格
      */
     private void renderLyricLines(int lineCount) {
         lyricsContainer.removeAllViews();

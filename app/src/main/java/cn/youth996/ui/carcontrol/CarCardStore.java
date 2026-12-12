@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * 桌面控车卡片清单与设置存储
  *
- * 卡片清单、图标和指令均来自叁迪桌面（com.liszt.blehelper）反编译结果，
+ * 卡片清单、图标和指令均为 BYD 车控特性，
  * 设置沿用现有 cards_settings，通过广播通知桌面实时刷新。
  */
 public final class CarCardStore {

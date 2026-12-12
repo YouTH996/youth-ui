@@ -33,7 +33,7 @@
     <uses-permission android:name="android.permission.AUDIO_FOCUS"/>
     <uses-permission android:name="android.permission.READ_LOGS"/>
     <uses-permission android:name="com.icoolme.android.weather.bydauto.READ_CONTENTPROVIDER"/>
-    <!-- 比亚迪语音助手：允许第三方桌面唤醒小迪 -->
+    <!-- 比亚迪语音助手：允许桌面唤醒小迪 -->
     <uses-permission android:name="com.android.permission.StartVoice_From_Launcher"/>
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES"/>
@@ -86,12 +86,12 @@
             android:theme="@style/Theme.YouthUI">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <!-- BYD 车机 Home 键专用 action，参考第三方桌面注册方式 -->
+                <!-- BYD 车机 Home 键专用 action -->
                 <action android:name="shinco.intent.action.LAUNCHER" />
                 <action android:name="com.hk.LAUNCHER" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <!-- 车机识别“第三方桌面”的标记类别 -->
+                <!-- 车机识别桌面应用的标记类别 -->
                 <category android:name="android.intent.category.HOME_ONLY" />
             </intent-filter>
         </activity-alias>

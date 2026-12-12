@@ -16,18 +16,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 应用进程内的比亚迪车控通道（参考叁迪助手 BYDAutoManager 实现）。
+ * 应用进程内的比亚迪车控通道。
  *
- * 叁迪助手在普通应用进程里直接通过 {@code getSystemService("auto")} 拿到
+ * 普通应用进程里直接通过 {@code getSystemService("auto")} 拿到
  * android.hardware.BYDAutoManager，再按车控模块号 + 特性号读写车辆功能，
- * 不依赖 ADB。这里复刻同样的通道，作为桌面卡片/快捷控制的首选实现；
+ * 不依赖 ADB，作为桌面卡片/快捷控制的首选实现；
  * 车机不允许应用进程直调时再由调用方退回 accore（ADB shell）通道。
  */
 public final class CarFeatureBridge {
 
     private static final String TAG = "CarFeatureBridge";
 
-    /** 模块号与叁迪助手 z0.g.h 保持一致 */
+    /** 车控模块号 */
     private static final int MODULE_AC = 1000;
     private static final int MODULE_BODYWORK = 1001;
     private static final int MODULE_LIGHT = 1004;
@@ -38,13 +38,13 @@ public final class CarFeatureBridge {
     private static final int MODULE_ADAS = 1038;
     private static final int MODULE_DOOR = 1041;
 
-    /** 一键车窗的四个特性号（叁迪助手 z0.f 反编译所得） */
+    /** 一键车窗的四个特性号 */
     private static final int[] WINDOW_FEATURE_IDS = {
             1125122104, 1125122112, 1125122107, 1125122115
     };
 
     /**
-     * 这些开关在车机里的“开”值是 2，其余为 0（与叁迪助手 z0.j 的特例表一致）
+     * 这些开关在车机里的“开”值是 2，其余为 0
      */
     private static final Set<String> TOGGLE_TO_TWO = new HashSet<>(Arrays.asList(
             "BODYWORK_SUNSHADE_PANEL_CTL_SET",
@@ -143,7 +143,6 @@ public final class CarFeatureBridge {
 
     /**
      * 开关类卡片：先读状态特性，能读到就写目标值；读不到时下发 1024 交给车机切换。
-     * 语义与叁迪助手 z0.j.b 保持一致。
      */
     public void toggle(Context context, String stateFeature, String cmdFeature, int fallbackValue,
                        ResultCallback callback) {
@@ -210,7 +209,7 @@ public final class CarFeatureBridge {
         try {
             Object result = setIntMethod.invoke(manager, module, id, value);
             int ret = result instanceof Number ? ((Number) result).intValue() : 0;
-            // 与叁迪助手一致：返回值 >= 0 视为下发成功
+            // 返回值 >= 0 视为下发成功
             if (ret < 0) {
                 Log.w(TAG, "写入失败: " + featureName + "=" + value + ", ret=" + ret);
                 return false;
@@ -264,7 +263,7 @@ public final class CarFeatureBridge {
         }
     }
 
-    /** 模块号映射，与叁迪助手 z0.g.h 一致 */
+    /** 特性名 → 模块号映射 */
     private static int moduleOf(String featureName) {
         if (featureName == null) {
             return -1;

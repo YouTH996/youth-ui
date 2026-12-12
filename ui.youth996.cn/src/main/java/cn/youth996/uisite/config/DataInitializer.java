@@ -76,7 +76,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedContents() {
         seedContent("hero", "首页主视觉", """
-                <p>面向 Android 车机（重点适配比亚迪 DiLink）的第三方桌面系统。地图、音乐、车况同屏呈现，支持手机投屏、画中画、多栏布局与完整设置中心。</p>
+                <p>面向 Android 车机（重点适配比亚迪 DiLink）的车机桌面系统。地图、音乐、车况同屏呈现，支持手机投屏、画中画、多栏布局与完整设置中心。</p>
                 """, 10);
 
         seedContent("intro", "产品介绍", """

@@ -19,7 +19,7 @@ import cn.youth996.ui.carcontrol.CarCardChipAdapter;
 import cn.youth996.ui.carcontrol.CarCardStore;
 
 /**
- * 快捷控制设置（参考叁迪桌面）
+ * 快捷控制设置
  *
  * 勾选要显示在车辆卡片上的快捷控制按钮：最少 2 个、最多 4 个。
  * 未展开车辆详情时只显示前 2 个，点击车辆图标后展开全部。
