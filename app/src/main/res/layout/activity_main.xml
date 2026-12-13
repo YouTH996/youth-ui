@@ -27,11 +27,12 @@
 
     </LinearLayout>
 
-    <!-- 车辆详情模式：3D 车模（本地 glb，three.js + WebGL 渲染，背景透明） -->
+    <!-- 车辆详情模式：3D 车模（本地 glb，three.js + WebGL 渲染，背景透明）。
+         铺满整个桌面，放大时不会被 WebView 边界裁切；上层卡片/任务栏仍在其上，触摸优先命中它们 -->
     <WebView
         android:id="@+id/car_model_view"
-        android:layout_width="@dimen/car_model_view_width"
-        android:layout_height="@dimen/car_model_view_height"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:layout_gravity="center"
         android:layout_marginBottom="@dimen/car_model_view_margin_bottom"
         android:background="@android:color/transparent"

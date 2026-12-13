@@ -8,7 +8,8 @@ import android.content.Context;
  * 优先走 accore（ADB shell）通道，车机不允许时退回应用进程内的 BYDAutoManager。
  * 开关类卡片先读取车辆状态，再显式下发“开/关”目标值：
  * - 布尔开关：0=关，非 0=开
- * - 百分比（天窗/遮阳帘/车窗）：>0=开，0=关，开值 100
+ * - 百分比（天窗/遮阳帘）：>0=开，0=关，开值 100
+ * - 车窗：控制码 1=全开 2=全关（开/关值由 multiValues 配置）
  * - 档位（座椅加热/通风）：1=关，2=开
  * - 成对开关（无线充电/儿童锁/室内灯）：multiValues[0]=开，[1]=关
  * 读不到状态时按各卡片语义取默认值，保证同一方向的操作不会反复执行。
@@ -60,9 +61,12 @@ public final class CarCardController {
                 break;
             case TOGGLE_BOOL:
             case TOGGLE_LEVEL:
-            case TOGGLE_PERCENT:
                 bridge.toggle(context, card.stateFeature, card.cmdFeature, card.cmdValue,
                         callback::onResult);
+                break;
+            case TOGGLE_PERCENT:
+                // 百分比类要读状态后显式下发开/关值，bridge.toggle 的 0 值语义不适用
+                togglePercentLocal(context, card, bridge, callback);
                 break;
             case TOGGLE_PAIR: {
                 int target = pairTarget(card);
@@ -84,6 +88,20 @@ public final class CarCardController {
                 toggleTrunkLocal(context, card, bridge, callback);
                 break;
         }
+    }
+
+    /** 百分比类（车窗/天窗/遮阳帘）：读状态后按卡片的开/关值显式下发 */
+    private static void togglePercentLocal(Context context, CarCard card, CarFeatureBridge bridge,
+                                           Callback callback) {
+        bridge.getFeature(context, card.stateFeature, (success, value) -> {
+            int target = success ? targetFor(card, value) : fallbackTarget(card);
+            bridge.setFeature(context, card.cmdFeature, target, (ok, message) -> {
+                if (ok) {
+                    applyOptimistic(card, target);
+                }
+                callback.onResult(ok, message);
+            });
+        });
     }
 
     /** 全车窗：任一车窗未关则全关，否则按卡片值全开 */
@@ -237,7 +255,8 @@ public final class CarCardController {
                 CarCardState.setActive(card.id, target > 1, holdMs);
                 break;
             case TOGGLE_PERCENT:
-                CarCardState.setActive(card.id, target > 0, holdMs);
+                // 车窗控制码是 1=全开 2=全关，不能按 >0 判断开启，需与开值比较
+                CarCardState.setActive(card.id, target == onValue(card, 100), holdMs);
                 break;
             case TOGGLE_PAIR:
                 CarCardState.setActive(card.id, target == onValue(card, 2), holdMs);

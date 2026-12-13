@@ -228,21 +228,22 @@ public final class CarCardStore {
                 CarCard.Action.MULTI, null, "ALL_WINDOW_CTL_SET", -1, new int[]{4, 4, 4, 4}));
         list.add(new CarCard("window_all_vent", "全窗通风", "control_window_all_close.png",
                 CarCard.Action.MULTI, null, "ALL_WINDOW_CTL_SET", -1, new int[]{5, 5, 5, 5}));
+        // 单窗控制特性用控制码而非百分比：1=全开 2=全关（下发 100 会被车机当成半开）
         list.add(new CarCard("window_lf", "左前车窗", "control_window_lf0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_LEFT_FRONT_WINDOW",
-                "BODYWORK_LF_WINDOW_CTRL_SET", -1, null)
+                "BODYWORK_LF_WINDOW_CTRL_SET", -1, new int[]{1, 2})
                 .onIcon("control_window_lf1.png"));
         list.add(new CarCard("window_lr", "左后车窗", "control_window_lr0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_LEFT_REAR_WINDOW",
-                "BODYWORK_LR_WINDOW_CTRL_SET", -1, null)
+                "BODYWORK_LR_WINDOW_CTRL_SET", -1, new int[]{1, 2})
                 .onIcon("control_window_lr1.png"));
         list.add(new CarCard("window_rf", "右前车窗", "control_window_rf0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_RIGHT_FRONT_WINDOW",
-                "BODYWORK_RF_WINDOW_CTRL_SET", -1, null)
+                "BODYWORK_RF_WINDOW_CTRL_SET", -1, new int[]{1, 2})
                 .onIcon("control_window_rf1.png"));
         list.add(new CarCard("window_rr", "右后车窗", "control_window_rr0.png",
                 CarCard.Action.TOGGLE_PERCENT, "BODYWORK_RIGHT_REAR_WINDOW",
-                "BODYWORK_RR_WINDOW_CTRL_SET", -1, null)
+                "BODYWORK_RR_WINDOW_CTRL_SET", -1, new int[]{1, 2})
                 .onIcon("control_window_rr1.png"));
         // 天窗/遮阳帘：状态用 0/1 表示开合，命令走百分比 100=全开 0=全关
         list.add(new CarCard("moonroof", "天窗", "control_moonroof1.png",

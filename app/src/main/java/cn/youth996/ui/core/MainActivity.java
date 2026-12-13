@@ -164,6 +164,18 @@ public class MainActivity extends AppCompatActivity {
     private boolean carModelPolling;
     /** 车模状态查询是否仍在进行，避免请求堆积 */
     private boolean carModelStateQuerying;
+    /** 最近一次车模页面成功回执 setState 的时间（用于检测页面卡死） */
+    private long carModelLastAckAt;
+    /** 最近一次因页面无响应而重载车模页面的时间 */
+    private long carModelLastReloadAt;
+    /** 车模状态推送日志计数（节流用） */
+    private int carModelPushLogTick;
+    /** 同步/轮询状态日志的节流时间戳 */
+    private long carModelSyncLogAt;
+    private long carModelPollLogAt;
+
+    /** 车模页面地址 */
+    private static final String CAR_MODEL_URL = "file:///android_asset/webui/car_model.html";
 
     /** 车模联动需要读取的车辆特性（车窗/车门/后备箱/天窗/灯光） */
     private static final String[] CAR_MODEL_FEATURES = {
@@ -172,6 +184,7 @@ public class MainActivity extends AppCompatActivity {
             "BODYWORK_LEFT_HAND_FRONT_DOOR", "BODYWORK_RIGHT_HAND_FRONT_DOOR",
             "BODYWORK_LEFT_HAND_REAR_DOOR", "BODYWORK_RIGHT_HAND_REAR_DOOR",
             "BODYWORK_LUGGAGE_DOOR", "BODYWORK_MOON_ROOF",
+            "BODYWORK_SUNSHADE_PANEL_PERCENT",
             "LIGHT_TURN_SIGNAL_LIGHT_SWITCH_STATE",
             "LIGHT_LOW_BEAM_LIGHT", "LIGHT_HIGH_BEAM_LIGHT",
             "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE"
@@ -183,10 +196,32 @@ public class MainActivity extends AppCompatActivity {
             if (!carModelPolling) {
                 return;
             }
+            // 页面卡死自愈：推送后长时间收不到回执，说明 WebView 的 JS 已停转，直接重载页面
+            long now = SystemClock.elapsedRealtime();
+            if (carModelLastAckAt > 0 && now - carModelLastAckAt > 8000
+                    && now - carModelLastReloadAt > 30000 && carModelView != null) {
+                carModelLastReloadAt = now;
+                carModelLastAckAt = 0;
+                Log.w(TAG, "[CarModel] 页面 8 秒无回执，重新加载车模页面");
+                carModelReady = false;
+                carModelView.loadUrl(CAR_MODEL_URL);
+            }
             pollCarModelState();
             if (handler != null) {
                 handler.postDelayed(this, CAR_MODEL_POLL_INTERVAL_MS);
             }
+        }
+    };
+
+    /** 车模渲染/轮询兜底巡检：WebView 可见却没在轮询时自动纠正 */
+    private final Runnable carModelEnsureTask = new Runnable() {
+        @Override
+        public void run() {
+            if (handler == null) {
+                return;
+            }
+            syncCarModelRendering();
+            handler.postDelayed(this, 2000);
         }
     };
 
@@ -271,6 +306,12 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_TIME_WIDGET_RIGHT = "time_widget_right";
     private static final String KEY_TIRE_CARD_VISIBLE = "tire_card_visible";
     private static final String KEY_WEATHER_VISIBLE = "weather_visible";
+    private static final String KEY_CAR_MODEL_VISIBLE = "car_model_visible";
+    private static final String KEY_CAR_MODEL_COLOR = "car_model_color";
+
+    /** 车模显示开关与车身颜色（基本设置页可改） */
+    private boolean carModelVisible = true;
+    private String carModelColor = "";
 
     /** 时间组件显示模式：0=一直隐藏 1=动态显示（闲置后淡出） 2=固定显示 */
     private int timeWidgetMode = 2;
@@ -660,6 +701,22 @@ public class MainActivity extends AppCompatActivity {
             cardManager.setTireCardVisible(tireVisible);
         }
         applyCarCardLayout();
+
+        // 车模：显示开关与车身颜色
+        carModelVisible = prefs.getBoolean(KEY_CAR_MODEL_VISIBLE, true);
+        carModelColor = prefs.getString(KEY_CAR_MODEL_COLOR, "");
+        applyCarModelVisibility();
+        applyCarModelColor();
+    }
+
+    /** 把设置里的车身颜色下发给车模页面（空值表示保持模型原色） */
+    private void applyCarModelColor() {
+        if (carModelView == null || carModelColor == null || carModelColor.isEmpty()
+                || !carModelColor.matches("^#[0-9A-Fa-f]{6}$")) {
+            return;
+        }
+        carModelView.evaluateJavascript(
+                "window.CarModel && window.CarModel.setBodyColor('" + carModelColor + "');", null);
     }
 
     /** 控车卡片是否正在显示（车辆详情模式且总开关开启） */
@@ -745,12 +802,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 车模页面回调：加载完成后按当前状态启动渲染，加载失败则不再显示 */
-    private final class CarModelBridge {
+    public final class CarModelBridge {
+        @JavascriptInterface
+        public void onReady(String ignored) {
+            onReady();
+        }
+
         @JavascriptInterface
         public void onReady() {
             runOnUiThread(() -> {
                 carModelReady = true;
+                Log.i(TAG, "[CarModel] 页面就绪");
                 syncCarModelRendering();
+                applyCarModelColor();
                 pollCarModelState();
             });
         }
@@ -763,6 +827,18 @@ public class MainActivity extends AppCompatActivity {
                 applyCarModelVisibility();
             });
         }
+
+        /** 页面运行状态日志（渲染启停、灯光状态变化等），用于车机上排查联动问题 */
+        @JavascriptInterface
+        public void onDebug(final String message) {
+            Log.d(TAG, "[CarModel] " + message);
+        }
+
+        /** 车模圆点点击：win_fl / win_fr / win_rl / win_rr / trunk */
+        @JavascriptInterface
+        public void onControl(final String target) {
+            runOnUiThread(() -> handleCarModelControl(target));
+        }
     }
 
     /** 车辆详情显示控车卡片时展示车模，其余场景隐藏 */
@@ -770,12 +846,13 @@ public class MainActivity extends AppCompatActivity {
         if (carModelView == null) {
             return;
         }
-        boolean show = vehicleDetailVisible && isVehicleCardsShowing() && !carModelFailed;
+        boolean show = vehicleDetailVisible && isVehicleCardsShowing()
+                && carModelVisible && !carModelFailed;
         // 先显示再加载页面，保证页面初始化时 WebView 已有真实尺寸
         carModelView.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show && !carModelPageStarted) {
             carModelPageStarted = true;
-            carModelView.loadUrl("file:///android_asset/webui/car_model.html");
+            carModelView.loadUrl(CAR_MODEL_URL);
         }
         syncCarModelRendering();
         // 车模占据桌面中央，天气组件需要上移避让
@@ -787,9 +864,16 @@ public class MainActivity extends AppCompatActivity {
         if (carModelView == null) {
             return;
         }
-        boolean render = carModelView.getVisibility() == View.VISIBLE
-                && vehicleDetailVisible
-                && !carModelFailed;
+        // 只以 WebView 自身可见性为准：vehicleDetailVisible 等业务状态在设置弹窗、
+        // 主题重建、返回键等场景下可能滞后，导致车模明明显示在屏幕上却不再轮询和渲染
+        boolean render = carModelView.getVisibility() == View.VISIBLE && !carModelFailed;
+        long now = SystemClock.elapsedRealtime();
+        if (now - carModelSyncLogAt > 3000) {
+            carModelSyncLogAt = now;
+            Log.i(TAG, "[CarModel] sync render=" + render + " detail=" + vehicleDetailVisible
+                    + " failed=" + carModelFailed + " ready=" + carModelReady
+                    + " polling=" + carModelPolling);
+        }
         if (render) {
             startCarModelPolling();
         } else {
@@ -810,6 +894,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         carModelPolling = true;
+        carModelLastAckAt = SystemClock.elapsedRealtime();
         handler.removeCallbacks(carModelPollTask);
         handler.post(carModelPollTask);
     }
@@ -821,10 +906,92 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 轮询车辆特性并推送给车模页面（仅车模可见时执行） */
+    /** 车模圆点点击：切换对应车窗升降 / 后备箱开关 */
+    private void handleCarModelControl(String target) {
+        if (target == null) {
+            return;
+        }
+        switch (target) {
+            case "win_fl":
+                toggleWindowFromModel("BODYWORK_LEFT_FRONT_WINDOW",
+                        "BODYWORK_LF_WINDOW_CTRL_SET", "左前车窗");
+                break;
+            case "win_fr":
+                toggleWindowFromModel("BODYWORK_RIGHT_FRONT_WINDOW",
+                        "BODYWORK_RF_WINDOW_CTRL_SET", "右前车窗");
+                break;
+            case "win_rl":
+                toggleWindowFromModel("BODYWORK_LEFT_REAR_WINDOW",
+                        "BODYWORK_LR_WINDOW_CTRL_SET", "左后车窗");
+                break;
+            case "win_rr":
+                toggleWindowFromModel("BODYWORK_RIGHT_REAR_WINDOW",
+                        "BODYWORK_RR_WINDOW_CTRL_SET", "右后车窗");
+                break;
+            case "trunk":
+                toggleTrunkFromModel();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** 读取车窗当前状态后下发反向指令：已开则关闭，否则全开 */
+    private void toggleWindowFromModel(String stateFeature, String cmdFeature, String label) {
+        AcCoreBridge.get().getFeature(this, stateFeature, (success, value, message) -> {
+            // 车窗控制特性用的是控制码而非百分比：1=全开 2=全关 4=半开 5=通风。
+            // 实测下发 100 会被车机当成「半开」，玻璃只降一半
+            int target = success && value > 0 ? 2 : 1;
+            Log.i(TAG, "[CarModel] 点击" + label + " current=" + value + " target=" + target);
+            AcCoreBridge.get().setFeature(this, cmdFeature, target, (ok, msg) -> {
+                if (!ok) {
+                    Toast.makeText(this, label + "操作失败", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (handler != null) {
+                    handler.postDelayed(() -> {
+                        pollCarModelState();
+                        refreshCarCardStates(true);
+                    }, 600);
+                }
+            });
+        });
+    }
+
+    /** 后备箱圆点：打开前仍走二次确认，避免误触 */
+    private void toggleTrunkFromModel() {
+        AcCoreBridge.get().getFeature(this, "BODYWORK_LUGGAGE_DOOR",
+                (success, value, message) -> {
+                    boolean willOpen = !(success && value > 0);
+                    if (willOpen) {
+                        showTrunkConfirm(() -> setTrunkFromModel(true));
+                    } else {
+                        setTrunkFromModel(false);
+                    }
+                });
+    }
+
+    private void setTrunkFromModel(boolean open) {
+        AcCoreBridge.get().controlTrunk(this, open, (ok, msg) -> {
+            if (!ok) {
+                Toast.makeText(this, msg != null ? msg : "后备箱控制失败",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (handler != null) {
+                handler.postDelayed(() -> pollCarModelState(), 600);
+            }
+        });
+    }
+
+    /** 轮询车辆特性并推送给车模页面（页面未就绪时推送会被页面忽略，下个周期自动补上） */
     private void pollCarModelState() {
-        if (!carModelPolling || !carModelReady || carModelStateQuerying
-                || carModelView == null || carModelView.getVisibility() != View.VISIBLE) {
+        if (!carModelPolling || carModelStateQuerying || carModelView == null) {
+            if (SystemClock.elapsedRealtime() - carModelPollLogAt > 5000) {
+                carModelPollLogAt = SystemClock.elapsedRealtime();
+                Log.i(TAG, "[CarModel] poll skip polling=" + carModelPolling
+                        + " ready=" + carModelReady + " querying=" + carModelStateQuerying);
+            }
             return;
         }
         carModelStateQuerying = true;
@@ -839,15 +1006,17 @@ public class MainActivity extends AppCompatActivity {
 
     /** 把车辆状态组装成 JSON 推送给 WebView */
     private void pushCarModelState(Map<String, Integer> values) {
-        if (carModelView == null || !carModelReady) {
+        if (carModelView == null) {
             return;
         }
         try {
+            // 车机上报的车窗状态是 0/1 开关量（实测降到一半也只报 1），
+            // 按开度百分比换算成 0/100 才能驱动玻璃行程动画
             JSONObject windows = new JSONObject();
-            windows.put("fl", windowPercent(values, "BODYWORK_LEFT_FRONT_WINDOW"));
-            windows.put("fr", windowPercent(values, "BODYWORK_RIGHT_FRONT_WINDOW"));
-            windows.put("rl", windowPercent(values, "BODYWORK_LEFT_REAR_WINDOW"));
-            windows.put("rr", windowPercent(values, "BODYWORK_RIGHT_REAR_WINDOW"));
+            windows.put("fl", openPercent(values, "BODYWORK_LEFT_FRONT_WINDOW"));
+            windows.put("fr", openPercent(values, "BODYWORK_RIGHT_FRONT_WINDOW"));
+            windows.put("rl", openPercent(values, "BODYWORK_LEFT_REAR_WINDOW"));
+            windows.put("rr", openPercent(values, "BODYWORK_RIGHT_REAR_WINDOW"));
 
             JSONObject doors = new JSONObject();
             doors.put("fl", openState(values, "BODYWORK_LEFT_HAND_FRONT_DOOR"));
@@ -872,23 +1041,36 @@ public class MainActivity extends AppCompatActivity {
             state.put("windows", windows);
             state.put("doors", doors);
             state.put("trunk", openState(values, "BODYWORK_LUGGAGE_DOOR"));
-            state.put("sunroof", windowPercent(values, "BODYWORK_MOON_ROOF"));
+            state.put("sunroof", openPercent(values, "BODYWORK_MOON_ROOF"));
+            state.put("sunshade", openPercent(values, "BODYWORK_SUNSHADE_PANEL_PERCENT"));
             state.put("lights", lights);
+            if ((carModelPushLogTick++ % 5) == 0) {
+                Log.i(TAG, "[CarModel] push detail=" + vehicleDetailVisible
+                        + " vis=" + (carModelView.getVisibility() == View.VISIBLE) + " " + state);
+            }
             carModelView.evaluateJavascript(
-                    "window.CarModel && window.CarModel.setState(" + state + ");", null);
+                    "window.CarModel && window.CarModel.setState(" + state + ");",
+                    value -> carModelLastAckAt = SystemClock.elapsedRealtime());
         } catch (Exception e) {
             Log.w(TAG, "[CarModel] 车辆状态推送失败: " + e);
         }
     }
 
-    /** 车窗/天窗开度百分比（车辆特性值本身即 0/30/50/100） */
-    private int windowPercent(Map<String, Integer> values, String feature) {
-        int value = valueOr(values, feature, 0);
-        return Math.max(0, Math.min(100, value));
-    }
-
     private int openState(Map<String, Integer> values, String feature) {
         return valueOr(values, feature, 0) > 0 ? 1 : 0;
+    }
+
+    /**
+     * 车窗/天窗/遮阳帘开度百分比。
+     * 车机上这些状态可能是 0/1 布尔（0=关 1=开），也可能是 0-100 百分比，
+     * 统一换算成百分比交给模型驱动动画。
+     */
+    private int openPercent(Map<String, Integer> values, String feature) {
+        int value = valueOr(values, feature, 0);
+        if (value <= 1) {
+            return value * 100;
+        }
+        return Math.max(0, Math.min(100, value));
     }
 
     private boolean isFeatureOn(Map<String, Integer> values, String feature) {
@@ -3978,8 +4160,16 @@ public class MainActivity extends AppCompatActivity {
         PipDisplayManager.get().resumeAll(this);
         // 转向小窗影像：回到桌面后开始监听转向灯
         TurnCameraWindow.get().start(this);
+        // 车模 WebView：onPause 时暂停过，回到桌面必须恢复，否则页面 JS 与合成永久停住
+        if (carModelView != null) {
+            carModelView.onResume();
+        }
         // 车辆详情 3D 车模：回到桌面后恢复渲染
         syncCarModelRendering();
+        if (handler != null) {
+            handler.removeCallbacks(carModelEnsureTask);
+            handler.post(carModelEnsureTask);
+        }
         
         handler.postDelayed(() -> {
             checkNotificationPermissionOnResume();
@@ -3998,6 +4188,9 @@ public class MainActivity extends AppCompatActivity {
         wallpaperRotateHandler.removeCallbacks(wallpaperRotateTask);
         stopVehicleStatePolling();
         desktopWindowFocused = false;
+        if (handler != null) {
+            handler.removeCallbacks(carModelEnsureTask);
+        }
         // 离开桌面时停止 3D 车模渲染并暂停 WebView
         if (carModelView != null) {
             carModelRendering = false;
