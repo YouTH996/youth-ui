@@ -27,6 +27,16 @@
 
     </LinearLayout>
 
+    <!-- 车辆详情模式：3D 车模（本地 glb，three.js + WebGL 渲染，背景透明） -->
+    <WebView
+        android:id="@+id/car_model_view"
+        android:layout_width="@dimen/car_model_view_width"
+        android:layout_height="@dimen/car_model_view_height"
+        android:layout_gravity="center"
+        android:layout_marginBottom="@dimen/car_model_view_margin_bottom"
+        android:background="@android:color/transparent"
+        android:visibility="gone" />
+
     <!-- 左侧时间组件：大号时间 + 日期/农历/星期 -->
     <LinearLayout
         android:id="@+id/layout_time_widget"

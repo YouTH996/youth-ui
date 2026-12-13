@@ -1,6 +1,7 @@
 package cn.youth996.ui.core;
 
 import android.animation.ObjectAnimator;
+import android.annotation.SuppressLint;
 import android.app.ActivityManager;
 import android.app.Dialog;
 import android.bluetooth.BluetoothAdapter;
@@ -38,7 +39,13 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.LinearInterpolator;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+
+import org.json.JSONObject;
 import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -142,6 +149,46 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver carCardsReceiver;
     /** 是否处于车辆详情（点击车辆图标后显示控车卡片） */
     private boolean vehicleDetailVisible;
+
+    // 车辆详情模式下的 3D 车模（WebView + three.js 渲染本地 glb）
+    private WebView carModelView;
+    /** 车模页面是否已发起加载 */
+    private boolean carModelPageStarted;
+    /** 车模加载失败（WebGL 不可用/资源异常）时不再显示，避免空白占位 */
+    private boolean carModelFailed;
+    /** 车模渲染循环当前是否在运行 */
+    private boolean carModelRendering;
+    /** 车模页面是否已完成模型加载 */
+    private boolean carModelReady;
+    /** 是否正在轮询车模联动状态 */
+    private boolean carModelPolling;
+    /** 车模状态查询是否仍在进行，避免请求堆积 */
+    private boolean carModelStateQuerying;
+
+    /** 车模联动需要读取的车辆特性（车窗/车门/后备箱/天窗/灯光） */
+    private static final String[] CAR_MODEL_FEATURES = {
+            "BODYWORK_LEFT_FRONT_WINDOW", "BODYWORK_RIGHT_FRONT_WINDOW",
+            "BODYWORK_LEFT_REAR_WINDOW", "BODYWORK_RIGHT_REAR_WINDOW",
+            "BODYWORK_LEFT_HAND_FRONT_DOOR", "BODYWORK_RIGHT_HAND_FRONT_DOOR",
+            "BODYWORK_LEFT_HAND_REAR_DOOR", "BODYWORK_RIGHT_HAND_REAR_DOOR",
+            "BODYWORK_LUGGAGE_DOOR", "BODYWORK_MOON_ROOF",
+            "LIGHT_TURN_SIGNAL_LIGHT_SWITCH_STATE",
+            "LIGHT_LOW_BEAM_LIGHT", "LIGHT_HIGH_BEAM_LIGHT",
+            "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE"
+    };
+    private static final long CAR_MODEL_POLL_INTERVAL_MS = 1200L;
+    private final Runnable carModelPollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!carModelPolling) {
+                return;
+            }
+            pollCarModelState();
+            if (handler != null) {
+                handler.postDelayed(this, CAR_MODEL_POLL_INTERVAL_MS);
+            }
+        }
+    };
 
     // 当前已用画中画窗口替代卡片的包名（用于设置变更时切换/关闭）
     private String appliedMusicPipPackage;
@@ -516,7 +563,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 天气组件固定在桌面水平居中位置，不再随音乐卡片或时间组件的位置移动。
+     * 天气组件默认固定在桌面水平居中位置。
+     * 车辆详情显示 3D 车模时上移到状态栏下方居中，避免与车模重叠。
      */
     private void updateWeatherWidgetPosition() {
         View widget = findViewById(R.id.layout_weather_widget);
@@ -525,9 +573,25 @@ public class MainActivity extends AppCompatActivity {
         }
         FrameLayout.LayoutParams params =
                 (FrameLayout.LayoutParams) widget.getLayoutParams();
-        params.gravity = Gravity.CENTER;
         params.setMarginStart(0);
         params.setMarginEnd(0);
+        float density = getResources().getDisplayMetrics().density;
+        boolean carModelShowing = carModelView != null
+                && carModelView.getVisibility() == View.VISIBLE;
+        if (carModelShowing) {
+            View statusBarView = findViewById(R.id.status_bar);
+            int statusBarHeight = statusBarView != null ? statusBarView.getHeight() : 0;
+            if (statusBarHeight <= 0) {
+                statusBarHeight = Math.round(32 * density);
+            }
+            params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            params.topMargin = statusBarHeight + Math.round(12 * density);
+            params.bottomMargin = 0;
+        } else {
+            params.gravity = Gravity.CENTER;
+            params.topMargin = 0;
+            params.bottomMargin = Math.round(40 * density);
+        }
         widget.setLayoutParams(params);
     }
 
@@ -627,7 +691,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 进入/退出车辆详情：联动控车卡片、快捷控制按钮与时间组件显示 */
+    /** 进入/退出车辆详情：联动控车卡片、快捷控制按钮、时间组件与 3D 车模显示 */
     private void setVehicleDetailVisible(boolean visible) {
         vehicleDetailVisible = visible;
         if (cardManager != null) {
@@ -635,6 +699,205 @@ public class MainActivity extends AppCompatActivity {
         }
         applyTimeWidgetVisibility();
         applyCarCardLayout();
+        applyCarModelVisibility();
+    }
+
+    // ==================== 车辆详情 3D 车模 ====================
+
+    /**
+     * 初始化车模 WebView。
+     *
+     * 车模使用 assets/webui/car_model.html 渲染：three.js + GLTFLoader 加载本地 glb，
+     * 页面背景透明、只保留 WebGL 画面，首次进入车辆详情时才真正加载页面。
+     */
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @SuppressWarnings("deprecation")
+    private void initCarModelView() {
+        try {
+            carModelView = findViewById(R.id.car_model_view);
+            if (carModelView == null) {
+                return;
+            }
+            carModelView.setBackgroundColor(Color.TRANSPARENT);
+            carModelView.setVisibility(View.GONE);
+            WebSettings settings = carModelView.getSettings();
+            settings.setJavaScriptEnabled(true);
+            // 车模页面和 glb 都在 assets 内，需要放开 file 协议访问
+            settings.setAllowFileAccess(true);
+            settings.setAllowFileAccessFromFileURLs(true);
+            settings.setAllowUniversalAccessFromFileURLs(true);
+            settings.setDomStorageEnabled(false);
+            carModelView.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    // 页面加载完成时强制同步一次，避免隐藏状态下页面继续渲染
+                    carModelRendering = false;
+                    syncCarModelRendering();
+                }
+            });
+            carModelView.addJavascriptInterface(new CarModelBridge(), "CarModelBridge");
+        } catch (Throwable t) {
+            // 个别车机缺少可用的 WebView 内核，降级为不显示车模
+            carModelView = null;
+            Log.w(TAG, "[CarModel] WebView 初始化失败: " + t);
+        }
+    }
+
+    /** 车模页面回调：加载完成后按当前状态启动渲染，加载失败则不再显示 */
+    private final class CarModelBridge {
+        @JavascriptInterface
+        public void onReady() {
+            runOnUiThread(() -> {
+                carModelReady = true;
+                syncCarModelRendering();
+                pollCarModelState();
+            });
+        }
+
+        @JavascriptInterface
+        public void onError(final String message) {
+            runOnUiThread(() -> {
+                carModelFailed = true;
+                Log.w(TAG, "[CarModel] 3D 车模加载失败: " + message);
+                applyCarModelVisibility();
+            });
+        }
+    }
+
+    /** 车辆详情显示控车卡片时展示车模，其余场景隐藏 */
+    private void applyCarModelVisibility() {
+        if (carModelView == null) {
+            return;
+        }
+        boolean show = vehicleDetailVisible && isVehicleCardsShowing() && !carModelFailed;
+        // 先显示再加载页面，保证页面初始化时 WebView 已有真实尺寸
+        carModelView.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show && !carModelPageStarted) {
+            carModelPageStarted = true;
+            carModelView.loadUrl("file:///android_asset/webui/car_model.html");
+        }
+        syncCarModelRendering();
+        // 车模占据桌面中央，天气组件需要上移避让
+        updateWeatherWidgetPosition();
+    }
+
+    /** 仅在车模可见时运行 WebGL 渲染循环并轮询车辆状态，隐藏后停帧省电 */
+    private void syncCarModelRendering() {
+        if (carModelView == null) {
+            return;
+        }
+        boolean render = carModelView.getVisibility() == View.VISIBLE
+                && vehicleDetailVisible
+                && !carModelFailed;
+        if (render) {
+            startCarModelPolling();
+        } else {
+            stopCarModelPolling();
+        }
+        if (render == carModelRendering) {
+            return;
+        }
+        carModelRendering = render;
+        carModelView.evaluateJavascript(
+                "window.CarModel && window.CarModel.setActive(" + render + ");", null);
+    }
+
+    // ==================== 车模联动（车窗/车门/后备箱/灯光） ====================
+
+    private void startCarModelPolling() {
+        if (carModelPolling || handler == null) {
+            return;
+        }
+        carModelPolling = true;
+        handler.removeCallbacks(carModelPollTask);
+        handler.post(carModelPollTask);
+    }
+
+    private void stopCarModelPolling() {
+        carModelPolling = false;
+        if (handler != null) {
+            handler.removeCallbacks(carModelPollTask);
+        }
+    }
+
+    /** 轮询车辆特性并推送给车模页面（仅车模可见时执行） */
+    private void pollCarModelState() {
+        if (!carModelPolling || !carModelReady || carModelStateQuerying
+                || carModelView == null || carModelView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        carModelStateQuerying = true;
+        AcCoreBridge.get().getFeatures(this, CAR_MODEL_FEATURES, (success, values) -> {
+            carModelStateQuerying = false;
+            if (!success || values == null || !carModelPolling) {
+                return;
+            }
+            pushCarModelState(values);
+        });
+    }
+
+    /** 把车辆状态组装成 JSON 推送给 WebView */
+    private void pushCarModelState(Map<String, Integer> values) {
+        if (carModelView == null || !carModelReady) {
+            return;
+        }
+        try {
+            JSONObject windows = new JSONObject();
+            windows.put("fl", windowPercent(values, "BODYWORK_LEFT_FRONT_WINDOW"));
+            windows.put("fr", windowPercent(values, "BODYWORK_RIGHT_FRONT_WINDOW"));
+            windows.put("rl", windowPercent(values, "BODYWORK_LEFT_REAR_WINDOW"));
+            windows.put("rr", windowPercent(values, "BODYWORK_RIGHT_REAR_WINDOW"));
+
+            JSONObject doors = new JSONObject();
+            doors.put("fl", openState(values, "BODYWORK_LEFT_HAND_FRONT_DOOR"));
+            doors.put("fr", openState(values, "BODYWORK_RIGHT_HAND_FRONT_DOOR"));
+            doors.put("rl", openState(values, "BODYWORK_LEFT_HAND_REAR_DOOR"));
+            doors.put("rr", openState(values, "BODYWORK_RIGHT_HAND_REAR_DOOR"));
+
+            boolean headLight = isFeatureOn(values, "LIGHT_LOW_BEAM_LIGHT")
+                    || isFeatureOn(values, "LIGHT_HIGH_BEAM_LIGHT");
+            int turnState = valueOr(values, "LIGHT_TURN_SIGNAL_LIGHT_SWITCH_STATE", 1);
+
+            JSONObject lights = new JSONObject();
+            lights.put("head", headLight);
+            lights.put("led", isFeatureOn(values, "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE"));
+            lights.put("tail", headLight);
+            lights.put("brake", false);
+            lights.put("reverse", false);
+            lights.put("turnL", turnState == 2 || turnState == 3);
+            lights.put("turnR", turnState == 4 || turnState == 5);
+
+            JSONObject state = new JSONObject();
+            state.put("windows", windows);
+            state.put("doors", doors);
+            state.put("trunk", openState(values, "BODYWORK_LUGGAGE_DOOR"));
+            state.put("sunroof", windowPercent(values, "BODYWORK_MOON_ROOF"));
+            state.put("lights", lights);
+            carModelView.evaluateJavascript(
+                    "window.CarModel && window.CarModel.setState(" + state + ");", null);
+        } catch (Exception e) {
+            Log.w(TAG, "[CarModel] 车辆状态推送失败: " + e);
+        }
+    }
+
+    /** 车窗/天窗开度百分比（车辆特性值本身即 0/30/50/100） */
+    private int windowPercent(Map<String, Integer> values, String feature) {
+        int value = valueOr(values, feature, 0);
+        return Math.max(0, Math.min(100, value));
+    }
+
+    private int openState(Map<String, Integer> values, String feature) {
+        return valueOr(values, feature, 0) > 0 ? 1 : 0;
+    }
+
+    private boolean isFeatureOn(Map<String, Integer> values, String feature) {
+        return valueOr(values, feature, 0) == 1;
+    }
+
+    private int valueOr(Map<String, Integer> values, String feature, int fallback) {
+        Integer value = values.get(feature);
+        return value != null && value >= 0 ? value : fallback;
     }
 
     // ==================== 桌面控车卡片 ====================
@@ -678,6 +941,7 @@ public class MainActivity extends AppCompatActivity {
         }
         applyTimeWidgetVisibility();
         applyCarCardLayout();
+        applyCarModelVisibility();
         refreshCarCardStates(true);
     }
 
@@ -716,6 +980,7 @@ public class MainActivity extends AppCompatActivity {
                 handler.postDelayed(() -> {
                     refreshCarCardStates(true);
                     refreshVehicleState();
+                    pollCarModelState();
                 }, 800);
             }
         });
@@ -1360,6 +1625,9 @@ public class MainActivity extends AppCompatActivity {
         
         // 初始化壁纸
         initWallpaper();
+
+        // 车辆详情模式 3D 车模
+        initCarModelView();
     }
     
     /**
@@ -3710,6 +3978,8 @@ public class MainActivity extends AppCompatActivity {
         PipDisplayManager.get().resumeAll(this);
         // 转向小窗影像：回到桌面后开始监听转向灯
         TurnCameraWindow.get().start(this);
+        // 车辆详情 3D 车模：回到桌面后恢复渲染
+        syncCarModelRendering();
         
         handler.postDelayed(() -> {
             checkNotificationPermissionOnResume();
@@ -3728,6 +3998,14 @@ public class MainActivity extends AppCompatActivity {
         wallpaperRotateHandler.removeCallbacks(wallpaperRotateTask);
         stopVehicleStatePolling();
         desktopWindowFocused = false;
+        // 离开桌面时停止 3D 车模渲染并暂停 WebView
+        if (carModelView != null) {
+            carModelRendering = false;
+            stopCarModelPolling();
+            carModelView.evaluateJavascript(
+                    "window.CarModel && window.CarModel.setActive(false);", null);
+            carModelView.onPause();
+        }
         // 切换到其他应用时，自动隐藏悬浮地图（保留用户开启状态，回桌面会自动恢复）
         // 转向小窗是桌面内功能，360 在虚拟屏启动会让桌面短暂 onPause，此时保持地图显示
         if (!TurnCameraWindow.get().isShowing()) {
@@ -3865,6 +4143,11 @@ public class MainActivity extends AppCompatActivity {
         TurnCameraWindow.get().detach(this);
         CastDisplayManager.get().hide();
         stopVehicleStatePolling();
+        if (carModelView != null) {
+            stopCarModelPolling();
+            carModelView.destroy();
+            carModelView = null;
+        }
         if (handler != null && timeUpdateRunnable != null) {
             handler.removeCallbacks(timeUpdateRunnable);
         }

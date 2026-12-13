@@ -38,4 +38,9 @@
     <dimen name="card_container_padding_h">12dp</dimen>
     <!-- 底部安全区 = taskbar + 小卡片容器+间距，用于外层 LinearLayout 预留底部空间 -->
     <dimen name="bottom_safe_area">180dp</dimen>
+
+    <!-- 车辆详情模式 3D 车模尺寸 -->
+    <dimen name="car_model_view_width">560dp</dimen>
+    <dimen name="car_model_view_height">400dp</dimen>
+    <dimen name="car_model_view_margin_bottom">24dp</dimen>
 </resources>

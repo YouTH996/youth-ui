@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<style>
+	html, body {
+		margin: 0;
+		padding: 0;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		background: transparent;
+	}
+	#scene {
+		display: block;
+		width: 100%;
+		height: 100%;
+		background: transparent;
+		touch-action: none;
+	}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<script src="js/three147.min.js"></script>
+<script src="js/meshopt_decoder147.js"></script>
+<script src="js/GLTFLoader147.js"></script>
+<script src="js/OrbitControls147.js"></script>
+<script>
+(function () {
+	'use strict';
+
+	/** 本地车模：assets/webui/model/比亚迪元Plus-2022_510Km（全联动）.glb（比亚迪元 PLUS） */
+	var MODEL_URL = encodeURI('model/比亚迪元Plus-2022_510Km（全联动）.glb');
+
+	var canvas = document.getElementById('scene');
+	var renderer = null;
+	var scene = null;
+	var camera = null;
+	var controls = null;
+	var envMap = null;
+	var modelRoot = null;
+	var modelSize = null;
+	var modelRadius = 1;
+	var rig = null;
+	var anim = { win: { fl: 0, fr: 0, rl: 0, rr: 0 }, door: { fl: 0, fr: 0, rl: 0, rr: 0 }, trunk: 0, sunroof: 0 };
+	var animTarget = { win: { fl: 0, fr: 0, rl: 0, rr: 0 }, door: { fl: 0, fr: 0, rl: 0, rr: 0 }, trunk: 0, sunroof: 0 };
+	var lightState = { head: false, led: false, tail: false, brake: false, reverse: false, turnL: false, turnR: false };
+	var lastFrameTime = 0;
+	var dirty = true;
+	var lastBlink = false;
+	var controlsChanged = false;
+	var DOOR_OPEN_ANGLE = 68;
+	var LIGHT_COLORS = {
+		head: { color: 0xfff3d6, intensity: 2.2 },
+		led: { color: 0xffffff, intensity: 1.6 },
+		tail: { color: 0xff2020, intensity: 1.6 },
+		brake: { color: 0xff1a1a, intensity: 2.4 },
+		reverse: { color: 0xffffff, intensity: 1.8 },
+		turnL: { color: 0xffa31a, intensity: 2.2 },
+		turnR: { color: 0xffa31a, intensity: 2.2 }
+	};
+	var active = false;
+	var rafId = 0;
+
+	/** 通知原生端：onReady / onError */
+	function notify(method, message) {
+		try {
+			if (window.CarModelBridge && window.CarModelBridge[method]) {
+				window.CarModelBridge[method](message || '');
+			}
+		} catch (e) {
+			/* 原生桥不可用时忽略 */
+		}
+	}
+
+	/**
+	 * 渐变立方体环境贴图。
+	 * 车漆/镀铬是金属材质，没有环境反射会发黑，这里用 canvas 生成一组渐变面兜底。
+	 */
+	function createEnvMap() {
+		var faces = [];
+		for (var i = 0; i < 6; i++) {
+			var c = document.createElement('canvas');
+			c.width = 64;
+			c.height = 64;
+			var ctx = c.getContext('2d');
+			var g = ctx.createLinearGradient(0, 0, 0, 64);
+			g.addColorStop(0, '#f4f8ff');
+			g.addColorStop(0.45, '#c6d1e0');
+			g.addColorStop(0.55, '#6b7584');
+			g.addColorStop(1, '#272c34');
+			ctx.fillStyle = g;
+			ctx.fillRect(0, 0, 64, 64);
+			faces.push(c);
+		}
+		var tex = new THREE.CubeTexture(faces);
+		tex.needsUpdate = true;
+		return tex;
+	}
+
+	/** 车底接触阴影：径向渐变贴图，让车模不显得悬空 */
+	function createShadowTexture() {
+		var c = document.createElement('canvas');
+		c.width = 256;
+		c.height = 256;
+		var ctx = c.getContext('2d');
+		var g = ctx.createRadialGradient(128, 128, 12, 128, 128, 128);
+		g.addColorStop(0, 'rgba(0,0,0,0.46)');
+		g.addColorStop(0.45, 'rgba(0,0,0,0.26)');
+		g.addColorStop(1, 'rgba(0,0,0,0)');
+		ctx.fillStyle = g;
+		ctx.fillRect(0, 0, 256, 256);
+		return new THREE.CanvasTexture(c);
+	}
+
+	function addGroundShadow(size) {
+		var texture = createShadowTexture();
+		var material = new THREE.MeshBasicMaterial({
+			map: texture,
+			transparent: true,
+			depthWrite: false,
+			opacity: 0.85
+		});
+		var plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+		plane.rotation.x = -Math.PI / 2;
+		var footprint = Math.max(size.x, size.z);
+		plane.scale.set(footprint * 1.25, footprint * 1.05, 1);
+		plane.position.y = -size.y / 2 - size.y * 0.01;
+		scene.add(plane);
+	}
+
+	/**
+	 * 玻璃材质修正：
+	 * 模型玻璃是 KHR_materials_transmission，真实透射需要额外的透射渲染通道，
+	 * 车机 GPU 开销较大，这里统一改成半透明材质，效果接近且省性能。
+	 */
+	function fixMaterial(material) {
+		if (!material) {
+			return;
+		}
+		var name = (material.name || '').toLowerCase();
+		var isGlass = name.indexOf('glass') >= 0 || name.indexOf('glas') >= 0;
+		if (material.isMeshStandardMaterial) {
+			material.envMap = envMap;
+			material.envMapIntensity = 0.9;
+		}
+		if (isGlass) {
+			if (material.transmission !== undefined) {
+				material.transmission = 0;
+			}
+			material.transparent = true;
+			material.opacity = 0.35;
+			material.depthWrite = false;
+			material.side = THREE.DoubleSide;
+			material.metalness = 0.0;
+			material.roughness = 0.05;
+			if (material.color) {
+				material.color.setHex(0xffffff);
+			}
+		} else if (material.isMeshStandardMaterial && material.metalness > 0.75) {
+			// 无真实 HDR 环境贴图时，过高金属度会发黑，压到 0.75
+			material.metalness = 0.75;
+		}
+		material.needsUpdate = true;
+	}
+
+	/**
+	 * d3car 元数据里的 mesh 索引是「按 primitive 展平后的序号」，
+	 * 这里按 glTF 各 mesh 的 primitive 数量计算偏移，建立展平序号 → 对象 的映射。
+	 */
+	function buildPrimitiveMap(gltf) {
+		var json = gltf.parser.json;
+		var offsets = [];
+		var offset = 0;
+		for (var i = 0; i < json.meshes.length; i++) {
+			offsets.push(offset);
+			offset += (json.meshes[i].primitives || []).length;
+		}
+		var map = {};
+		gltf.parser.associations.forEach(function (ref, object) {
+			if (!ref || ref.meshes === undefined || !object.isMesh) {
+				return;
+			}
+			var index = offsets[ref.meshes] + (ref.primitives || 0);
+			if (!map[index]) {
+				map[index] = [];
+			}
+			map[index].push(object);
+		});
+		return map;
+	}
+
+	/** 按 mesh 名称得到其 primitive 展平区间的起始位置与数量 */
+	function primitiveRanges(gltf) {
+		var json = gltf.parser.json;
+		var ranges = {};
+		var offset = 0;
+		for (var i = 0; i < json.meshes.length; i++) {
+			var count = (json.meshes[i].primitives || []).length;
+			ranges[json.meshes[i].name] = { offset: offset, count: count };
+			offset += count;
+		}
+		return ranges;
+	}
+
+	function collectMeshes(map, indices) {
+		var list = [];
+		for (var i = 0; i < (indices || []).length; i++) {
+			var group = map[indices[i]];
+			if (!group) {
+				continue;
+			}
+			for (var j = 0; j < group.length; j++) {
+				list.push(group[j]);
+			}
+		}
+		return list;
+	}
+
+	/** 收集 [start, start+count) 范围内的 primitive */
+	function collectRange(map, start, count) {
+		var indices = [];
+		for (var i = 0; i < count; i++) {
+			indices.push(start + i);
+		}
+		return collectMeshes(map, indices);
+	}
+
+	function boundsOf(meshes) {
+		var box = new THREE.Box3();
+		for (var i = 0; i < meshes.length; i++) {
+			box.expandByObject(meshes[i]);
+		}
+		return box;
+	}
+
+	/** 以车门铰链为枢轴建立车门组，并把车门玻璃挂到门内随门转动 */
+	function setupDoor(key, meshes, winMeshes, isFront) {
+		if (!meshes.length) {
+			return;
+		}
+		var box = boundsOf(meshes);
+		var center = box.getCenter(new THREE.Vector3());
+		var pivot = new THREE.Group();
+		// 前门铰链在车头侧（+Z），后门铰链在车尾侧（-Z）
+		pivot.position.set(center.x, 0, isFront ? box.max.z : box.min.z);
+		modelRoot.add(pivot);
+		modelRoot.updateMatrixWorld(true);
+		for (var i = 0; i < meshes.length; i++) {
+			pivot.attach(meshes[i]);
+		}
+		var side = center.x >= 0 ? 1 : -1;
+		rig.doors[key] = { pivot: pivot, sign: isFront ? -side : side };
+
+		if (!winMeshes.length) {
+			return;
+		}
+		var winBox = boundsOf(winMeshes);
+		var winCenter = winBox.getCenter(new THREE.Vector3());
+		var winSize = winBox.getSize(new THREE.Vector3());
+		var winGroup = new THREE.Group();
+		pivot.add(winGroup);
+		pivot.updateMatrixWorld(true);
+		winGroup.position.copy(pivot.worldToLocal(winCenter.clone()));
+		winGroup.updateMatrixWorld(true);
+		for (var j = 0; j < winMeshes.length; j++) {
+			winGroup.attach(winMeshes[j]);
+		}
+		var down = new THREE.Vector3(0, -1, 0).applyQuaternion(
+				pivot.getWorldQuaternion(new THREE.Quaternion()).invert());
+		rig.windows[key] = {
+			group: winGroup,
+			base: winGroup.position.clone(),
+			dir: down,
+			travel: winSize.y * 0.92
+		};
+	}
+
+	/** 天窗玻璃整体向后（-Z）滑开 */
+	function setupSunroof(map, meta) {
+		var def = meta.parts.sunroof;
+		if (!def) {
+			return;
+		}
+		var meshes = collectMeshes(map, def.meshes);
+		if (!meshes.length) {
+			return;
+		}
+		var box = boundsOf(meshes);
+		var center = box.getCenter(new THREE.Vector3());
+		var size = box.getSize(new THREE.Vector3());
+		var group = new THREE.Group();
+		modelRoot.add(group);
+		modelRoot.updateMatrixWorld(true);
+		group.position.copy(modelRoot.worldToLocal(center.clone()));
+		group.updateMatrixWorld(true);
+		for (var i = 0; i < meshes.length; i++) {
+			group.attach(meshes[i]);
+		}
+		rig.sunroof = {
+			group: group,
+			base: group.position.clone(),
+			dir: new THREE.Vector3(0, 0, -1),
+			travel: size.z * 0.85
+		};
+	}
+
+	/** 后备箱绕顶部靠车头一侧的铰链旋转打开 */
+	function setupTrunk(map, meta) {
+		var def = meta.parts.trunk;
+		if (!def) {
+			return;
+		}
+		var meshes = collectMeshes(map, def.meshes);
+		if (!meshes.length) {
+			return;
+		}
+		var box = boundsOf(meshes);
+		var center = box.getCenter(new THREE.Vector3());
+		var pivot = new THREE.Group();
+		pivot.position.set(center.x, box.max.y, box.max.z);
+		modelRoot.add(pivot);
+		modelRoot.updateMatrixWorld(true);
+		for (var i = 0; i < meshes.length; i++) {
+			pivot.attach(meshes[i]);
+		}
+		rig.trunk = { pivot: pivot };
+	}
+
+	/** 车灯：克隆材质后按状态设置自发光，避免影响共用材质的其他部件 */
+	function setupLights(map, meta) {
+		if (!meta.pick) {
+			return;
+		}
+		Object.keys(meta.pick).forEach(function (key) {
+			if (!LIGHT_COLORS[key]) {
+				return;
+			}
+			var meshes = collectMeshes(map, meta.pick[key]);
+			for (var i = 0; i < meshes.length; i++) {
+				var mesh = meshes[i];
+				if (!mesh.material) {
+					continue;
+				}
+				if (Array.isArray(mesh.material)) {
+					mesh.material = mesh.material.map(function (m) { return m.clone(); });
+				} else {
+					mesh.material = mesh.material.clone();
+				}
+			}
+			rig.lights[key] = meshes;
+		});
+	}
+
+	function setLight(key, on) {
+		if (!rig || !rig.lights[key]) {
+			return;
+		}
+		var config = LIGHT_COLORS[key];
+		var meshes = rig.lights[key];
+		for (var i = 0; i < meshes.length; i++) {
+			var materials = Array.isArray(meshes[i].material) ? meshes[i].material : [meshes[i].material];
+			for (var j = 0; j < materials.length; j++) {
+				var material = materials[j];
+				if (!material || !material.emissive) {
+					continue;
+				}
+				if (on) {
+					material.emissive.setHex(config.color);
+					material.emissiveIntensity = config.intensity;
+				} else {
+					material.emissive.setHex(0x000000);
+					material.emissiveIntensity = 0;
+				}
+			}
+		}
+	}
+
+	function applyStaticLights() {
+		setLight('head', lightState.head);
+		setLight('led', lightState.led);
+		setLight('tail', lightState.tail);
+		setLight('brake', lightState.brake);
+		setLight('reverse', lightState.reverse);
+	}
+
+	/** 按 d3car 元数据建立车门/车窗/天窗/后备箱/车灯的可动骨架 */
+	function setupCarRig(gltf) {
+		var parser = gltf.parser;
+		var meta = parser && parser.json && parser.json.asset && parser.json.asset.extras
+				? parser.json.asset.extras.d3car : null;
+		if (!meta || !meta.parts) {
+			return;
+		}
+		scene.updateMatrixWorld(true);
+		var map = buildPrimitiveMap(gltf);
+		var ranges = primitiveRanges(gltf);
+		rig = { doors: {}, windows: {}, sunroof: null, trunk: null, lights: {} };
+		setupDoor('fl',
+				collectMeshes(map, meta.parts.doorFL ? meta.parts.doorFL.meshes : []),
+				collectMeshes(map, meta.parts.winFL ? meta.parts.winFL.meshes : []), true);
+		setupDoor('fr',
+				collectMeshes(map, meta.parts.doorFR ? meta.parts.doorFR.meshes : []),
+				collectMeshes(map, meta.parts.winFR ? meta.parts.winFR.meshes : []), true);
+		// 该车模元数据中后门索引存在错乱，改按 Door_RL / Door_RR 的 primitive 区间拆分：
+		// 第一个 primitive 是玻璃，其余是门体
+		var rl = ranges['Door_RL'];
+		if (rl && rl.count > 1) {
+			setupDoor('rl', collectRange(map, rl.offset + 1, rl.count - 1),
+					collectRange(map, rl.offset, 1), false);
+		}
+		var rr = ranges['Door_RR'];
+		if (rr && rr.count > 1) {
+			setupDoor('rr', collectRange(map, rr.offset + 1, rr.count - 1),
+					collectRange(map, rr.offset, 1), false);
+		}
+		setupSunroof(map, meta);
+		setupTrunk(map, meta);
+		setupLights(map, meta);
+		applyStaticLights();
+	}
+
+	function updateCarRig(dt, now) {
+		if (!rig) {
+			return;
+		}
+		var k = Math.min(1, dt * 5);
+		var moving = false;
+		var keys = ['fl', 'fr', 'rl', 'rr'];
+		for (var n = 0; n < keys.length; n++) {
+			var name = keys[n];
+			if (rig.windows[name]) {
+				var winDiff = animTarget.win[name] - anim.win[name];
+				if (Math.abs(winDiff) < 0.01) {
+					anim.win[name] = animTarget.win[name];
+				} else {
+					anim.win[name] += winDiff * k;
+					moving = true;
+				}
+				rig.windows[name].group.position.copy(rig.windows[name].base)
+						.addScaledVector(rig.windows[name].dir,
+								rig.windows[name].travel * anim.win[name] / 100);
+			}
+			if (rig.doors[name]) {
+				var doorDiff = animTarget.door[name] - anim.door[name];
+				if (Math.abs(doorDiff) < 0.001) {
+					anim.door[name] = animTarget.door[name];
+				} else {
+					anim.door[name] += doorDiff * k;
+					moving = true;
+				}
+				rig.doors[name].pivot.rotation.y = THREE.MathUtils.degToRad(DOOR_OPEN_ANGLE)
+						* rig.doors[name].sign * anim.door[name];
+			}
+		}
+		if (rig.sunroof) {
+			var sunDiff = animTarget.sunroof - anim.sunroof;
+			if (Math.abs(sunDiff) < 0.01) {
+				anim.sunroof = animTarget.sunroof;
+			} else {
+				anim.sunroof += sunDiff * k;
+				moving = true;
+			}
+			rig.sunroof.group.position.copy(rig.sunroof.base)
+					.addScaledVector(rig.sunroof.dir, rig.sunroof.travel * anim.sunroof / 100);
+		}
+		if (rig.trunk) {
+			var trunkDiff = animTarget.trunk - anim.trunk;
+			if (Math.abs(trunkDiff) < 0.001) {
+				anim.trunk = animTarget.trunk;
+			} else {
+				anim.trunk += trunkDiff * k;
+				moving = true;
+			}
+			rig.trunk.pivot.rotation.x = THREE.MathUtils.degToRad(55) * anim.trunk;
+		}
+		// 转向灯按 400ms 节奏闪烁，仅在明暗切换时重绘
+		var blinking = lightState.turnL || lightState.turnR;
+		var blink = blinking && Math.floor(now / 400) % 2 === 0;
+		if (blink !== lastBlink) {
+			lastBlink = blink;
+			setLight('turnL', lightState.turnL && blink);
+			setLight('turnR', lightState.turnR && blink);
+			moving = true;
+		}
+		if (moving) {
+			dirty = true;
+		}
+		return moving;
+	}
+
+	/** 原生端推送车辆状态：车窗/车门/后备箱/天窗/车灯 */
+	function applyCarState(state) {
+		if (!state) {
+			return;
+		}
+		var changed = false;
+		var keys = ['fl', 'fr', 'rl', 'rr'];
+		if (state.windows) {
+			for (var i = 0; i < keys.length; i++) {
+				var winValue = state.windows[keys[i]];
+				if (typeof winValue === 'number') {
+					var clampedWin = Math.max(0, Math.min(100, winValue));
+					if (animTarget.win[keys[i]] !== clampedWin) {
+						animTarget.win[keys[i]] = clampedWin;
+						changed = true;
+					}
+				}
+			}
+		}
+		if (state.doors) {
+			for (var j = 0; j < keys.length; j++) {
+				var doorValue = state.doors[keys[j]];
+				if (doorValue !== undefined) {
+					var clampedDoor = doorValue ? 1 : 0;
+					if (animTarget.door[keys[j]] !== clampedDoor) {
+						animTarget.door[keys[j]] = clampedDoor;
+						changed = true;
+					}
+				}
+			}
+		}
+		if (typeof state.sunroof === 'number') {
+			var sunroofValue = Math.max(0, Math.min(100, state.sunroof));
+			if (animTarget.sunroof !== sunroofValue) {
+				animTarget.sunroof = sunroofValue;
+				changed = true;
+			}
+		}
+		if (state.trunk !== undefined) {
+			var trunkValue = state.trunk ? 1 : 0;
+			if (animTarget.trunk !== trunkValue) {
+				animTarget.trunk = trunkValue;
+				changed = true;
+			}
+		}
+		if (state.lights) {
+			var lightKeys = ['head', 'led', 'tail', 'brake', 'reverse', 'turnL', 'turnR'];
+			for (var n = 0; n < lightKeys.length; n++) {
+				var lightValue = state.lights[lightKeys[n]];
+				if (lightValue !== undefined && lightState[lightKeys[n]] !== !!lightValue) {
+					lightState[lightKeys[n]] = !!lightValue;
+					changed = true;
+				}
+			}
+			if (changed) {
+				applyStaticLights();
+			}
+		}
+		// 轮询会周期性推送相同状态，只有状态真正变化时才重绘
+		if (changed) {
+			dirty = true;
+			ensureLoop();
+		}
+	}
+
+	function fitCamera(size) {
+		var vFov = camera.fov * Math.PI / 180;
+		var hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+		// 车长约占水平视野 85%、车高约占垂直视野 80%，取两者中更远的距离
+		var halfLength = Math.max(size.x, size.z) / 2;
+		var halfHeight = size.y / 2;
+		var distH = halfLength / Math.tan(hFov * 0.425);
+		var distV = halfHeight / Math.tan(vFov * 0.40);
+		var distance = Math.max(distH, distV) * 1.05;
+		var radius = 0.5 * Math.sqrt(size.x * size.x + size.y * size.y + size.z * size.z);
+		modelRadius = radius;
+		camera.near = Math.max(radius / 100, 0.01);
+		camera.far = radius * 20;
+		// 车头朝 +Z，初始视角取右前方 3/4 位置
+		camera.position.set(distance * 0.62, distance * 0.30, distance * 0.72);
+		camera.updateProjectionMatrix();
+		controls.target.set(0, 0, 0);
+		controls.minDistance = radius * 0.7;
+		controls.maxDistance = radius * 2.2;
+		controls.update();
+	}
+
+	/**
+	 * 读取二进制资源。
+	 * three r147 的 FileLoader 使用 Fetch API，而 WebView 不支持 file:// 协议的 fetch，
+	 * 这里改用 XMLHttpRequest 读取本地 assets 中的 glb（依赖 WebSettings 放开 file 访问）。
+	 */
+	function loadArrayBuffer(url, onLoad, onError) {
+		var xhr = new XMLHttpRequest();
+		xhr.open('GET', url, true);
+		xhr.responseType = 'arraybuffer';
+		xhr.onload = function () {
+			// file 协议下 status 可能为 0
+			if (xhr.status === 200 || xhr.status === 0) {
+				if (xhr.response && xhr.response.byteLength > 0) {
+					onLoad(xhr.response);
+				} else {
+					onError(new Error('模型文件为空'));
+				}
+			} else {
+				onError(new Error('HTTP ' + xhr.status));
+			}
+		};
+		xhr.onerror = function () {
+			onError(new Error('模型文件读取失败'));
+		};
+		xhr.send();
+	}
+
+	function loadModel() {
+		var loader = new THREE.GLTFLoader();
+		// 该车模使用 EXT_meshopt_compression 压缩，必须挂载解码器
+		if (window.MeshoptDecoder) {
+			loader.setMeshoptDecoder(MeshoptDecoder);
+		}
+		loadArrayBuffer(MODEL_URL, function (buffer) {
+			loader.parse(buffer, 'model/', function (gltf) {
+				var root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+				if (!root) {
+					notify('onError', '模型内容为空');
+					return;
+				}
+				root.traverse(function (obj) {
+					if (!obj.isMesh || !obj.material) {
+						return;
+					}
+					if (Array.isArray(obj.material)) {
+						for (var i = 0; i < obj.material.length; i++) {
+							fixMaterial(obj.material[i]);
+						}
+					} else {
+						fixMaterial(obj.material);
+					}
+				});
+				var box = new THREE.Box3().setFromObject(root);
+				var size = box.getSize(new THREE.Vector3());
+				var center = box.getCenter(new THREE.Vector3());
+				// 车模居中到原点，方便相机取景与旋转
+				root.position.sub(center);
+				modelRoot = new THREE.Group();
+				modelRoot.add(root);
+				scene.add(modelRoot);
+				setupCarRig(gltf);
+				addGroundShadow(size);
+				modelSize = size;
+				fitCamera(size);
+				dirty = true;
+				ensureLoop();
+				notify('onReady');
+				// WebView 显示瞬间视口尺寸可能还在变化，稍后按真实视口重新取景一次
+				setTimeout(function () {
+					if (modelRoot && modelSize) {
+						resize();
+					}
+				}, 300);
+			}, function (error) {
+				var message = error && error.message ? error.message : String(error);
+				notify('onError', message);
+			});
+		}, function (error) {
+			var message = error && error.message ? error.message : String(error);
+			notify('onError', message);
+		});
+	}
+
+	function resize() {
+		var width = canvas.clientWidth || window.innerWidth;
+		var height = canvas.clientHeight || window.innerHeight;
+		if (!renderer || width <= 0 || height <= 0) {
+			return;
+		}
+		renderer.setSize(width, height, false);
+		camera.aspect = width / height;
+		camera.updateProjectionMatrix();
+		// 页面初次显示时视口尺寸才确定，模型已加载后按新比例重新取景
+		if (modelRoot && modelSize) {
+			fitCamera(modelSize);
+		}
+		dirty = true;
+		ensureLoop();
+	}
+
+	function animate(now) {
+		rafId = 0;
+		if (!active) {
+			return;
+		}
+		if (typeof now !== 'number') {
+			now = performance.now();
+		}
+		controlsChanged = false;
+		var dt = lastFrameTime ? Math.min(0.05, (now - lastFrameTime) / 1000) : 0.016;
+		lastFrameTime = now;
+		var moving = updateCarRig(dt, now);
+		if (controls) {
+			controls.update();
+		}
+		if (dirty && renderer && scene && camera) {
+			renderer.render(scene, camera);
+			dirty = false;
+		}
+		// 只有仍在动（车门/车窗缓动、相机阻尼、转向灯闪烁）时才继续请求下一帧，
+		// 完全静止时不跑 rAF，避免 WebView 持续产生合成帧
+		if (moving || controlsChanged || lightState.turnL || lightState.turnR) {
+			ensureLoop();
+		}
+	}
+
+	function ensureLoop() {
+		if (active && !rafId) {
+			rafId = requestAnimationFrame(animate);
+		}
+	}
+
+	function startLoop() {
+		active = true;
+		lastFrameTime = 0;
+		dirty = true;
+		ensureLoop();
+	}
+
+	function stopLoop() {
+		active = false;
+		if (rafId) {
+			cancelAnimationFrame(rafId);
+			rafId = 0;
+		}
+	}
+
+	// 原生端通过 window.CarModel.setActive(bool) 控制渲染循环，隐藏时停帧省电；
+	// setState(json) 推送车辆状态，驱动车门/车窗/灯光联动
+	window.CarModel = {
+		setActive: function (value) {
+			if (value) {
+				startLoop();
+			} else {
+				stopLoop();
+			}
+		},
+		setState: function (state) {
+			applyCarState(state);
+		}
+	};
+
+	function init() {
+		renderer = new THREE.WebGLRenderer({
+			canvas: canvas,
+			antialias: true,
+			alpha: true,
+			powerPreference: 'high-performance'
+		});
+		renderer.setClearColor(0x000000, 0);
+		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+		renderer.outputEncoding = THREE.sRGBEncoding;
+		renderer.toneMapping = THREE.ACESFilmicToneMapping;
+		renderer.toneMappingExposure = 1.05;
+
+		scene = new THREE.Scene();
+		camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
+
+		envMap = createEnvMap();
+
+		scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4450, 1.0));
+		var keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
+		keyLight.position.set(5, 8, 6);
+		scene.add(keyLight);
+		var fillLight = new THREE.DirectionalLight(0xdfe8ff, 0.6);
+		fillLight.position.set(-6, 5, -4);
+		scene.add(fillLight);
+		var rimLight = new THREE.DirectionalLight(0xffffff, 0.8);
+		rimLight.position.set(0, 4, -8);
+		scene.add(rimLight);
+
+		controls = new THREE.OrbitControls(camera, canvas);
+		controls.enablePan = false;
+		controls.enableDamping = true;
+		controls.dampingFactor = 0.08;
+		controls.rotateSpeed = 0.6;
+		controls.zoomSpeed = 0.6;
+		controls.minPolarAngle = Math.PI * 0.30;
+		controls.maxPolarAngle = Math.PI * 0.50;
+		// 关闭自动旋转：只在拖动、状态变化时重绘，空闲时不产生 GPU 合成开销
+		controls.autoRotate = false;
+		controls.addEventListener('change', function () {
+			dirty = true;
+			controlsChanged = true;
+			ensureLoop();
+		});
+		// 静止时没有 rAF，按下开始拖动时先唤醒渲染循环
+		controls.addEventListener('start', ensureLoop);
+
+		resize();
+		window.addEventListener('resize', resize);
+		loadModel();
+		// 默认不渲染，由原生端在车模可见时通过 setActive(true) 启动
+	}
+
+	try {
+		init();
+	} catch (e) {
+		notify('onError', e && e.message ? e.message : String(e));
+	}
+})();
+</script>
+</body>
+</html>
