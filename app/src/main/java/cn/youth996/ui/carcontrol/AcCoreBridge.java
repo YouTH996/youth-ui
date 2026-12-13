@@ -351,6 +351,47 @@ public final class AcCoreBridge {
     }
 
     /**
+     * 启动摄像头取流（转向小窗直连影像）
+     *
+     * 由 accore 以 shell 身份打开 AVMCamera，并把画面输出到桌面
+     * 通过 {@code CameraSurfaceProvider} 暴露的 Surface 上。
+     */
+    public void startCamera(Context context, final int width, final int height,
+                            final SimpleCommandCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            try {
+                ensureStartedSync(appContext);
+                response = requestWithRetry("CAMERA_START " + width + " " + height);
+            } catch (Exception e) {
+                Log.e(TAG, "启动摄像头失败: " + e.getMessage());
+            }
+            final String result = response;
+            final boolean success = result != null && result.startsWith("OK");
+            main.post(() -> callback.onResult(success, success ? result : describeError(result)));
+        });
+    }
+
+    /** 停止摄像头取流 */
+    public void stopCamera(Context context, final SimpleCommandCallback callback) {
+        final Context appContext = context.getApplicationContext();
+        io.execute(() -> {
+            String response = null;
+            try {
+                response = requestWithRetry("CAMERA_STOP");
+            } catch (Exception e) {
+                Log.e(TAG, "停止摄像头失败: " + e.getMessage());
+            }
+            final String result = response;
+            final boolean success = result != null && result.startsWith("OK");
+            if (callback != null) {
+                main.post(() -> callback.onResult(success, describeError(result)));
+            }
+        });
+    }
+
+    /**
      * 读取任意 BYD 特性值（GETF），失败时 value 为 -1。
      * 用于车窗、天窗、遮阳帘、座椅等未封装成固定指令的车辆状态。
      */

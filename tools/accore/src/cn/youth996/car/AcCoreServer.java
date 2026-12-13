@@ -175,6 +175,7 @@ public final class AcCoreServer {
         } catch (Throwable e) {
             Log.e(TAG, "获取系统 Context 失败: " + e);
         }
+        CameraCore.init(context);
         initDevice(context);
         initManager(context);
         initVehicleDevices(context);
@@ -502,6 +503,25 @@ public final class AcCoreServer {
             } catch (NumberFormatException e) {
                 return "ERR VALUE";
             }
+        }
+        if (command.toUpperCase().startsWith("CAMERA_START")) {
+            String[] parts = command.split("\\s+");
+            int width = 1280;
+            int height = 720;
+            if (parts.length >= 3) {
+                try {
+                    width = Integer.parseInt(parts[1]);
+                    height = Integer.parseInt(parts[2]);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            return CameraCore.start(width, height);
+        }
+        if ("CAMERA_STOP".equalsIgnoreCase(command)) {
+            return CameraCore.stop();
+        }
+        if ("CAMERA_STATE".equalsIgnoreCase(command)) {
+            return "OK CAMERA_STATE running=" + (CameraCore.isRunning() ? 1 : 0);
         }
         if (command.toUpperCase().startsWith("SET ")) {
             String[] parts = command.split("\\s+");

@@ -160,6 +160,13 @@
                 android:value="global status bar and navigation bar overlay" />
         </service>
 
+        <!-- 转向小窗：向 accore（shell 进程）提供摄像头渲染 Surface -->
+        <provider
+            android:name="cn.youth996.ui.core.CameraSurfaceProvider"
+            android:authorities="cn.youth996.ui.camera"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+
         <receiver
             android:name="cn.youth996.ui.receiver.BootReceiver"
             android:enabled="true"

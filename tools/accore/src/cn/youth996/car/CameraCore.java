@@ -1,0 +1,299 @@
+package cn.youth996.car;
+
+import android.content.Context;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Surface;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+
+/**
+ * 摄像头取流核心
+ *
+ * 比亚迪的 AVMCamera（bmmcamera.jar）只有 system_app/platform_app 能访问，
+ * bmmcameraserver 的 SELinux 策略会拒绝普通应用与 shell 之外的所有进程。
+ * shell（uid 2000）启动的 accore 进程可以正常 open/startPreview，因此取流放在这里：
+ *
+ *   1. 桌面进程通过 ContentProvider（cn.youth996.ui.camera）提供自己的
+ *      SurfaceTexture Surface，Binder 对象跨进程天然可用；
+ *   2. 本进程把该 Surface 交给 AVMCamera，摄像头画面零拷贝直出到桌面的纹理；
+ *   3. 关闭时停止预览并释放摄像头，避免占用原厂倒车影像。
+ *
+ * 协议：
+ *   CAMERA_START <w> <h>   -> OK CAMERA_START w=<w> h=<h> 或 ERR CAMERA_*
+ *   CAMERA_STOP            -> OK CAMERA_STOP
+ *   CAMERA_STATE           -> OK CAMERA_STATE running=0|1
+ */
+final class CameraCore {
+
+    private static final String TAG = "AcCoreCamera";
+
+    /** 桌面侧提供 Surface 的 ContentProvider */
+    private static final String AUTHORITY = "cn.youth996.ui.camera";
+    private static final String JAR_PATH = "/system/framework/bmmcamera.jar";
+
+    /** 本车实际可用的摄像头 id：1=byd_apa 合成全景流，0=另一路（调试可切换） */
+    private static int cameraId = 1;
+
+    static void setCameraId(int id) {
+        cameraId = id;
+    }
+
+    /** 无操作超过该时长后主动释放摄像头，避免桌面进程异常退出后一直占用 */
+    private static final long IDLE_TIMEOUT_MS = 60_000L;
+
+    private static final Object LOCK = new Object();
+
+    private static Context appContext;
+    private static Class<?> cameraClass;
+    private static Object camera;
+    private static Surface surface;
+    private static long lastActiveAt;
+    private static boolean watchdogStarted;
+
+    private CameraCore() {
+    }
+
+    static void init(Context context) {
+        appContext = context;
+    }
+
+    static boolean isRunning() {
+        return camera != null;
+    }
+
+    static String start(int width, int height) {
+        synchronized (LOCK) {
+            try {
+                stopLocked();
+                Surface target = requestSurface();
+                if (target == null) {
+                    return "ERR CAMERA_NO_SURFACE";
+                }
+                Object instance = openCamera();
+                if (instance == null) {
+                    target.release();
+                    return "ERR CAMERA_OPEN";
+                }
+                Method add = cameraClass.getMethod("addPreviewSurface", Surface.class, int.class);
+                Object added = add.invoke(instance, target, 0);
+                if (!(added instanceof Boolean) || !((Boolean) added)) {
+                    // 设置画面失败：部分版本需要 setPreviewSurface
+                    Method set = cameraClass.getMethod("setPreviewSurface", Surface.class, int.class);
+                    set.invoke(instance, target, 0);
+                }
+                Method startPreview = cameraClass.getMethod("startPreview");
+                Object started = startPreview.invoke(instance);
+                if (!(started instanceof Boolean) || !((Boolean) started)) {
+                    closeQuietly(instance);
+                    target.release();
+                    return "ERR CAMERA_START";
+                }
+                camera = instance;
+                surface = target;
+                lastActiveAt = SystemClock.elapsedRealtime();
+                startWatchdog();
+                Log.i(TAG, "摄像头已启动 " + width + "x" + height);
+                return "OK CAMERA_START w=" + width + " h=" + height;
+            } catch (Throwable e) {
+                Log.e(TAG, "启动摄像头失败: " + e, e);
+                stopLocked();
+                return "ERR CAMERA_EXCEPTION " + e;
+            }
+        }
+    }
+
+    static String stop() {
+        synchronized (LOCK) {
+            stopLocked();
+            return "OK CAMERA_STOP";
+        }
+    }
+
+    private static void stopLocked() {
+        if (camera != null) {
+            try {
+                Method stopPreview = cameraClass.getMethod("stopPreview");
+                stopPreview.invoke(camera);
+            } catch (Throwable ignored) {
+            }
+            closeQuietly(camera);
+            camera = null;
+            Log.i(TAG, "摄像头已释放");
+        }
+        if (surface != null) {
+            try {
+                surface.release();
+            } catch (Throwable ignored) {
+            }
+            surface = null;
+        }
+    }
+
+    private static void closeQuietly(Object instance) {
+        try {
+            Method close = instance.getClass().getMethod("close");
+            close.invoke(instance);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 以 shell 身份调用桌面 ContentProvider
+     *
+     * app_process 里的系统 Context 包名是 "android"（uid 1000），
+     * 直接用 ContentResolver.call 会被 AMS 拒绝；为 shell 伪造应用 Context
+     * 又会被判定为“找不到调用者进程”。这里改用 AMS 专门给外部进程准备的
+     * getContentProviderExternal（content 命令行工具同款路径）。
+     */
+    private static Object callProvider(String method) throws Exception {
+        Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+        Method getService = serviceManager.getMethod("getService", String.class);
+        Object binder = getService.invoke(null, "activity");
+        Class<?> activityManager = Class.forName("android.app.IActivityManager");
+        Object manager = Class.forName("android.app.IActivityManager$Stub")
+                .getMethod("asInterface", Class.forName("android.os.IBinder"))
+                .invoke(null, binder);
+        Object holder;
+        try {
+            holder = activityManager.getMethod("getContentProviderExternal",
+                            String.class, int.class, Class.forName("android.os.IBinder"), String.class)
+                    .invoke(manager, AUTHORITY, 0, new android.os.Binder(), "com.android.shell");
+        } catch (NoSuchMethodException e) {
+            holder = activityManager.getMethod("getContentProviderExternal",
+                            String.class, int.class, Class.forName("android.os.IBinder"))
+                    .invoke(manager, AUTHORITY, 0, new android.os.Binder());
+        }
+        if (holder == null) {
+            return null;
+        }
+        Object provider = holder.getClass().getField("provider").get(holder);
+        if (provider == null) {
+            return null;
+        }
+        Class<?> providerInterface = Class.forName("android.content.IContentProvider");
+        for (Method candidate : providerInterface.getMethods()) {
+            if (!"call".equals(candidate.getName())) {
+                continue;
+            }
+            Class<?>[] types = candidate.getParameterTypes();
+            try {
+                // Android 10: call(callingPkg, authority, method, arg, extras)
+                // Android 11+: call(callingPkg, attributionTag, authority, method, arg, extras)
+                if (types.length == 6) {
+                    return candidate.invoke(provider, "com.android.shell", null,
+                            AUTHORITY, method, null, null);
+                }
+                if (types.length == 5) {
+                    return candidate.invoke(provider, "com.android.shell",
+                            AUTHORITY, method, null, null);
+                }
+                if (types.length == 4) {
+                    return candidate.invoke(provider, "com.android.shell", method, null, null);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 从桌面进程的 ContentProvider 取回渲染用 Surface */
+    private static Surface requestSurface() {
+        if (appContext == null) {
+            return null;
+        }
+        try {
+            Object result = callProvider("surface");
+            if (!(result instanceof Bundle)) {
+                Log.w(TAG, "桌面未返回 Surface（provider 结果: " + result + "）");
+                return null;
+            }
+            Surface surface = (Surface) ((Bundle) result).getParcelable("surface");
+            if (surface == null) {
+                Log.w(TAG, "桌面返回的 Surface 为空");
+            }
+            return surface;
+        } catch (Throwable e) {
+            Log.w(TAG, "获取桌面 Surface 失败: " + e);
+            return null;
+        }
+    }
+
+    /** 桌面窗口是否还在显示；进程退出或窗口关闭时返回 false */
+    private static boolean appActive() {
+        if (appContext == null) {
+            return false;
+        }
+        try {
+            Object result = callProvider("active");
+            return result instanceof Bundle && ((Bundle) result).getBoolean("active", false);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private static Object openCamera() throws Exception {
+        ClassLoader loader = CameraCore.class.getClassLoader();
+        if (cameraClass == null) {
+            try {
+                cameraClass = Class.forName("android.hardware.AVMCamera", true, loader);
+            } catch (Throwable e) {
+                Method addDexPath = Class.forName("dalvik.system.BaseDexClassLoader")
+                        .getMethod("addDexPath", String.class);
+                addDexPath.invoke(loader, JAR_PATH);
+                cameraClass = Class.forName("android.hardware.AVMCamera", true, loader);
+            }
+        }
+        // 静态 open(int) 依赖 BmmCameraInfo 读取 vehicle.config.cam_sort，
+        // shell 读取该属性会被 SELinux 拒绝，只能用私有构造 + 私有 open()
+        Constructor<?> ctor = cameraClass.getDeclaredConstructor(int.class);
+        ctor.setAccessible(true);
+        Object instance = ctor.newInstance(cameraId);
+        Method open = cameraClass.getDeclaredMethod("open");
+        open.setAccessible(true);
+        Object opened = open.invoke(instance);
+        if (opened instanceof Boolean && !((Boolean) opened)) {
+            return null;
+        }
+        return instance;
+    }
+
+    /** 保护性看门狗：桌面异常退出时无人发送 CAMERA_STOP，这里兜底释放 */
+    private static void startWatchdog() {
+        if (watchdogStarted) {
+            return;
+        }
+        watchdogStarted = true;
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (true) {
+                    try {
+                        Thread.sleep(15_000L);
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                    synchronized (LOCK) {
+                        if (camera == null) {
+                            continue;
+                        }
+                        if (SystemClock.elapsedRealtime() - lastActiveAt < IDLE_TIMEOUT_MS) {
+                            continue;
+                        }
+                        if (appActive()) {
+                            lastActiveAt = SystemClock.elapsedRealtime();
+                            continue;
+                        }
+                        Log.w(TAG, "桌面窗口已关闭，兜底释放摄像头");
+                        stopLocked();
+                    }
+                }
+            }
+        }, "ac-camera-watchdog");
+        thread.setDaemon(true);
+        thread.start();
+    }
+}
+

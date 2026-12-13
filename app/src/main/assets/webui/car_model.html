@@ -1021,8 +1021,10 @@
 		camera.position.set(distance * 0.62, distance * 0.30, distance * 0.72);
 		camera.updateProjectionMatrix();
 		controls.target.set(0, 0, 0);
-		controls.minDistance = radius * 0.7;
-		controls.maxDistance = radius * 2.2;
+		// 缩放范围以取景距离为基准：原先按包围球半径设置上限，而半径 2.2 倍
+		// 仍比取景距离近，OrbitControls 会把相机夹到这个更近的位置，车模默认被放大
+		controls.minDistance = distance * 0.35;
+		controls.maxDistance = distance * 1.8;
 		controls.update();
 	}
 

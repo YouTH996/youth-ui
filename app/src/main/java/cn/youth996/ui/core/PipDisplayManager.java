@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.display.DisplayManager;
@@ -73,6 +74,40 @@ public final class PipDisplayManager {
         void onBoundsChanged(String packageName, int x, int y, int width, int height);
     }
 
+    /**
+     * 画面裁切参数
+     *
+     * 虚拟屏仍按应用完整界面尺寸创建，保证应用内部排版不变；
+     * 卡片只显示画面中的一块区域（例如原厂 360 全景界面里的侧视摄像头画面）。
+     * 裁切比例取值 0~1，相对于虚拟屏画面。
+     */
+    public static final class CropSpec {
+        public final int displayWidth;
+        public final int displayHeight;
+        public final float left;
+        public final float top;
+        public final float right;
+        public final float bottom;
+
+        public CropSpec(int displayWidth, int displayHeight,
+                        float left, float top, float right, float bottom) {
+            this.displayWidth = Math.max(1, displayWidth);
+            this.displayHeight = Math.max(1, displayHeight);
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+        }
+
+        float cropWidth() {
+            return Math.max(0.01f, right - left);
+        }
+
+        float cropHeight() {
+            return Math.max(0.01f, bottom - top);
+        }
+    }
+
     /** 虚拟屏标志：注册为 presentation 屏即可承载应用窗口 */
     private static final int VIRTUAL_DISPLAY_FLAGS = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION;
 
@@ -108,6 +143,8 @@ public final class PipDisplayManager {
     private BoundsChangeListener boundsChangeListener;
     /** 下一个打开的窗口是否放到系统悬浮层（高于高德地图等应用悬浮窗） */
     private boolean nextShowInOverlay;
+    /** 下一次打开的窗口只显示画面中的指定区域（为 null 表示显示完整画面） */
+    private CropSpec nextCrop;
 
     private PipDisplayManager() {
     }
@@ -307,6 +344,24 @@ public final class PipDisplayManager {
         }
     }
 
+    /**
+     * 在系统悬浮层打开窗口，并且只显示画面中的指定区域
+     *
+     * 虚拟屏仍按 {@link CropSpec} 里的完整界面尺寸创建，应用内部排版保持不变；
+     * 卡片按裁切区域的比例显示，相当于把窗口裁剪到画面的一部分。
+     */
+    public boolean showInOverlay(Activity activity, String packageName, String componentName,
+                                 int x, int y, int width, int height, int displayDpi,
+                                 CropSpec crop) {
+        nextCrop = crop;
+        try {
+            return showInOverlay(activity, packageName, componentName, x, y, width, height,
+                    displayDpi);
+        } finally {
+            nextCrop = null;
+        }
+    }
+
     private boolean showInternal(Activity activity, String packageName, String componentName,
                                  int x, int y, int width, int height, int displayDpi) {
         if (activity == null || packageName == null || packageName.isEmpty()) {
@@ -320,6 +375,9 @@ public final class PipDisplayManager {
         boolean explicitBounds = width > 0 && height > 0;
 
         Session existing = sessions.get(packageName);
+        if (existing != null && nextCrop != null) {
+            existing.crop = nextCrop;
+        }
         if (existing != null && existing.card != null) {
             if (explicitBounds) {
                 applyExplicitBounds(existing, x, y, width, height, displayDpi);
@@ -347,6 +405,7 @@ public final class PipDisplayManager {
         if (session == null) {
             session = new Session(packageName, launchComponent);
             session.useOverlay = nextShowInOverlay;
+            session.crop = nextCrop;
             sessions.put(packageName, session);
         } else if (nextShowInOverlay) {
             session.useOverlay = true;
@@ -378,6 +437,13 @@ public final class PipDisplayManager {
         boolean sizeChanged = session.width != width || session.height != height;
         session.width = width;
         session.height = height;
+        // 裁切显示时虚拟屏仍按完整界面尺寸创建，卡片只占裁切区域
+        int renderWidth = session.crop != null ? session.crop.displayWidth : width;
+        int renderHeight = session.crop != null ? session.crop.displayHeight : height;
+        sizeChanged = sizeChanged || session.renderWidth != renderWidth
+                || session.renderHeight != renderHeight;
+        session.renderWidth = renderWidth;
+        session.renderHeight = renderHeight;
         session.x = x;
         session.y = y;
         if (displayDpi > 0) {
@@ -514,8 +580,9 @@ public final class PipDisplayManager {
         int height = (int) (width * 0.62f);
         session.width = width;
         session.height = height;
+        session.renderWidth = width;
+        session.renderHeight = height;
         session.dpi = metrics.densityDpi;
-
         int step = dp(28);
         int index = sessions.size();
         session.x = Math.max(0, metrics.widthPixels - width - dp(24) - (index % 3) * step);
@@ -526,7 +593,7 @@ public final class PipDisplayManager {
         try {
             DisplayManager displayManager =
                     (DisplayManager) host.getSystemService(Context.DISPLAY_SERVICE);
-            int width = Math.max(1, session.width);
+            int width = Math.max(1, session.renderWidth);
             int height = contentHeight(session);
             VirtualDisplay display = displayManager.createVirtualDisplay(
                     "youth_pip_" + session.packageName,
@@ -602,6 +669,10 @@ public final class PipDisplayManager {
             forwardTouch(session, event);
             return true;
         });
+        // 卡片尺寸确定后按裁切参数缩放画面，只露出需要的区域
+        textureView.addOnLayoutChangeListener(
+                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom)
+                        -> applyCropTransform(session));
         textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override
             public void onSurfaceTextureAvailable(SurfaceTexture surfaceTexture, int width, int height) {
@@ -611,7 +682,7 @@ public final class PipDisplayManager {
             @Override
             public void onSurfaceTextureSizeChanged(SurfaceTexture surfaceTexture, int width, int height) {
                 surfaceTexture.setDefaultBufferSize(
-                        Math.max(1, session.width), contentHeight(session));
+                        Math.max(1, session.renderWidth), contentHeight(session));
             }
 
             @Override
@@ -637,16 +708,48 @@ public final class PipDisplayManager {
         }
         try {
             surfaceTexture.setDefaultBufferSize(
-                    Math.max(1, session.width), contentHeight(session));
+                    Math.max(1, session.renderWidth), contentHeight(session));
             if (session.surface != null) {
                 session.display.setSurface(null);
                 session.surface.release();
             }
             session.surface = new Surface(surfaceTexture);
             session.display.setSurface(session.surface);
+            applyCropTransform(session);
         } catch (Exception e) {
             Log.e(TAG, "绑定虚拟屏画面失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 按裁切参数缩放 TextureView 画面
+     *
+     * 虚拟屏输出的是完整界面，这里把画面放大并平移，让卡片里只看到裁切区域。
+     */
+    private void applyCropTransform(Session session) {
+        TextureView view = session.textureView;
+        if (view == null) {
+            return;
+        }
+        CropSpec crop = session.crop;
+        if (crop == null || (crop.left <= 0.001f && crop.top <= 0.001f
+                && crop.right >= 0.999f && crop.bottom >= 0.999f)) {
+            view.setTransform(null);
+            return;
+        }
+        int viewWidth = view.getWidth();
+        int viewHeight = view.getHeight();
+        if (viewWidth <= 0 || viewHeight <= 0) {
+            return;
+        }
+        // TextureView 的画面铺满整个 View，缩放/平移都按 View 坐标计算
+        float scaleX = 1f / crop.cropWidth();
+        float scaleY = 1f / crop.cropHeight();
+        Matrix matrix = new Matrix();
+        matrix.setScale(scaleX, scaleY);
+        matrix.postTranslate(-crop.left * viewWidth * scaleX,
+                -crop.top * viewHeight * scaleY);
+        view.setTransform(matrix);
     }
 
     private void detachSurface(Session session) {
@@ -857,20 +960,19 @@ public final class PipDisplayManager {
     }
 
     /**
-     * 虚拟屏内容区高度 = 卡片高度
+     * 虚拟屏内容区高度
      *
-     * TextureView 铺满整张卡片，拖动把手悬浮在画面上方；虚拟屏按卡片高度创建，
-     * 应用画面才能完整填满卡片。
+     * 未裁切时等于卡片高度；裁切显示时是完整界面高度（可能大于卡片）。
      */
     private int contentHeight(Session session) {
-        return Math.max(1, session.height);
+        return Math.max(1, session.renderHeight);
     }
 
     /**
      * 窗口尺寸变化后同步虚拟屏分辨率与画面缓冲尺寸
      */
     private void resizeDisplay(Session session) {
-        int width = Math.max(1, session.width);
+        int width = Math.max(1, session.renderWidth);
         int height = contentHeight(session);
         try {
             SurfaceTexture surfaceTexture =
@@ -898,12 +1000,17 @@ public final class PipDisplayManager {
         float x = event.getX();
         float y = event.getY();
         View view = session.textureView;
-        int displayWidth = Math.max(1, session.width);
+        int displayWidth = Math.max(1, session.renderWidth);
         int displayHeight = contentHeight(session);
-        if (view != null && view.getWidth() > 0 && view.getHeight() > 0
-                && (view.getWidth() != displayWidth || view.getHeight() != displayHeight)) {
-            x *= (float) displayWidth / view.getWidth();
-            y *= (float) displayHeight / view.getHeight();
+        if (view != null && view.getWidth() > 0 && view.getHeight() > 0) {
+            // 裁切显示时卡片只是画面的一块，按裁切区域换算成虚拟屏坐标
+            CropSpec crop = session.crop;
+            float left = crop != null ? crop.left : 0f;
+            float top = crop != null ? crop.top : 0f;
+            float cropWidth = crop != null ? crop.cropWidth() : 1f;
+            float cropHeight = crop != null ? crop.cropHeight() : 1f;
+            x = (left + x / view.getWidth() * cropWidth) * displayWidth;
+            y = (top + y / view.getHeight() * cropHeight) * displayHeight;
         }
         PipTouchClient.get().send(session.displayId, action, x, y);
     }
@@ -1167,6 +1274,11 @@ public final class PipDisplayManager {
         int x;
         int y;
         int dpi;
+        /** 虚拟屏实际分辨率：裁切显示时是完整界面尺寸，可能与卡片不同 */
+        int renderWidth;
+        int renderHeight;
+        /** 画面裁切参数，为 null 表示卡片显示完整画面 */
+        CropSpec crop;
         int displayId = -1;
         VirtualDisplay display;
         Surface surface;
