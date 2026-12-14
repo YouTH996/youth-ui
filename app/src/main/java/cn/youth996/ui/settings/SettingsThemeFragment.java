@@ -6,8 +6,11 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
@@ -63,6 +66,21 @@ public class SettingsThemeFragment extends Fragment {
     private LinearLayout stepperWallpaperRotate;
     private SeekBar seekbarSurfaceAlpha;
     private TextView textSurfaceAlpha;
+    private ColorWheelView wheelGlobalBarColor;
+    private SeekBar seekbarGlobalBarValue;
+    private TextView textGlobalBarValue;
+    private LinearLayout rowGlobalBarQuickColors;
+    private View viewGlobalBarColorPreview;
+    private TextView textGlobalBarColor;
+    private TextView textGlobalBarAuto;
+
+    /** 取色拖动期间的广播合并 */
+    private final Handler colorNotifyHandler = new Handler(Looper.getMainLooper());
+    private final Runnable colorNotifyRunnable = () -> {
+        if (isAdded()) {
+            SurfaceAppearance.notifyChanged(requireContext());
+        }
+    };
     private Button btnSystemWallpapers;
     private Button btnGalleryWallpapers;
     private Button btnBingWallpaper;
@@ -138,17 +156,151 @@ public class SettingsThemeFragment extends Fragment {
         stepperWallpaperRotate = view.findViewById(R.id.stepper_wallpaper_rotate);
         seekbarSurfaceAlpha = view.findViewById(R.id.seekbar_surface_alpha);
         textSurfaceAlpha = view.findViewById(R.id.text_surface_alpha);
+        wheelGlobalBarColor = view.findViewById(R.id.wheel_global_bar_color);
+        seekbarGlobalBarValue = view.findViewById(R.id.seekbar_global_bar_value);
+        textGlobalBarValue = view.findViewById(R.id.text_global_bar_value);
+        rowGlobalBarQuickColors = view.findViewById(R.id.row_global_bar_quick_colors);
+        viewGlobalBarColorPreview = view.findViewById(R.id.view_global_bar_color_preview);
+        textGlobalBarColor = view.findViewById(R.id.text_global_bar_color);
+        textGlobalBarAuto = view.findViewById(R.id.text_global_bar_auto);
         btnSystemWallpapers = view.findViewById(R.id.btn_system_wallpapers);
         btnGalleryWallpapers = view.findViewById(R.id.btn_gallery_wallpapers);
         btnBingWallpaper = view.findViewById(R.id.btn_bing_wallpaper);
         btnDynamicWallpaper = view.findViewById(R.id.btn_dynamic_wallpaper);
     }
 
+    /** 刷新全局栏颜色行：预览色块 + 当前取值文案 */
+    private void updateGlobalBarColorUi() {
+        if (viewGlobalBarColorPreview == null || textGlobalBarColor == null) {
+            return;
+        }
+        Context context = requireContext();
+        int custom = SurfaceAppearance.getGlobalBarColor(context);
+        int previewRgb;
+        if (custom == SurfaceAppearance.GLOBAL_BAR_COLOR_AUTO) {
+            previewRgb = SurfaceAppearance.isDarkMode(context) ? 0x0D0D1F : 0xDDEBF2;
+            textGlobalBarColor.setText("跟随主题（自动）");
+            if (textGlobalBarAuto != null) {
+                textGlobalBarAuto.setVisibility(View.GONE);
+            }
+        } else {
+            previewRgb = custom;
+            textGlobalBarColor.setText(String.format("#%06X", custom));
+            if (textGlobalBarAuto != null) {
+                textGlobalBarAuto.setVisibility(View.VISIBLE);
+            }
+        }
+        float density = context.getResources().getDisplayMetrics().density;
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(0xFF000000 | previewRgb);
+        drawable.setCornerRadius(10 * density);
+        drawable.setStroke(Math.max(1, Math.round(density)), 0x33FFFFFF);
+        viewGlobalBarColorPreview.setBackground(drawable);
+    }
+
+    /** 全局栏取色：内嵌色盘，拖动即生效，不再额外弹窗 */
+    private void setupGlobalBarColorPicker() {
+        if (wheelGlobalBarColor == null) {
+            return;
+        }
+        int current = SurfaceAppearance.getGlobalBarColor(requireContext());
+        int initial = current == SurfaceAppearance.GLOBAL_BAR_COLOR_AUTO ? 0x1E3A4A : current;
+        wheelGlobalBarColor.setColor(initial);
+        wheelGlobalBarColor.setOnColorChangedListener(rgb -> {
+            SurfaceAppearance.setGlobalBarColor(requireContext(), rgb);
+            if (seekbarGlobalBarValue != null) {
+                seekbarGlobalBarValue.setProgress(wheelGlobalBarColor.getValuePercent());
+            }
+            updateGlobalBarColorUi();
+            scheduleGlobalBarColorNotify();
+        });
+
+        if (seekbarGlobalBarValue != null) {
+            seekbarGlobalBarValue.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (!fromUser) {
+                        return;
+                    }
+                    wheelGlobalBarColor.setValuePercent(progress);
+                    if (textGlobalBarValue != null) {
+                        textGlobalBarValue.setText(progress + "%");
+                    }
+                    SurfaceAppearance.setGlobalBarColor(requireContext(), wheelGlobalBarColor.getColor());
+                    updateGlobalBarColorUi();
+                    scheduleGlobalBarColorNotify();
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                }
+            });
+        }
+
+        // 黑白与常用灰阶快捷色块
+        if (rowGlobalBarQuickColors != null) {
+            rowGlobalBarQuickColors.removeAllViews();
+            int[] quickColors = {0x000000, 0xFFFFFF, 0x4A4A4A, 0x8A8A8A, 0xE8E8E8, 0x101820};
+            float density = getResources().getDisplayMetrics().density;
+            int size = Math.round(34 * density);
+            int margin = Math.round(8 * density);
+            for (int color : quickColors) {
+                View swatch = new View(requireContext());
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+                lp.setMarginEnd(margin);
+                swatch.setLayoutParams(lp);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.OVAL);
+                bg.setColor(0xFF000000 | color);
+                bg.setStroke(Math.max(1, Math.round(density)), 0x44FFFFFF);
+                swatch.setBackground(bg);
+                swatch.setOnClickListener(v -> {
+                    wheelGlobalBarColor.setColor(color);
+                    if (seekbarGlobalBarValue != null) {
+                        seekbarGlobalBarValue.setProgress(wheelGlobalBarColor.getValuePercent());
+                    }
+                    if (textGlobalBarValue != null) {
+                        textGlobalBarValue.setText(wheelGlobalBarColor.getValuePercent() + "%");
+                    }
+                    SurfaceAppearance.setGlobalBarColor(requireContext(), color);
+                    updateGlobalBarColorUi();
+                    scheduleGlobalBarColorNotify();
+                });
+                rowGlobalBarQuickColors.addView(swatch);
+            }
+        }
+
+        if (textGlobalBarAuto != null) {
+            textGlobalBarAuto.setOnClickListener(v -> {
+                SurfaceAppearance.clearGlobalBarColor(requireContext());
+                updateGlobalBarColorUi();
+                scheduleGlobalBarColorNotify();
+            });
+        }
+
+        if (seekbarGlobalBarValue != null) {
+            seekbarGlobalBarValue.setProgress(wheelGlobalBarColor.getValuePercent());
+        }
+        if (textGlobalBarValue != null) {
+            textGlobalBarValue.setText(wheelGlobalBarColor.getValuePercent() + "%");
+        }
+        updateGlobalBarColorUi();
+    }
+
+    /** 拖动取色时合并广播，避免每一帧都让全局栏重建 */
+    private void scheduleGlobalBarColorNotify() {
+        colorNotifyHandler.removeCallbacks(colorNotifyRunnable);
+        colorNotifyHandler.postDelayed(colorNotifyRunnable, 200);
+    }
+
     private void setupWallpaperList() {
         if (recyclerWallpapers == null) {
             return;
-        }
-        recyclerWallpapers.setLayoutManager(
+        }        recyclerWallpapers.setLayoutManager(
             new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
         adapter = new WallpaperAdapter();
         recyclerWallpapers.setAdapter(adapter);
@@ -197,6 +349,7 @@ public class SettingsThemeFragment extends Fragment {
         if (textSurfaceAlpha != null) {
             textSurfaceAlpha.setText(surfaceAlpha + "%");
         }
+        updateGlobalBarColorUi();
     }
 
     private void setupListeners() {
@@ -270,6 +423,8 @@ public class SettingsThemeFragment extends Fragment {
                 }
             });
         }
+
+        setupGlobalBarColorPicker();
 
         if (btnSystemWallpapers != null) {
             btnSystemWallpapers.setOnClickListener(v -> {

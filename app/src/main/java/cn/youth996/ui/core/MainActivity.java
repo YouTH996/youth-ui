@@ -405,6 +405,9 @@ public class MainActivity extends AppCompatActivity {
         registerSettingsLayerCallbacks();
 
         initViews();
+        // 音乐卡片在布局里是 match_parent 高度（自定义位置/尺寸在首帧后才会应用），
+        // 这里提前按保存的自定义值设置宽高与位置，避免冷启动首帧出现“整屏高卡片”再跳变
+        applyMusicCardCustomize();
         // 绑定多画中画管理器（画中画浮层挂在桌面根容器上）
         PipDisplayManager.get().attach(this, desktopContainer);
         // 地图/音乐画中画被拖动或缩放后，把当前大小与位置记录为默认值

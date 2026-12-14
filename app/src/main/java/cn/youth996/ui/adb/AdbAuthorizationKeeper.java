@@ -52,11 +52,17 @@ public final class AdbAuthorizationKeeper {
             "cn.youth996.ui.core.YouthAccessibilityService";
 
     private static final int MAX_ROUNDS = 12;
-    private static final long ROUND_INTERVAL_MS = 10000L;
-    private static final long FIRST_DELAY_MS = 12000L;
+    /** 前几轮用更短的间隔：开机后系统可能晚于我们清一次设置，需要快速补写 */
+    private static final long[] ROUND_DELAYS_MS = {2000L, 3000L, 5000L, 5000L, 10000L, 10000L,
+            15000L, 15000L, 15000L, 15000L};
     /** 重绑重启的最小间隔，避免反复自杀重启 */
-    private static final long REBIND_RESTART_INTERVAL_MS = 10 * 60 * 1000L;
+    private static final long REBIND_RESTART_INTERVAL_MS = 90 * 1000L;
+    /** 同一时间窗内最多重启次数 */
+    private static final int MAX_REBIND_RESTARTS = 3;
+    private static final long REBIND_RESTART_WINDOW_MS = 10 * 60 * 1000L;
     private static final String KEY_LAST_REBIND_RESTART = "last_rebind_restart_at";
+    private static final String KEY_RESTART_WINDOW_START = "rebind_restart_window_start";
+    private static final String KEY_RESTART_COUNT = "rebind_restart_count";
     /** 权限集合版本：新增权限时 +1，升级后自动补授权一次 */
     private static final int PERMISSION_SET_VERSION = 2;
     private static final String KEY_PERMISSION_VERSION = "adb_permission_version";
@@ -64,6 +70,8 @@ public final class AdbAuthorizationKeeper {
     private static final AtomicBoolean restoring = new AtomicBoolean(false);
     private static final AtomicBoolean watcherRegistered = new AtomicBoolean(false);
     private static long lastWatchRepairAt = 0L;
+    /** 连续重绑失败次数：多次仍绑不上就直接重启进程 */
+    private static int consecutiveRebindFailures = 0;
 
     private AdbAuthorizationKeeper() {
     }
@@ -236,11 +244,12 @@ public final class AdbAuthorizationKeeper {
     }
 
     /**
-     * 开机 / 进程启动后调用：若记住过授权，则在后台多轮尝试恢复。
+     * 开机 / 进程启动后调用：若记住过授权，立刻在后台开始多轮恢复
+     * （不等 10 秒：比亚迪车机有时会在开机稍晚再清一次无障碍设置，越早补写越稳）。
      * 已有恢复流程在执行时直接返回，避免重复。
      */
     public static void restoreAfterBoot(Context context) {
-        startRestore(context, FIRST_DELAY_MS);
+        startRestore(context, 0L);
     }
 
     /** 启动恢复线程，firstDelayMs 后开始第一轮检查 */
@@ -265,20 +274,25 @@ public final class AdbAuthorizationKeeper {
                                 .apply();
                     }
                 }
+                consecutiveRebindFailures = 0;
                 for (int round = 1; round <= MAX_ROUNDS; round++) {
                     if (isFullyRestored(appContext)) {
                         Log.i(TAG, "✓ ADB 授权已全部恢复（第 " + round + " 轮检查）");
                         return;
                     }
-                    Log.i(TAG, "第 " + round + "/" + MAX_ROUNDS + " 轮恢复：开始修复");
-                    repair(appContext);
+                    // 先做一次轻量补写：不依赖 ADB，直接写回被系统清掉的设置项
+                    lightweightFix(appContext);
+                    if (!isFullyRestored(appContext)) {
+                        Log.i(TAG, "第 " + round + "/" + MAX_ROUNDS + " 轮恢复：开始修复");
+                        repair(appContext);
+                    }
                     if (isFullyRestored(appContext)) {
                         Log.i(TAG, "✓ ADB 授权已恢复（第 " + round + " 轮修复后）");
                         return;
                     }
                     Log.w(TAG, "第 " + round + "/" + MAX_ROUNDS + " 轮恢复未完成，稍后重试");
                     if (round < MAX_ROUNDS) {
-                        Thread.sleep(ROUND_INTERVAL_MS);
+                        Thread.sleep(ROUND_DELAYS_MS[Math.min(round - 1, ROUND_DELAYS_MS.length - 1)]);
                     }
                 }
                 Log.e(TAG, "ADB 授权恢复失败：多轮重试后仍有服务未运行");
@@ -296,35 +310,108 @@ public final class AdbAuthorizationKeeper {
     }
 
     /**
+     * 轻量补写：只要还持有 WRITE_SECURE_SETTINGS，就直接把无障碍/通知监听设置写回，
+     * 不依赖 ADB。开机后系统把设置清掉时，这一步几秒内就能恢复。
+     */
+    private static void lightweightFix(Context context) {
+        if (!hasSecurePermissions(context)) {
+            return;
+        }
+        try {
+            if (!isNotificationListenerEnabled(context)) {
+                ensureNotificationListener(context);
+            }
+            if (!isAccessibilityEnabled(context) || !isAccessibilityFlagOn(context)) {
+                ensureAccessibility(context);
+                Log.i(TAG, "已立即补写无障碍设置项");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "轻量补写失败: " + e.getMessage());
+        }
+    }
+
+    /**
      * 重启应用进程以强制系统重新绑定无障碍服务。
      *
      * 开机早期系统绑定超时后会一直停留在“绑定中”，之后无论怎么改设置都不会重试
      * （{@link #forceRebindAccessibility} 也无效），只有进程重启才能让系统重新发起绑定。
-     * force-stop 会清掉无障碍设置，所以要在同一条 shell 里按“启动→写设置”的顺序补回。
+     * force-stop 会清掉无障碍设置，这里不再在 shell 里补写（应用 uid 执行 settings 命令
+     * 没有写 secure 设置权限），改为依赖重启后 {@link cn.youth996.ui.YouthApp} 立即写回。
      */
     private static void restartSelfForRebind(Context context) {
         final String packageName = context.getPackageName();
-        final String component = packageName + "/" + ACCESSIBILITY_SERVICE_CLASS;
+        long now = System.currentTimeMillis();
+        long windowStart = prefs(context).getLong(KEY_RESTART_WINDOW_START, 0L);
+        int restartCount = prefs(context).getInt(KEY_RESTART_COUNT, 0);
+        if (now - windowStart > REBIND_RESTART_WINDOW_MS) {
+            windowStart = now;
+            restartCount = 0;
+        }
         long lastRestart = prefs(context).getLong(KEY_LAST_REBIND_RESTART, 0L);
-        if (System.currentTimeMillis() - lastRestart < REBIND_RESTART_INTERVAL_MS) {
+        if (now - lastRestart < REBIND_RESTART_INTERVAL_MS) {
             Log.w(TAG, "近期已重启过应用，跳过本次重绑重启");
             return;
         }
-        prefs(context).edit()
-                .putLong(KEY_LAST_REBIND_RESTART, System.currentTimeMillis())
-                .commit();
-        Log.w(TAG, "无障碍多次绑定失败，重启应用进程以强制重新绑定");
-        try {
-            String command = "am force-stop " + packageName
-                    + "; sleep 1"
-                    + "; am start -n " + packageName + "/.core.MainActivity"
-                    + "; sleep 6"
-                    + "; settings put secure enabled_accessibility_services " + component
-                    + "; settings put secure accessibility_enabled 1";
-            Runtime.getRuntime().exec(new String[]{"sh", "-c", command});
-        } catch (Exception e) {
-            Log.e(TAG, "重启应用进程失败: " + e.getMessage());
+        if (restartCount >= MAX_REBIND_RESTARTS) {
+            Log.w(TAG, "本时间窗内重绑重启次数已达上限，等待系统自行恢复");
+            return;
         }
+        prefs(context).edit()
+                .putLong(KEY_LAST_REBIND_RESTART, now)
+                .putLong(KEY_RESTART_WINDOW_START, windowStart)
+                .putInt(KEY_RESTART_COUNT, restartCount + 1)
+                .commit();
+        // 重启瞬间先把设置写好，配合新进程启动时的立即写回，缩短空窗期
+        ensureAccessibility(context);
+        ensureNotificationListener(context);
+        Log.w(TAG, "无障碍多次绑定失败，重启应用进程以强制重新绑定（第 " + (restartCount + 1) + " 次）");
+
+        // 应用 uid 没有 FORCE_STOP_PACKAGES 权限，本地 am force-stop 自己是无效的，
+        // 必须走本机 ADB（shell 身份）才能真正重启进程并补回设置
+        final String component = packageName + "/" + ACCESSIBILITY_SERVICE_CLASS;
+        final String[] commands = {
+                "am force-stop " + packageName,
+                "sleep 1",
+                "am start -n " + packageName + "/.core.MainActivity",
+                "sleep 5",
+                "settings put secure enabled_accessibility_services " + component,
+                "settings put secure accessibility_enabled 1"
+        };
+        final AdbProtocolClient client = new AdbProtocolClient(context, "127.0.0.1", 5555);
+        client.executeShellCommands(commands, new AdbProtocolClient.AdbCallback() {
+            @Override
+            public void onConnectionSuccess() {
+                Log.i(TAG, "ADB 已连接，开始重启应用进程并补写无障碍");
+            }
+
+            @Override
+            public void onConnectionFailed(String error) {
+                Log.w(TAG, "ADB 重启失败，改为结束本进程让系统重新拉起桌面: " + error);
+                client.shutdown();
+                killSelfForRebind();
+            }
+
+            @Override
+            public void onCommandExecuted(boolean success, String output) {
+                Log.i(TAG, "ADB 重启命令执行完成 success=" + success);
+                client.shutdown();
+            }
+
+            @Override
+            public void onPermissionGranted() {
+            }
+        });
+    }
+
+    /** 本地兜底：结束本进程，让系统重新拉起桌面，从而重新发起无障碍绑定 */
+    private static void killSelfForRebind() {
+        try {
+            Thread.sleep(1500);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        Log.w(TAG, "结束本进程以触发系统重新绑定无障碍");
+        Process.killProcess(Process.myPid());
     }
 
     /**
@@ -361,6 +448,19 @@ public final class AdbAuthorizationKeeper {
         // 系统会一直停留在 Binding 状态不再重试，这也是重启后无障碍“丢失”的原因。
         if (isAccessibilityEnabled(context) && !isAccessibilityServiceRunning()) {
             forceRebindAccessibility(context);
+            if (!isAccessibilityServiceRunning()) {
+                consecutiveRebindFailures++;
+                Log.w(TAG, "服务仍未绑定（连续失败 " + consecutiveRebindFailures + " 次）");
+                // 连续两轮移除重写都绑不上，说明系统已卡在 Binding 状态，
+                // 直接重启进程让系统重新发起绑定，避免开机后长时间没有无障碍
+                if (consecutiveRebindFailures >= 2) {
+                    restartSelfForRebind(context);
+                }
+            } else {
+                consecutiveRebindFailures = 0;
+            }
+        } else if (isAccessibilityServiceRunning()) {
+            consecutiveRebindFailures = 0;
         }
         if (isNotificationListenerEnabled(context) && !isNotificationServiceRunning()) {
             forceToggleNotificationListener(context);

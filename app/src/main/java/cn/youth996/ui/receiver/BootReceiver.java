@@ -38,13 +38,31 @@ public class BootReceiver extends BroadcastReceiver {
         if ("android.intent.action.BOOT_COMPLETED".equals(action)) {
             Log.d(TAG, "接收到启动完成广播");
             handleBootCompleted(context);
+        } else if ("android.intent.action.QUICKBOOT_POWERON".equals(action)) {
+            Log.d(TAG, "接收到快速开机广播");
+            handleBootCompleted(context);
         } else if ("android.intent.action.SCREEN_ON".equals(action)) {
             Log.d(TAG, "接收到屏幕亮起广播");
             handleScreenOn(context);
         } else if ("android.intent.action.MY_PACKAGE_REPLACED".equals(action)) {
-            Log.d(TAG, "覆盖安装完成，恢复全局状态栏/导航栏");
+            Log.d(TAG, "覆盖安装完成，恢复全局状态栏/导航栏与无障碍授权");
             GlobalBarService.sync(context);
+            // 覆盖安装会杀掉进程，系统不一定重新绑定无障碍/通知监听，这里主动补回
+            AdbAuthorizationKeeper.startWatch(context);
+            AdbAuthorizationKeeper.restoreAfterBoot(context);
+        } else if (isStorageAction(action)) {
+            // 媒体挂载/卸载广播在开机阶段也会触发，作为开机恢复的补充时机
+            Log.d(TAG, "接收到存储挂载广播: " + action);
+            AdbAuthorizationKeeper.startWatch(context);
+            AdbAuthorizationKeeper.restoreAfterBoot(context);
         }
+    }
+
+    private boolean isStorageAction(String action) {
+        return "android.intent.action.MEDIA_MOUNTED".equals(action)
+                || "android.intent.action.MEDIA_UNMOUNTED".equals(action)
+                || "android.intent.action.MEDIA_EJECT".equals(action)
+                || "android.intent.action.MEDIA_REMOVED".equals(action);
     }
 
     private void handleBootCompleted(Context context) {

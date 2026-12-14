@@ -17,6 +17,10 @@ public final class SurfaceAppearance {
 
     public static final String PREFS_NAME = "appearance_settings";
     public static final String KEY_SURFACE_ALPHA = "surface_alpha";
+    /** 全局状态栏 / 任务栏自定义颜色（RGB），-1 表示跟随主题自动取色 */
+    public static final String KEY_GLOBAL_BAR_COLOR = "global_bar_color";
+    /** 全局栏颜色「跟随主题」取值 */
+    public static final int GLOBAL_BAR_COLOR_AUTO = -1;
 
     /** 默认不透明度（0 全透明，100 不透明） */
     public static final int DEFAULT_ALPHA = 60;
@@ -65,6 +69,19 @@ public final class SurfaceAppearance {
         context.sendBroadcast(intent);
     }
 
+    /** 全局状态栏 / 任务栏自定义颜色；-1 表示跟随主题自动取色 */
+    public static int getGlobalBarColor(Context context) {
+        return prefs(context).getInt(KEY_GLOBAL_BAR_COLOR, -1);
+    }
+
+    public static void setGlobalBarColor(Context context, int color) {
+        prefs(context).edit().putInt(KEY_GLOBAL_BAR_COLOR, color & 0xFFFFFF).apply();
+    }
+
+    public static void clearGlobalBarColor(Context context) {
+        prefs(context).edit().remove(KEY_GLOBAL_BAR_COLOR).apply();
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
@@ -110,31 +127,49 @@ public final class SurfaceAppearance {
      * 既能挡住原车栏内容，又和桌面保持同样的观感。
      */
     public static GradientDrawable buildOverlayBarDrawable(Context context) {
-        int a = alpha(context);
+        // 用户在取色盘里自定义过全局栏颜色时，直接使用该颜色（不透底，保证能盖住原车栏）
+        int custom = getGlobalBarColor(context);
+        if (custom != -1) {
+            int start = 0xFF000000 | custom;
+            int end = 0xFF000000 | scaleRgb(custom, 0.88f);
+            return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{start, end});
+        }
+
+        // 跟随主题：直接使用深浅模式下的主题色（不再掺灰），
+        // 保证全局栏与桌面状态栏 / 任务栏是同一套颜色
         boolean dark = isDarkMode(context);
-        // 参考底色：本机壁纸在上下栏位置的常见亮度
-        int base = dark ? 0xA0A0A0 : 0xC8C8C8;
-
-        int startR = blend(dark ? DARK_BAR_R : LIGHT_BAR_R, base, a);
-        int startG = blend(dark ? DARK_BAR_G : LIGHT_BAR_G, base, a);
-        int startB = blend(dark ? DARK_BAR_B : LIGHT_BAR_B, base, a);
-        int endR = blend(dark ? DARK_CARD_R : LIGHT_CARD_R, base, a);
-        int endG = blend(dark ? DARK_CARD_G : LIGHT_CARD_G, base, a);
-        int endB = blend(dark ? DARK_CARD_B : LIGHT_CARD_B, base, a);
-
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        Color.rgb(startR, startG, startB),
-                        Color.rgb(endR, endG, endB)
+                        Color.rgb(dark ? DARK_BAR_R : LIGHT_BAR_R,
+                                dark ? DARK_BAR_G : LIGHT_BAR_G,
+                                dark ? DARK_BAR_B : LIGHT_BAR_B),
+                        Color.rgb(dark ? DARK_CARD_R : LIGHT_CARD_R,
+                                dark ? DARK_CARD_G : LIGHT_CARD_G,
+                                dark ? DARK_CARD_B : LIGHT_CARD_B)
                 });
     }
 
-    /** 把前景色按透明度合成到不透明底色上 */
-    private static int blend(int foreground, int background, int a) {
-        return (a * foreground + (255 - a) * background) / 255;
+    /** RGB 分量整体缩放，用于生成渐变末端颜色 */
+    private static int scaleRgb(int rgb, float scale) {
+        int r = Math.min(255, Math.round(((rgb >> 16) & 0xFF) * scale));
+        int g = Math.min(255, Math.round(((rgb >> 8) & 0xFF) * scale));
+        int b = Math.min(255, Math.round((rgb & 0xFF) * scale));
+        return (r << 16) | (g << 8) | b;
     }
 
     private static GradientDrawable buildBarDrawable(Context context, int a) {
+        // 自定义过全局栏颜色时，桌面自身的状态栏 / 任务栏也用同一颜色，
+        // 且不再随「界面背景透明度」变化（否则改透明度会把栏色一起改掉）
+        int custom = getGlobalBarColor(context);
+        if (custom != -1) {
+            return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{
+                            0xFF000000 | custom,
+                            0xFF000000 | scaleRgb(custom, 0.90f)
+                    });
+        }
+
         boolean dark = isDarkMode(context);
         int startR = dark ? DARK_BAR_R : LIGHT_BAR_R;
         int startG = dark ? DARK_BAR_G : LIGHT_BAR_G;
