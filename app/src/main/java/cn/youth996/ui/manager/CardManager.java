@@ -43,6 +43,7 @@ import cn.youth996.ui.carcontrol.CarCardStore;
 import cn.youth996.ui.carcontrol.PressFeedback;
 import cn.youth996.ui.core.AppInfo;
 import cn.youth996.ui.core.FloatingWindowManager;
+import cn.youth996.ui.core.MainActivity;
 
 public class CardManager {
 
@@ -505,6 +506,16 @@ public class CardManager {
         btnManageApps.setOnClickListener(v -> {
             showAppSelectionDialog();
         });
+
+        // 设置入口（与「添加」并排）
+        LinearLayout btnSettings = frequentAppsCard.findViewById(R.id.btn_settings);
+        if (btnSettings != null) {
+            btnSettings.setOnClickListener(v -> {
+                if (activity instanceof MainActivity) {
+                    ((MainActivity) activity).showSettingsDialog();
+                }
+            });
+        }
     }
     
     private void loadFrequentApps() {
@@ -646,8 +657,6 @@ public class CardManager {
             cancelButton.setOnClickListener(v -> dialog.dismiss());
         }
         dialog.show();
-        // 弹窗是独立窗口，需单独隐藏原车系统栏
-        cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

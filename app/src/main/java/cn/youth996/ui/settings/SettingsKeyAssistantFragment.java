@@ -349,9 +349,6 @@ public class SettingsKeyAssistantFragment extends Fragment {
         }
         TextView titleView = dialog.findViewById(R.id.text_picker_title);
         titleView.setText(title);
-        // 弹窗是独立窗口，需单独隐藏原车系统栏
-        dialog.setOnShowListener(d ->
-                cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog));
         return dialog;
     }
 

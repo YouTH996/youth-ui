@@ -36,7 +36,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.LinearInterpolator;
 import android.webkit.JavascriptInterface;
@@ -247,7 +246,6 @@ public class MainActivity extends AppCompatActivity {
     private ImageView imgDefrostRear;
     private ImageView imgAirDirection;
     private WindLevelView imgWindLevel;
-    private ImageView imgSettings;
     
     // 状态栏组件声明
     private ImageView imgVoiceAssistant;
@@ -398,9 +396,9 @@ public class MainActivity extends AppCompatActivity {
         // 保证 resources 已按 values / values-night 选择好再加载布局
         ThemeManager.applyNightMode(this);
 
-        // 隐藏系统导航栏和状态栏
-        hideSystemUI();
-        
+        // 内容铺到原车系统栏后面，原车栏由全局悬浮栏覆盖
+        layoutUnderSystemBars();
+
         setContentView(R.layout.activity_main);
 
         // 设置弹窗显示时暂停视频壁纸，避免与壁纸预览抽帧争抢解码器
@@ -1269,8 +1267,6 @@ public class MainActivity extends AppCompatActivity {
             onConfirm.run();
         });
         dialog.show();
-        // 弹窗是独立窗口，需单独隐藏原车系统栏
-        SystemUiHelper.hideSystemBars(dialog);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1700,32 +1696,19 @@ public class MainActivity extends AppCompatActivity {
     }
     
     /**
-     * 隐藏系统导航栏和状态栏
+     * 让桌面内容铺到原车系统栏后面（不隐藏原车栏）。
+     *
+     * 原车状态栏 / 任务栏始终显示，桌面自带的栏与全局悬浮栏都在同一位置，
+     * 由全局悬浮栏按原车栏尺寸盖住原车栏，桌面只要保证不被系统栏挤压缩小即可。
      */
-    private void hideSystemUI() {
+    private void layoutUnderSystemBars() {
         View decorView = getWindow().getDecorView();
-        
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            // Android 11 (API 30) 及以上使用 WindowInsetsController
-            WindowInsetsController controller = decorView.getWindowInsetsController();
-            if (controller != null) {
-                controller.hide(android.view.WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                );
-            }
-        } else {
-            // Android 10 (API 29) 及以下使用 setSystemUiVisibility
-            decorView.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-            );
-        }
-        
+        decorView.setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        );
+
         // 设置窗口标志,确保内容延伸到系统栏区域
         getWindow().setFlags(
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -1783,7 +1766,6 @@ public class MainActivity extends AppCompatActivity {
         imgDefrostRear = findViewById(R.id.img_defrost_rear);
         imgAirDirection = findViewById(R.id.img_air_direction);
         imgWindLevel = findViewById(R.id.img_wind_level);
-        imgSettings = findViewById(R.id.img_settings);
         
         // 初始化状态栏组件
         imgVoiceAssistant = findViewById(R.id.img_voice_assistant);
@@ -2034,18 +2016,6 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout btnHomeLayout = (LinearLayout) btnHome;
             for (int i = 0; i < btnHomeLayout.getChildCount(); i++) {
                 View child = btnHomeLayout.getChildAt(i);
-                if (child instanceof TextView) {
-                    ((TextView) child).setTextColor(whiteColor);
-                }
-            }
-        }
-        
-        // 获取 btn_settings 中的文字
-        View btnSettings = findViewById(R.id.btn_desktop_settings);
-        if (btnSettings != null && btnSettings instanceof LinearLayout) {
-            LinearLayout btnSettingsLayout = (LinearLayout) btnSettings;
-            for (int i = 0; i < btnSettingsLayout.getChildCount(); i++) {
-                View child = btnSettingsLayout.getChildAt(i);
                 if (child instanceof TextView) {
                     ((TextView) child).setTextColor(whiteColor);
                 }
@@ -2869,9 +2839,6 @@ public class MainActivity extends AppCompatActivity {
         // 风速图标 - 初始化时设置默认状态
         updateWindLevelIcon();
 
-        // 设置图标（使用汽车 logo 图标）
-        loadUiIcon("webui/img/navbar/sys_nav_bar_car.png", imgSettings);
-
         // 显示应用图标（九宫格）
         ImageView imgShowApps = findViewById(R.id.img_show_apps);
         if (imgShowApps != null) {
@@ -3505,12 +3472,6 @@ public class MainActivity extends AppCompatActivity {
         applyPressScale(findViewById(R.id.btn_defrost_front), 1.2f);
         applyPressScale(findViewById(R.id.btn_defrost_rear), 1.2f);
 
-        // 桌面设置
-        View btnDesktopSettings = findViewById(R.id.btn_desktop_settings);
-        if (btnDesktopSettings != null) {
-            btnDesktopSettings.setOnClickListener(v -> showSettingsDialog());
-        }
-
         // 显示应用弹窗（点击启动 AppDrawerActivity）
         View btnShowApps = findViewById(R.id.btn_show_apps);
         if (btnShowApps != null) {
@@ -4104,7 +4065,8 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void showSettingsDialog() {
+    /** 打开桌面设置弹窗（全局悬浮任务栏的「设置」按钮也会调用） */
+    public void showSettingsDialog() {
         SettingsDialogFragment settingsDialog = new SettingsDialogFragment();
         settingsDialog.show(getSupportFragmentManager(), SETTINGS_DIALOG_TAG);
     }
@@ -4150,10 +4112,14 @@ public class MainActivity extends AppCompatActivity {
     private void applyBarVisibilitySettings() {
         android.content.SharedPreferences prefs =
                 getSharedPreferences("system_settings", Context.MODE_PRIVATE);
-        boolean showStatus = prefs.getBoolean("show_statusbar", true);
         boolean showNav = prefs.getBoolean("show_navbar", true);
+        // 原车栏常显、全局悬浮栏覆盖：桌面内嵌的栏只保留占位高度，不再绘制。
+        // 否则切换应用时它会跟着桌面窗口的转场动画飞走，看起来像多了一次「切换动作」
         if (statusBar != null) {
-            statusBar.setVisibility(showStatus ? View.VISIBLE : View.GONE);
+            statusBar.setVisibility(View.INVISIBLE);
+        }
+        if (taskbar != null) {
+            taskbar.setVisibility(View.INVISIBLE);
         }
         if (navButtonGroup != null) {
             // 用 INVISIBLE 保持 taskbar 左右区域布局平衡
@@ -4168,10 +4134,10 @@ public class MainActivity extends AppCompatActivity {
         applyBarVisibilitySettings();
         // 回到桌面时同步基本设置里的组件显隐/位置
         applyDesktopWidgetSettings();
-        // 桌面前台时隐藏全局栏；同时确保开关已开启时服务在运行
+        // 桌面在前台：全局状态栏显示灵动岛歌词；同时确保开关已开启时服务在运行
         cn.youth996.ui.service.GlobalBarService.setDesktopForeground(true);
         cn.youth996.ui.service.GlobalBarService.sync(this);
-        hideSystemUI();
+        layoutUnderSystemBars();
         updateTimeDisplay();
         // 回到桌面时恢复动态壁纸播放（设置弹窗仍在前台时保持暂停）
         if (wallpaperVideoView != null
@@ -4213,7 +4179,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        // 离开桌面（切到其它应用）时显示全局状态栏/导航栏
+        // 离开桌面（切到其它应用）时全局栏继续常驻，只是状态栏收起灵动岛歌词
         cn.youth996.ui.service.GlobalBarService.setDesktopForeground(false);
         // 离开桌面时暂停动态视频壁纸，节省资源
         if (wallpaperVideoView != null && wallpaperVideoView.isPlaying()) {
@@ -4247,8 +4213,8 @@ public class MainActivity extends AppCompatActivity {
         // 这样在切换主题 recreate、设置弹窗、系统下拉面板等场景下不会浮在非桌面内容之上。
         desktopWindowFocused = hasFocus;
         if (hasFocus) {
-            // 弹窗 / 应用列表 / 输入法等窗口关闭后，系统栏可能重新出现，重新隐藏
-            hideSystemUI();
+            // 弹窗 / 应用列表 / 输入法等窗口关闭后，重新把内容铺回系统栏后面
+            layoutUnderSystemBars();
         }
         syncFloatingMapVisibility();
     }
@@ -4290,19 +4256,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
-        // 桌面可见期间（含设置弹窗、透明应用列表盖在上面）用全局策略隐藏原车系统栏，
-        // 避免新窗口一出现原车任务栏就重新露出来
-        SystemUiHelper.onOwnUiResumed(this);
-        // 桌面可见时全局悬浮栏让位，直接复用桌面自带的栏
-        cn.youth996.ui.service.GlobalBarService.setDesktopVisible(true);
+        // 原车栏始终显示，桌面刷新一次窗口标志，保证内容继续铺到系统栏后面
+        layoutUnderSystemBars();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        cn.youth996.ui.service.GlobalBarService.setDesktopVisible(false);
-        // 桌面完全不可见后恢复原车系统栏，其它应用按原车栏占位排版
-        SystemUiHelper.onOwnUiPaused(this);
         // 桌面完全不可见时才暂停画中画画面输出。
         // 应用抽屉等透明 Activity 只触发 onPause，画中画仍需保持可见。
         PipDisplayManager.get().pauseAll(this);

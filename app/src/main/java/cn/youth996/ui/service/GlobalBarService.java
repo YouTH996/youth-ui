@@ -31,6 +31,7 @@ import android.provider.Settings;
 import android.telephony.TelephonyManager;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -45,7 +46,9 @@ import androidx.core.content.ContextCompat;
 
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 import cn.youth996.ui.R;
@@ -57,8 +60,8 @@ import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.CastDisplayManager;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
-import cn.youth996.ui.core.SystemUiHelper;
 import cn.youth996.ui.core.YouthAccessibilityService;
+import cn.youth996.ui.manager.MusicPlayerManager;
 import cn.youth996.ui.manager.SurfaceAppearance;
 import cn.youth996.ui.manager.ThemeManager;
 import cn.youth996.ui.ui.AppDrawerActivity;
@@ -68,12 +71,12 @@ import cn.youth996.ui.view.WindLevelView;
 /**
  * 全局状态栏 / 任务栏悬浮窗服务。
  *
- * 通过 TYPE_APPLICATION_OVERLAY 在其它应用之上绘制：
- * - 全局状态栏：复用桌面 view_status_bar.xml
+ * 原车状态栏 / 任务栏始终显示（不再改写 policy_control、也不再隐藏原车栏），
+ * 本服务用无障碍悬浮窗按原车栏尺寸精确盖在同一个位置，全系统只保留这一套栏：
+ * - 全局状态栏：复用桌面 view_status_bar.xml（桌面前台时额外显示灵动岛歌词）
  * - 全局任务栏：复用桌面 view_taskbar.xml（导航三键 + 空调控制 + 地图/音乐/设置/应用）
  *
  * 开关与设置页「状态栏」「导航栏」共用：show_statusbar / show_navbar。
- * 在桌面自身前台时自动隐藏，避免和桌面自带的栏重复。
  */
 public class GlobalBarService extends Service {
 
@@ -92,6 +95,8 @@ public class GlobalBarService extends Service {
     private static final long VEHICLE_REFRESH_INTERVAL = 5000L;
     /** 空调状态刷新间隔 */
     private static final long AC_REFRESH_INTERVAL = 2000L;
+    /** 悬浮栏丢失检测间隔 */
+    private static final long WATCHDOG_INTERVAL = 2000L;
 
     private static final int MIN_TEMP = 17;
     private static final int MAX_TEMP = 33;
@@ -101,19 +106,31 @@ public class GlobalBarService extends Service {
     private static final String POLICY_RESET = "null*";
 
     private static volatile boolean desktopForeground = true;
-    /** 桌面 Activity 是否可见（应用列表盖在上面时仍为 true） */
-    private static volatile boolean desktopVisible = true;
+    /** 桌面是否在前台：决定状态栏是否显示灵动岛歌词（原车栏始终显示，与它无关） */
     private static GlobalBarService instance;
 
     private WindowManager windowManager;
     private Handler handler;
+    /** 悬浮栏视图只构建一次，之后只做 add/remove 窗口，避免切换应用时重新布局与解码图标 */
     private View statusBarView;
     private View navBarView;
     private boolean statusBarAdded;
     private boolean navBarAdded;
+    /** addView 时实际使用的 WindowManager（无障碍连接状态可能变化，移除必须用同一个） */
+    /** 历史上添加过的悬浮栏视图：主题 / 昼夜重建时逐个清理，防止窗口残留叠层 */
+    private final List<View> barViews = new ArrayList<>();
+    private WindowManager statusBarWm;
+    private WindowManager navBarWm;
+    /** 悬浮栏是否因无障碍未就绪而退化成了 TYPE_APPLICATION_OVERLAY（低层级，盖不住原车栏） */
+    private boolean barsDegraded;
     /** 按应用昼夜模式创建的资源上下文，保证悬浮栏样式与桌面一致 */
     private Context themedContext;
     private BroadcastReceiver appearanceReceiver;
+    /** assets 图标位图缓存，避免每次绑定控件都重新解码 PNG */
+    private LruCache<String, Bitmap> assetCache;
+
+    /** 服务启动后延迟预热悬浮栏视图，避开开机/桌面首屏的高峰 */
+    private final Runnable prebuildTask = this::prebuildBars;
 
     // ==================== 状态栏控件 ====================
     private ImageView imgWifi;
@@ -129,6 +146,27 @@ public class GlobalBarService extends Service {
     /** 是否已尝试过直读 SDK（避免轮询里反复调用 SDK 刷日志） */
     private boolean dvrDirectReadTried;
     private int currentGear = -1;
+
+    // ==================== 状态栏灵动岛（桌面在前台时显示） ====================
+    private View islandContainer;
+    private ImageView islandWave;
+    private TextView islandTitle;
+    private TextView islandLyric;
+    private Bitmap islandWaveIdle;
+    private Bitmap[] islandWaveFrames;
+    private int islandWaveIndex;
+    private Runnable islandWaveTask;
+    private String islandTitleText = "";
+    private String islandLyricText = "";
+    private boolean islandPlaying;
+    /** 桌面里的播放器把歌曲 / 歌词状态同步过来，全局栏直接复用 */
+    private final MusicPlayerManager.IslandStateListener islandListener =
+            (title, lyric, playing) -> {
+                islandTitleText = title == null ? "" : title;
+                islandLyricText = lyric == null ? "" : lyric;
+                islandPlaying = playing;
+                applyIslandState();
+            };
 
     // ==================== 任务栏控件 ====================
     private TextView acTempText;
@@ -180,6 +218,15 @@ public class GlobalBarService extends Service {
         }
     };
 
+    /** 保活：无障碍重连 / 系统回收后把丢失的悬浮栏补回来 */
+    private final Runnable barsWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            ensureBarsAttached();
+            handler.postDelayed(this, WATCHDOG_INTERVAL);
+        }
+    };
+
     /** 根据开关状态启动 / 停止服务 */
     public static void sync(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -198,24 +245,44 @@ public class GlobalBarService extends Service {
         }
     }
 
-    /** 桌面 Activity 前台状态，用于在桌面时隐藏全局栏 */
+    /**
+     * 桌面是否在前台。
+     *
+     * 原车栏始终显示、悬浮栏常驻，这里只用来切换状态栏的灵动岛歌词：
+     * 桌面自己（含设置弹窗、应用列表）在前台时显示歌词，切到其它应用后收起。
+     */
     public static void setDesktopForeground(boolean foreground) {
         desktopForeground = foreground;
         GlobalBarService service = instance;
         if (service != null) {
-            service.handler.post(service::updateBars);
+            service.applyIslandState();
         }
     }
 
     /**
-     * 桌面 Activity 是否可见（应用列表等自有窗口盖在上面时仍为 true）。
-     * 桌面可见时直接复用桌面自带的栏，不再叠加全局悬浮栏。
+     * 无障碍服务连上后重建悬浮栏。
+     *
+     * 悬浮栏只有用 TYPE_ACCESSIBILITY_OVERLAY 才盖得住原车状态栏 / 任务栏；
+     * 如果进程序启动早于无障碍绑定，窗口会退化成 TYPE_APPLICATION_OVERLAY（层级更低），
+     * 这里在无障碍就绪时重建一次，换成正确层级。
      */
-    public static void setDesktopVisible(boolean visible) {
-        desktopVisible = visible;
+    public static void onAccessibilityReady() {
         GlobalBarService service = instance;
-        if (service != null) {
-            service.handler.post(service::updateBars);
+        if (service == null) {
+            return;
+        }
+        // 无障碍服务重连时，之前用无障碍窗口类型添加的悬浮窗会被系统一并回收，
+        // 必须按新连接重建一次，否则栏会一直处于「标记已添加、实际没窗口」的状态
+        service.handler.post(() -> {
+            Log.i(TAG, "无障碍已就绪，重建悬浮栏");
+            service.reloadBars();
+        });
+    }
+
+    /** 记录窗口类型：降级成 APPLICATION_OVERLAY 时标记一下，等无障碍就绪再重建 */
+    private void noteWindowType(int type) {
+        if (type == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+            barsDegraded = true;
         }
     }
 
@@ -225,8 +292,32 @@ public class GlobalBarService extends Service {
         instance = this;
         handler = new Handler(Looper.getMainLooper());
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        assetCache = new LruCache<>(24);
         startForegroundCompat();
         registerAppearanceReceiver();
+        handler.postDelayed(barsWatchdog, WATCHDOG_INTERVAL);
+    }
+
+    /** 悬浮栏丢失时补回（标记为已添加但窗口已不在，说明被无障碍重连或系统回收了） */
+    private void ensureBarsAttached() {
+        if (!Settings.canDrawOverlays(this)) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
+        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+        if (wantStatus && (!statusBarAdded || statusBarView == null
+                || !statusBarView.isAttachedToWindow())) {
+            Log.w(TAG, "全局状态栏丢失，重新显示");
+            statusBarAdded = false;
+            addStatusBar();
+        }
+        if (wantNav && (!navBarAdded || navBarView == null
+                || !navBarView.isAttachedToWindow())) {
+            Log.w(TAG, "全局任务栏丢失，重新显示");
+            navBarAdded = false;
+            addNavBar();
+        }
     }
 
     @Override
@@ -234,6 +325,9 @@ public class GlobalBarService extends Service {
         restoreSystemBars();
         updateBars();
         applySurfaceAppearance();
+        // 提前把悬浮栏视图建好，切换应用时只需 add 窗口即可，避免任务栏延迟出现
+        handler.removeCallbacks(prebuildTask);
+        handler.postDelayed(prebuildTask, 1500L);
         return START_STICKY;
     }
 
@@ -246,8 +340,8 @@ public class GlobalBarService extends Service {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        // 系统昼夜切换（自动模式）时重建悬浮栏，避免与桌面样式不一致
-        reloadBars();
+        // 系统昼夜切换（自动模式）时只重新取色，不重建窗口
+        scheduleBarRefresh();
     }
 
     @Override
@@ -259,8 +353,7 @@ public class GlobalBarService extends Service {
             }
             appearanceReceiver = null;
         }
-        removeStatusBar();
-        removeNavBar();
+        discardBars();
         // 退出时恢复原车系统栏策略，避免残留在沉浸模式
         restoreSystemBars();
         handler.removeCallbacksAndMessages(null);
@@ -276,7 +369,7 @@ public class GlobalBarService extends Service {
         appearanceReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                reloadBars();
+                scheduleBarRefresh();
             }
         };
         IntentFilter filter = new IntentFilter();
@@ -286,13 +379,97 @@ public class GlobalBarService extends Service {
                 ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
-    /** 按最新的主题配置重建全局栏 */
+    /** 按最新的主题配置重建全局栏（仅无障碍重连导致窗口丢失时使用） */
     private void reloadBars() {
         themedContext = null;
-        removeStatusBar();
-        removeNavBar();
+        discardBars();
         updateBars();
         applySurfaceAppearance();
+    }
+
+    /**
+     * 主题 / 昼夜变化：窗口保持不动，只重新取色、重新着色并刷新背景。
+     *
+     * 切换主题时重建窗口会反复 addView / removeView，一旦系统回收或移除失败就会出现
+     * 新旧两套栏叠加、只遮住一半的问题。这里沿用原有窗口，只重绑内容。
+     */
+    private void refreshBarAppearance() {
+        themedContext = null;
+        if (statusBarView != null && statusBarView.isAttachedToWindow()) {
+            bindStatusBarViews(statusBarView);
+            updateTimeText();
+            refreshSystemIcons();
+            updateDrivingRecorderIcon();
+            updateGearDisplay();
+        }
+        if (navBarView != null && navBarView.isAttachedToWindow()) {
+            bindTaskbar(navBarView);
+            updateAcTempDisplay(navBarView);
+            updateWindLevelIcon();
+            updateAirDirectionIcon();
+            refreshAcState();
+            refreshFloatingMapButtonIcon(navBarView);
+            refreshMusicButtonIcon(navBarView);
+            refreshCastButtonIcon(navBarView);
+        }
+        applySurfaceAppearance();
+    }
+
+    /** 延时合并刷新请求：切换主题时配置变化 + 主题广播会连续触发，合并成一次刷新 */
+    private void scheduleBarRefresh() {
+        handler.removeCallbacks(refreshTask);
+        handler.postDelayed(refreshTask, 300L);
+    }
+
+    private final Runnable refreshTask = this::refreshBarAppearance;
+
+    /** 释放悬浮栏视图（主题/配置变化或服务退出时使用，下次显示会按新上下文重建） */
+    private void discardBars() {
+        removeStatusBar();
+        removeNavBar();
+        // 兜底清理历史遗留窗口：无障碍重连 / 主题切换时旧窗口可能没被移除
+        for (View view : new ArrayList<>(barViews)) {
+            if (view.isAttachedToWindow()) {
+                removeBarView(view, null);
+            }
+        }
+        barViews.clear();
+        MusicPlayerManager.removeIslandStateListener(islandListener);
+        stopIslandWave();
+        barsDegraded = false;
+        statusBarView = null;
+        navBarView = null;
+        imgWifi = null;
+        imgBluetooth = null;
+        img4gSignal = null;
+        imgDrivingRecorder = null;
+        textTime = null;
+        batteryView = null;
+        islandContainer = null;
+        islandWave = null;
+        islandTitle = null;
+        islandLyric = null;
+        islandWaveIdle = null;
+        islandWaveFrames = null;
+        acTempText = null;
+        imgAcPower = null;
+        imgDefrostFront = null;
+        imgDefrostRear = null;
+        imgAirDirection = null;
+        imgWindLevel = null;
+    }
+
+    /** 预热：先把悬浮栏视图建好（不显示），切换应用时只做 addView */
+    private void prebuildBars() {
+        if (!isAnyBarEnabled()) {
+            return;
+        }
+        try {
+            ensureStatusBarBuilt();
+            ensureNavBarBuilt();
+        } catch (Exception e) {
+            Log.w(TAG, "预热悬浮栏失败: " + e.getMessage());
+        }
     }
 
     private boolean isAnyBarEnabled() {
@@ -302,17 +479,12 @@ public class GlobalBarService extends Service {
     }
 
     /**
-     * 恢复原车系统状态栏 / 导航栏。
+     * 清理旧版本写入的沉浸策略。
      *
-     * 全局栏改为「覆盖式」：原车系统栏继续占位（其它应用的内容不会被我们的悬浮栏压住），
-     * 我们的悬浮栏按原车栏的尺寸精确盖在同一个位置。旧版本用 policy_control
-     * 写入了沉浸策略，这里负责清理，避免升级后原车栏仍是隐藏状态。
+     * 现在原车状态栏 / 导航栏始终显示，本服务按原车栏尺寸精确覆盖，
+     * 旧版本用 policy_control 隐藏原车栏，升级后必须恢复回来。
      */
     private void restoreSystemBars() {
-        // 桌面（含设置弹窗、应用列表）在前台时需要隐藏原车栏，不能被这里重置
-        if (SystemUiHelper.isOwnUiForeground()) {
-            return;
-        }
         try {
             String current = Settings.Global.getString(
                     getContentResolver(), SETTING_POLICY_CONTROL);
@@ -386,12 +558,10 @@ public class GlobalBarService extends Service {
 
     private void updateBars() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        // 自有界面（桌面 / 应用列表）在前台时直接复用桌面自带的栏，避免两层栏叠加变暗
-        boolean ownUiVisible = SystemUiHelper.isOwnUiForeground() || desktopVisible;
-        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true)
-                && !desktopForeground && !ownUiVisible;
-        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true)
-                && !desktopForeground && !ownUiVisible;
+        // 原车栏始终显示，悬浮栏也始终在位（桌面 / 应用列表 / 其它应用一视同仁），
+        // 只按开关决定显示哪几条栏，不再做「自有界面让位」的判断
+        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
+        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
 
         if (!Settings.canDrawOverlays(this)) {
             Log.w(TAG, "未授予悬浮窗权限，无法显示全局栏");
@@ -432,15 +602,23 @@ public class GlobalBarService extends Service {
     }
 
     private void addStatusBar() {
-        if (statusBarAdded) {
+        if (statusBarView != null && statusBarView.isAttachedToWindow()) {
+            // 窗口其实还在（旧标记不准），直接沿用，避免重复 addView 抛「already been added」
+            statusBarAdded = true;
+            statusBarWm = barWindowManager();
+            trackBarView(statusBarView);
             updateTimeText();
             return;
         }
+        if (statusBarAdded && statusBarView != null) {
+            updateTimeText();
+            return;
+        }
+        // 无障碍服务重连或系统回收会连带移除悬浮窗，这里按未添加处理，重新 addView
+        statusBarAdded = false;
+        statusBarWm = null;
         try {
-            statusBarView = LayoutInflater.from(themeContext())
-                    .inflate(R.layout.view_status_bar, null);
-            bindStatusBarViews(statusBarView);
-
+            ensureStatusBarBuilt();
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     systemStatusBarHeight(),
@@ -454,13 +632,17 @@ public class GlobalBarService extends Service {
             params.y = 0;
             WindowManager manager = barWindowManager();
             manager.addView(statusBarView, params);
+            statusBarWm = manager;
             statusBarAdded = true;
+            trackBarView(statusBarView);
+            noteWindowType(params.type);
             applySurfaceAppearance();
             Log.i(TAG, "全局状态栏高度=" + params.height + "px, 类型=" + params.type);
 
             updateTimeText();
             refreshSystemIcons();
-            refreshVehicleState();
+            // 车况要跟车机通信，放到窗口显示之后再查，避免拖慢状态栏出现
+            handler.post(this::refreshVehicleState);
 
             handler.removeCallbacks(statusTicker);
             handler.removeCallbacks(vehicleTicker);
@@ -472,28 +654,67 @@ public class GlobalBarService extends Service {
         }
     }
 
+    /** 构建状态栏视图（只做一次，之后复用） */
+    private void ensureStatusBarBuilt() {
+        if (statusBarView != null) {
+            return;
+        }
+        statusBarView = LayoutInflater.from(themeContext())
+                .inflate(R.layout.view_status_bar, null);
+        bindStatusBarViews(statusBarView);
+    }
+
     private void removeStatusBar() {
         handler.removeCallbacks(statusTicker);
         handler.removeCallbacks(vehicleTicker);
-        if (!statusBarAdded || statusBarView == null) {
+        removeBarView(statusBarView, statusBarWm);
+        statusBarWm = null;
+        statusBarAdded = false;
+    }
+
+    /** 记录添加过的悬浮栏视图，重建时统一清理，避免窗口残留叠层 */
+    private void trackBarView(View view) {
+        if (view != null && !barViews.contains(view)) {
+            barViews.add(view);
+        }
+    }
+
+    /**
+     * 彻底移除一个悬浮栏窗口。
+     *
+     * 窗口可能由无障碍服务的 WindowManager 或服务自身的 WindowManager 添加，
+     * 无障碍重连后旧实例上的 removeView 会失败，这里多个实例逐个尝试，
+     * 保证切换主题 / 昼夜时不会残留旧栏（残留会导致新旧两套栏叠在一起、显示不全）。
+     */
+    private void removeBarView(View view, WindowManager storedWm) {
+        if (view == null) {
             return;
         }
-        try {
-            barWindowManager().removeView(statusBarView);
-        } catch (Exception ignored) {
+        WindowManager[] candidates = {
+                storedWm,
+                barWindowManager(),
+                (WindowManager) getSystemService(WINDOW_SERVICE)
+        };
+        for (WindowManager manager : candidates) {
+            if (manager == null || !view.isAttachedToWindow()) {
+                continue;
+            }
+            try {
+                manager.removeViewImmediate(view);
+            } catch (Exception e) {
+                Log.w(TAG, "移除悬浮栏窗口失败: " + e.getMessage());
+            }
         }
-        statusBarView = null;
-        statusBarAdded = false;
-        imgWifi = null;
-        imgBluetooth = null;
-        img4gSignal = null;
-        imgDrivingRecorder = null;
-        textTime = null;
-        batteryView = null;
+        if (view.isAttachedToWindow()) {
+            Log.w(TAG, "悬浮栏窗口残留在窗口管理器上，保留在底层不再复用");
+        }
+        barViews.remove(view);
     }
 
     /** 绑定与桌面共用的状态栏控件 */
     private void bindStatusBarViews(View root) {
+        // 悬浮栏盖在原车状态栏之上，空白区域吞掉触摸，避免点穿到被盖住的原车按钮
+        root.setOnTouchListener((v, event) -> true);
         textTime = root.findViewById(R.id.text_time_only);
         imgWifi = root.findViewById(R.id.img_wifi);
         imgBluetooth = root.findViewById(R.id.img_bluetooth);
@@ -501,11 +722,17 @@ public class GlobalBarService extends Service {
         imgDrivingRecorder = root.findViewById(R.id.img_driving_recorder);
         batteryView = root.findViewById(R.id.battery_view);
 
-        // 灵动岛歌词区在全局栏不显示
-        View island = root.findViewById(R.id.island_lyric_container);
-        if (island != null) {
-            island.setVisibility(View.GONE);
+        // 灵动岛歌词区：桌面在前台时显示当前歌曲与歌词，与桌面状态栏一致
+        islandContainer = root.findViewById(R.id.island_lyric_container);
+        islandWave = root.findViewById(R.id.img_island_wave);
+        islandTitle = root.findViewById(R.id.text_island_title);
+        islandLyric = root.findViewById(R.id.text_island_lyric);
+        if (islandLyric != null) {
+            islandLyric.setSelected(true); // 触发跑马灯滚动
         }
+        loadIslandWaveFrames();
+        MusicPlayerManager.addIslandStateListener(islandListener);
+        applyIslandState();
 
         // 语音助手图标本身是彩色渐变，不能套单色染色，否则会变成纯色
         ImageView voiceIcon = root.findViewById(R.id.img_voice_assistant);
@@ -522,16 +749,81 @@ public class GlobalBarService extends Service {
         updateDrivingRecorderIcon();
     }
 
+    /** 灵动岛素材与桌面一致：空闲帧 Y1，播放帧 Y11~Y15 */
+    private void loadIslandWaveFrames() {
+        islandWaveIdle = loadAsset("webui/img/island/Y1.png");
+        islandWaveFrames = new Bitmap[5];
+        for (int i = 0; i < islandWaveFrames.length; i++) {
+            islandWaveFrames[i] = loadAsset("webui/img/island/Y" + (11 + i) + ".png");
+        }
+    }
+
+    /** 应用灵动岛状态：只有桌面在前台、且拿到歌曲或歌词时才显示 */
+    private void applyIslandState() {
+        if (islandContainer == null) {
+            return;
+        }
+        boolean visible = desktopForeground
+                && !(islandTitleText.isEmpty() && islandLyricText.isEmpty());
+        islandContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
+        setIslandText(islandTitle, islandTitleText);
+        setIslandText(islandLyric, islandLyricText);
+        if (visible && islandPlaying) {
+            startIslandWave();
+        } else {
+            stopIslandWave();
+        }
+    }
+
+    private void setIslandText(TextView view, String text) {
+        if (view != null && !view.getText().toString().equals(text)) {
+            view.setText(text);
+        }
+    }
+
+    private void startIslandWave() {
+        if (islandWave == null || islandWaveFrames == null || islandWaveTask != null) {
+            return;
+        }
+        islandWaveTask = new Runnable() {
+            @Override
+            public void run() {
+                islandWave.setImageBitmap(islandWaveFrames[islandWaveIndex]);
+                islandWaveIndex = (islandWaveIndex + 1) % islandWaveFrames.length;
+                handler.postDelayed(this, 150L);
+            }
+        };
+        handler.post(islandWaveTask);
+    }
+
+    private void stopIslandWave() {
+        if (islandWaveTask != null) {
+            handler.removeCallbacks(islandWaveTask);
+            islandWaveTask = null;
+        }
+        islandWaveIndex = 0;
+        if (islandWave != null && islandWaveIdle != null) {
+            islandWave.setImageBitmap(islandWaveIdle);
+        }
+    }
+
     // ==================== 全局任务栏 ====================
 
     private void addNavBar() {
-        if (navBarAdded) {
+        if (navBarView != null && navBarView.isAttachedToWindow()) {
+            navBarAdded = true;
+            navBarWm = barWindowManager();
+            trackBarView(navBarView);
             return;
         }
+        if (navBarAdded && navBarView != null) {
+            return;
+        }
+        // 无障碍服务重连或系统回收会连带移除悬浮窗，这里按未添加处理，重新 addView
+        navBarAdded = false;
+        navBarWm = null;
         try {
-            navBarView = LayoutInflater.from(themeContext())
-                    .inflate(R.layout.view_taskbar, null);
-            bindTaskbar(navBarView);
+            ensureNavBarBuilt();
 
             int navHeight = systemNavBarHeight();
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
@@ -548,13 +840,17 @@ public class GlobalBarService extends Service {
             params.y = screenHeight() - navHeight;
             WindowManager manager = barWindowManager();
             manager.addView(navBarView, params);
+            navBarWm = manager;
             navBarAdded = true;
+            trackBarView(navBarView);
+            noteWindowType(params.type);
             applySurfaceAppearance();
             Log.i(TAG, "全局任务栏高度=" + params.height + "px, y=" + params.y
                     + ", 类型=" + params.type);
 
             applyAcState(null);
-            refreshAcState();
+            // 空调状态要跟车机通信，放到窗口显示之后再查，避免拖慢任务栏出现
+            handler.post(this::refreshAcState);
             handler.removeCallbacks(acTicker);
             handler.postDelayed(acTicker, AC_REFRESH_INTERVAL);
             Log.i(TAG, "全局任务栏已显示");
@@ -563,36 +859,31 @@ public class GlobalBarService extends Service {
         }
     }
 
-    private void removeNavBar() {
-        handler.removeCallbacks(acTicker);
-        if (!navBarAdded || navBarView == null) {
+    /** 构建任务栏视图（只做一次，之后复用） */
+    private void ensureNavBarBuilt() {
+        if (navBarView != null) {
             return;
         }
-        try {
-            barWindowManager().removeView(navBarView);
-        } catch (Exception ignored) {
-        }
-        navBarView = null;
+        navBarView = LayoutInflater.from(themeContext())
+                .inflate(R.layout.view_taskbar, null);
+        bindTaskbar(navBarView);
+    }
+
+    private void removeNavBar() {
+        handler.removeCallbacks(acTicker);
+        removeBarView(navBarView, navBarWm);
+        navBarWm = null;
         navBarAdded = false;
-        acTempText = null;
-        imgAcPower = null;
-        imgDefrostFront = null;
-        imgDefrostRear = null;
-        imgAirDirection = null;
-        imgWindLevel = null;
     }
 
     /**
      * 应用全局状态栏 / 导航栏背景。
      *
-     * 桌面 / 应用列表（自有界面）在前台时，用和桌面完全一致的半透明样式；
-     * 只有切到其它应用时才改用遮罩底色，把下面原车状态栏 / 导航栏盖住。
+     * 原车栏始终显示、悬浮栏常驻其上，因此一律用实底遮罩底色，
+     * 避免原车的图标 / 文字从下面透出来。
      */
     private void applySurfaceAppearance() {
-        boolean covering = !SystemUiHelper.isOwnUiForeground();
-        GradientDrawable background = covering
-                ? SurfaceAppearance.buildOverlayBarDrawable(themeContext())
-                : SurfaceAppearance.buildBarDrawable(themeContext());
+        GradientDrawable background = SurfaceAppearance.buildOverlayBarDrawable(themeContext());
         if (statusBarView != null) {
             statusBarView.setBackground(background);
         }
@@ -603,6 +894,8 @@ public class GlobalBarService extends Service {
 
     /** 绑定与桌面共用的任务栏控件与交互 */
     private void bindTaskbar(View root) {
+        // 悬浮栏盖在原车任务栏之上，空白区域吞掉触摸，避免点穿到被盖住的原车按钮
+        root.setOnTouchListener((v, event) -> true);
         acTempText = root.findViewById(R.id.ac_temp_text);
         imgAcPower = root.findViewById(R.id.img_ac_power);
         imgDefrostFront = root.findViewById(R.id.img_defrost_front);
@@ -640,8 +933,6 @@ public class GlobalBarService extends Service {
         setTintedIcon(imgDefrostFront, "webui/img/navbar/ac_bar_front_defrost0.png");
         applyBrightIcon(imgDefrostFront);
         setTintedIcon(imgDefrostRear, "webui/img/navbar/ac_bar_back_defrost0.png");
-        setTintedIcon(root.findViewById(R.id.img_settings),
-                "webui/img/navbar/sys_nav_bar_car.png");
         setTintedIcon(root.findViewById(R.id.img_show_apps),
                 "webui/img/navbar/sys_nav_bar_apps.png");
         updateAirDirectionIcon();
@@ -701,7 +992,6 @@ public class GlobalBarService extends Service {
         bindButton(root.findViewById(R.id.btn_floating_map), this::toggleFloatingMap);
         bindButton(root.findViewById(R.id.btn_cast_toggle), this::toggleCast);
         bindButton(root.findViewById(R.id.btn_music_toggle), this::openMusicApp);
-        bindButton(root.findViewById(R.id.btn_desktop_settings), this::openDesktop);
         bindButton(root.findViewById(R.id.btn_show_apps), this::openAppDrawer);
         refreshFloatingMapButtonIcon(root);
         refreshCastButtonIcon(root);
@@ -1242,9 +1532,13 @@ public class GlobalBarService extends Service {
         view.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
     }
 
-    /** 图标提亮：压成纯白并抬高透明度，解决空调开关/前除霜图标偏暗的问题 */
+    /** 图标提亮：夜间压成纯白并抬高透明度；日间跟随主题色，避免浅色底上出现白色图标 */
     private void applyBrightIcon(ImageView view) {
         if (view == null) {
+            return;
+        }
+        if (!isNightMode()) {
+            view.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
             return;
         }
         float[] matrix = {
@@ -1321,8 +1615,16 @@ public class GlobalBarService extends Service {
     }
 
     private Bitmap loadAsset(String path) {
+        Bitmap cached = assetCache == null ? null : assetCache.get(path);
+        if (cached != null) {
+            return cached;
+        }
         try (InputStream inputStream = getAssets().open(path)) {
-            return BitmapFactory.decodeStream(inputStream);
+            Bitmap bitmap = BitmapFactory.decodeStream(inputStream);
+            if (bitmap != null && assetCache != null) {
+                assetCache.put(path, bitmap);
+            }
+            return bitmap;
         } catch (Exception e) {
             Log.w(TAG, "加载图标失败: " + path);
             return null;

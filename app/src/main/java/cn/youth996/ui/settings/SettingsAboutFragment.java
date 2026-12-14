@@ -245,8 +245,6 @@ public class SettingsAboutFragment extends Fragment {
                 .setPositiveButton("立即下载", (d, which) -> openDownload(info.downloadUrl))
                 .setNegativeButton("稍后再说", null)
                 .create();
-        // 弹窗是独立窗口，需单独隐藏原车系统栏
-        dialog.setOnShowListener(d -> cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog));
         dialog.show();
     }
 

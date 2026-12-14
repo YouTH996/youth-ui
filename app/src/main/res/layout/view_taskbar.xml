@@ -309,7 +309,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 右侧：悬浮地图 / 音乐 / 设置 / 应用 -->
+    <!-- 右侧：悬浮地图 / 投屏 / 音乐 / 应用 / 设置 -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
@@ -367,22 +367,6 @@
                 android:layout_width="50dp"
                 android:layout_height="50dp"
                 android:padding="8dp"
-                android:scaleType="fitCenter" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/btn_desktop_settings"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/icon_background_selector">
-
-            <ImageView
-                android:id="@+id/img_settings"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
                 android:scaleType="fitCenter" />
         </LinearLayout>
 

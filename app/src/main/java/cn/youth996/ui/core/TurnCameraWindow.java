@@ -352,18 +352,12 @@ public final class TurnCameraWindow {
                 // 直连取流：直接释放摄像头，把画面让给原厂倒车影像
                 directMode = false;
                 directView.hide();
-                stopHiddenAvcPreview();
-                // 隐藏的 360 刚被退出，原厂可能已经错过了这一次 R 档触发，
-                // 这时主动请求它重新拉起，倒车全景才能在档位仍在 R 时显示出来
-                sendAvcCommandDelayed(AvcViewSwitcher.MSG_SHOW, 1500L);
-                Log.i(TAG, "倒车档收起转向小窗（直连），已释放摄像头");
-            } else {
-                // 虚拟屏销毁时 360 的 Activity 会一起被移除（不会自动搬回主屏），
-                // 原厂那边又以为界面已经显示过了、不会再触发，所以需要主动拉回主屏
-                PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
-                Log.i(TAG, "倒车档收起转向小窗，主动恢复全屏倒车影像");
-                ensureAvcOnMainDisplay(1000L);
             }
+            stopHiddenAvcPreview();
+            // 虚拟屏里的 360 被收掉后，原厂这次 R 档触发往往已经被错过，
+            // 这里只在「仍然处于 R 档」且 360 没显示时才请求它重新拉起
+            ensureAvcOnMainDisplayIfReverse(1200L);
+            Log.i(TAG, "倒车档收起转向小窗，恢复全屏倒车影像");
         }
     }
 
@@ -544,22 +538,40 @@ public final class TurnCameraWindow {
             return;
         }
         hiddenAvcPreview = false;
-        PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
-        // 释放虚拟屏后，屏里的 360 Activity 会被系统搬回主屏继续存在，
-        // 它的上下文仍挂在原厂 ContextManager 里，挂 R 档时原厂会误判
-        // 「界面已经显示过」而不再拉起倒车全景。这里显式通知它退出，
-        // 把上下文清干净，倒车全景才能走正常的冷启动流程。
-        sendAvcCommandDelayed(AvcViewSwitcher.MSG_EXIT, 400L);
+        // 先让虚拟屏里的原厂 360 退出，再释放虚拟屏：
+        // 否则它的 ContextManager 里会留着「界面已显示」的上下文，
+        // 挂 R 档时原厂误判为已经在显示，就不再拉起倒车全景了（实测现象）
+        final Context appContext = host != null ? host.getApplicationContext() : null;
+        if (appContext != null) {
+            AvcViewSwitcher.get().sendCommand(appContext, AvcViewSwitcher.MSG_EXIT);
+        }
+        main.postDelayed(() -> PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE), 350L);
         Log.i(TAG, "已停止隐藏的原厂 360 预览");
     }
 
-    /** 延时给原厂 360 发一条 Messenger 指令（host 可能已空，先取应用上下文） */
-    private void sendAvcCommandDelayed(final int what, long delay) {
-        if (host == null) {
+    /**
+     * 收起小窗后若仍在倒车档、而原厂 360 没显示出来，就请求原厂重新拉起一次。
+     *
+     * 小窗期间 360 的 Activity 在虚拟屏里，档位切到 R 时原厂这次触发会被错过；
+     * 这里只在「仍是 R 档」时才补一条拉起指令，切出 R 档后不会再弹任何画面。
+     */
+    private void ensureAvcOnMainDisplayIfReverse(long delayMs) {
+        final Context appContext = host != null ? host.getApplicationContext() : null;
+        if (appContext == null) {
             return;
         }
-        final Context context = host.getApplicationContext();
-        main.postDelayed(() -> AvcViewSwitcher.get().sendCommand(context, what), delay);
+        io.execute(() -> {
+            SystemClock.sleep(delayMs);
+            if (!polling || !reverseGear) {
+                Log.i(TAG, "已不是倒车档，跳过拉起倒车全景");
+                return;
+            }
+            if (isAvcForeground()) {
+                return;
+            }
+            AvcViewSwitcher.get().sendCommand(appContext, AvcViewSwitcher.MSG_SHOW);
+            Log.i(TAG, "仍在倒车档，请求原厂拉起倒车全景");
+        });
     }
 
     /** 直连不可用：回退到把原厂 360 拉进虚拟屏再裁切的旧方案 */
@@ -705,55 +717,6 @@ public final class TurnCameraWindow {
             bringDesktopToFront();
         }
         Log.i(TAG, "转向小窗已关闭");
-    }
-
-    /**
-     * 兜底把原厂 360 拉到主屏全屏显示
-     *
-     * 小窗运行期间 360 的 Activity 在虚拟屏里：挂 R 档时原厂认为界面已经显示、
-     * 不再启动；虚拟屏销毁时 Activity 又不会搬回主屏，结果主屏什么都没有。
-     * 这里等原厂一小段时间，仍未在前台就主动 am start 到主屏。
-     */
-    private void ensureAvcOnMainDisplay(long delayMs) {
-        final Context context = host;
-        if (context == null) {
-            return;
-        }
-        io.execute(() -> {
-            SystemClock.sleep(delayMs);
-            if (isAvcForeground()) {
-                return;
-            }
-            try {
-                new AdbEnhancedClient(context, "127.0.0.1", 5555)
-                        .runShellCommand("am start -n " + AVC_ACTIVITY,
-                                new AdbEnhancedClient.AdbEnhancedCallback() {
-                                    @Override
-                                    public void onConnectionSuccess() {
-                                    }
-
-                                    @Override
-                                    public void onConnectionFailed(String error) {
-                                        Log.w(TAG, "拉起全屏 360 失败: " + error);
-                                    }
-
-                                    @Override
-                                    public void onCommandExecuted(boolean success, String output) {
-                                        Log.i(TAG, "拉起全屏 360: " + success + " " + output);
-                                    }
-
-                                    @Override
-                                    public void onPermissionGranted(String permission) {
-                                    }
-
-                                    @Override
-                                    public void onPermissionDenied(String permission, String reason) {
-                                    }
-                                });
-            } catch (Exception e) {
-                Log.e(TAG, "拉起全屏 360 异常: " + e.getMessage());
-            }
-        });
     }
 
     /**

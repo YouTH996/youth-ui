@@ -89,8 +89,8 @@ public class AppDrawerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // 应用列表是独立窗口，需单独隐藏原车系统栏，避免原车任务栏露出来
-        cn.youth996.ui.core.SystemUiHelper.hideSystemBars(getWindow());
+        // 原车系统栏始终显示，应用列表内容铺到系统栏后面，由全局悬浮栏盖住原车栏
+        layoutUnderSystemBars();
         // 不要窗口级遮罩：它会把桌面任务栏一起压暗，这里只压暗中间内容区
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         getWindow().setDimAmount(0f);
@@ -113,8 +113,8 @@ public class AppDrawerActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 从其他应用返回（如输入法、系统弹窗）后系统栏可能重新出现，重新隐藏
-        cn.youth996.ui.core.SystemUiHelper.hideSystemBars(getWindow());
+        // 从其他应用返回（如输入法、系统弹窗）后重新铺满，保证列表不被系统栏挤压
+        layoutUnderSystemBars();
         // 卸载应用后返回时刷新列表
         if (adapter == null) {
             return;
@@ -128,17 +128,15 @@ public class AppDrawerActivity extends AppCompatActivity {
         adapter.notifyDataSetChanged();
     }
 
-    @Override
-    protected void onStart() {
-        super.onStart();
-        // 应用列表可见期间用全局策略隐藏原车系统栏
-        cn.youth996.ui.core.SystemUiHelper.onOwnUiResumed(this);
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-        cn.youth996.ui.core.SystemUiHelper.onOwnUiPaused(this);
+    /** 内容铺到原车系统栏后面：原车栏继续占位，由全局悬浮栏盖住它 */
+    private void layoutUnderSystemBars() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        getWindow().setFlags(
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
     }
 
     /**

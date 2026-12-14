@@ -181,8 +181,6 @@ public class AutomationEditorDialog extends DialogFragment {
         Dialog dialog = getDialog();
         if (dialog != null && dialog.getWindow() != null) {
             dialog.getWindow().setLayout(dpToPx(920), dpToPx(560));
-            // 弹窗是独立窗口，需单独隐藏原车系统栏
-            cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog.getWindow());
         }
     }
 
@@ -565,8 +563,6 @@ public class AutomationEditorDialog extends DialogFragment {
                 })
                 .setNegativeButton("取消", null)
                 .create();
-        // 弹窗是独立窗口，需单独隐藏原车系统栏
-        dialog.setOnShowListener(d -> cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog));
         dialog.show();
     }
 

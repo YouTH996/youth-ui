@@ -87,6 +87,29 @@ public class MusicPlayerManager {
     private Runnable lyricsUpdateRunnable;
     
     private OnMusicUpdateListener listener;
+
+    /** 全局状态栏等没有界面的一方，通过该回调复用桌面状态栏的灵动岛内容 */
+    public interface IslandStateListener {
+        void onIslandState(String title, String lyric, boolean playing);
+    }
+
+    private static final List<IslandStateListener> ISLAND_LISTENERS = new ArrayList<>();
+    private static String sharedIslandTitle = "";
+    private static String sharedIslandLyric = "";
+    private static boolean sharedIslandPlaying;
+
+    /** 注册灵动岛状态回调，注册时立即回调一次当前状态 */
+    public static void addIslandStateListener(IslandStateListener l) {
+        if (l == null || ISLAND_LISTENERS.contains(l)) {
+            return;
+        }
+        ISLAND_LISTENERS.add(l);
+        l.onIslandState(sharedIslandTitle, sharedIslandLyric, sharedIslandPlaying);
+    }
+
+    public static void removeIslandStateListener(IslandStateListener l) {
+        ISLAND_LISTENERS.remove(l);
+    }
     
     public interface OnMusicUpdateListener {
         void onMusicUpdate(String packageName, String title, String artist, Bitmap albumArt, boolean isPlaying);
@@ -200,6 +223,17 @@ public class MusicPlayerManager {
     private void updateIslandLyric(String text) {
         setTextIfChanged(islandLyric, text == null ? "" : text);
         updateIslandVisibility();
+        publishIslandState();
+    }
+
+    /** 把歌名 / 当前歌词 / 播放状态同步给界面外的一方（全局状态栏复用同一份灵动岛内容） */
+    private void publishIslandState() {
+        sharedIslandTitle = currentTitle == null ? "" : currentTitle;
+        sharedIslandLyric = islandLyric == null ? "" : islandLyric.getText().toString();
+        sharedIslandPlaying = isPlaying;
+        for (IslandStateListener l : new ArrayList<>(ISLAND_LISTENERS)) {
+            l.onIslandState(sharedIslandTitle, sharedIslandLyric, sharedIslandPlaying);
+        }
     }
 
     /**
@@ -350,6 +384,8 @@ public class MusicPlayerManager {
                                    currentAlbumArt, isPlaying);
             listener.onPlaybackStateChanged(isPlaying);
         }
+
+        publishIslandState();
     }
     
     private void stopLyricsUpdateTimer() {

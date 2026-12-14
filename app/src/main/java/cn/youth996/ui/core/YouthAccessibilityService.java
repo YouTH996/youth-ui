@@ -146,6 +146,10 @@ public class YouthAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         Log.i(TAG, "【无障碍服务】服务连接成功");
 
+        // 全局状态栏 / 任务栏需要无障碍窗口类型才盖得住原车栏，
+        // 服务启动早于无障碍绑定时会退化成低层级窗口，这里让它重建一次
+        cn.youth996.ui.service.GlobalBarService.onAccessibilityReady();
+
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
             // 服务能力完全由 res/xml/accessibility_service_config.xml 声明，

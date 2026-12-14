@@ -41,6 +41,9 @@ public class BootReceiver extends BroadcastReceiver {
         } else if ("android.intent.action.SCREEN_ON".equals(action)) {
             Log.d(TAG, "接收到屏幕亮起广播");
             handleScreenOn(context);
+        } else if ("android.intent.action.MY_PACKAGE_REPLACED".equals(action)) {
+            Log.d(TAG, "覆盖安装完成，恢复全局状态栏/导航栏");
+            GlobalBarService.sync(context);
         }
     }
 
