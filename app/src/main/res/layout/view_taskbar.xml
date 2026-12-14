@@ -371,6 +371,24 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/btn_byd_settings"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/icon_background_selector"
+            android:contentDescription="原车设置">
+
+            <ImageView
+                android:id="@+id/img_byd_settings"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:padding="2dp"
+                android:scaleType="fitCenter" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/btn_show_apps"
             android:layout_width="56dp"
             android:layout_height="56dp"

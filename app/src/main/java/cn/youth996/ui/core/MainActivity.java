@@ -2848,6 +2848,12 @@ public class MainActivity extends AppCompatActivity {
             loadUiIcon("webui/img/navbar/sys_nav_bar_apps.png", imgShowApps);
         }
 
+        // 原车设置图标（直接使用车机自带设置应用的图标）
+        ImageView imgBydSettings = findViewById(R.id.img_byd_settings);
+        if (imgBydSettings != null) {
+            loadCarSettingsIcon(imgBydSettings);
+        }
+
         // 后除霜图标
         loadUiIcon("webui/img/navbar/ac_bar_back_defrost0.png", imgDefrostRear);
 
@@ -2856,6 +2862,29 @@ public class MainActivity extends AppCompatActivity {
         ImageView imgWindPlus = findViewById(R.id.img_wind_plus);
         loadUiIcon("webui/img/navbar/air_control_jian.png", imgWindMinus);
         loadUiIcon("webui/img/navbar/air_control_jia.png", imgWindPlus);
+    }
+
+    private static final String CAR_SETTINGS_PACKAGE = "com.byd.carsettings";
+    private static final String CAR_SETTINGS_ACTIVITY = "com.byd.carsettings.MainActivity";
+
+    /** 原车设置图标：使用原车导航栏图标资源，取不到时保留本地设置图标 */
+    private void loadCarSettingsIcon(ImageView target) {
+        target.setImageResource(R.drawable.ic_settings);
+        loadUiIcon("webui/img/navbar/sys_nav_bar_car.png", target);
+    }
+
+    /** 打开原车设置 */
+    private void openCarSettings() {
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new android.content.ComponentName(
+                    CAR_SETTINGS_PACKAGE, CAR_SETTINGS_ACTIVITY));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Log.e(TAG, "启动原车设置失败: " + e.getMessage(), e);
+            Toast.makeText(this, "未找到原车设置", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /**
@@ -3474,6 +3503,13 @@ public class MainActivity extends AppCompatActivity {
         applyPressScale(findViewById(R.id.btn_air_direction), 1.2f);
         applyPressScale(findViewById(R.id.btn_defrost_front), 1.2f);
         applyPressScale(findViewById(R.id.btn_defrost_rear), 1.2f);
+
+        // 原车设置（位于应用管理左侧）
+        View btnBydSettings = findViewById(R.id.btn_byd_settings);
+        if (btnBydSettings != null) {
+            applyPressScale(btnBydSettings, 1.2f);
+            btnBydSettings.setOnClickListener(v -> openCarSettings());
+        }
 
         // 显示应用弹窗（点击启动 AppDrawerActivity）
         View btnShowApps = findViewById(R.id.btn_show_apps);

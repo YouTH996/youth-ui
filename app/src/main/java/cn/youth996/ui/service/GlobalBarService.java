@@ -935,6 +935,11 @@ public class GlobalBarService extends Service {
         setTintedIcon(imgDefrostRear, "webui/img/navbar/ac_bar_back_defrost0.png");
         setTintedIcon(root.findViewById(R.id.img_show_apps),
                 "webui/img/navbar/sys_nav_bar_apps.png");
+        // 原车设置图标：使用原车导航栏图标资源，保持和桌面任务栏一致
+        if (root.findViewById(R.id.img_byd_settings) != null) {
+            setTintedIcon(root.findViewById(R.id.img_byd_settings),
+                    "webui/img/navbar/sys_nav_bar_car.png");
+        }
         updateAirDirectionIcon();
         updateWindLevelIcon();
         updateAcTempDisplay(root);
@@ -992,6 +997,7 @@ public class GlobalBarService extends Service {
         bindButton(root.findViewById(R.id.btn_floating_map), this::toggleFloatingMap);
         bindButton(root.findViewById(R.id.btn_cast_toggle), this::toggleCast);
         bindButton(root.findViewById(R.id.btn_music_toggle), this::openMusicApp);
+        bindButton(root.findViewById(R.id.btn_byd_settings), this::openCarSettings);
         bindButton(root.findViewById(R.id.btn_show_apps), this::openAppDrawer);
         refreshFloatingMapButtonIcon(root);
         refreshCastButtonIcon(root);
@@ -1057,6 +1063,20 @@ public class GlobalBarService extends Service {
             startActivity(intent);
         } catch (Exception e) {
             Log.e(TAG, "打开应用列表失败: " + e.getMessage());
+        }
+    }
+
+    /** 打开原车设置 */
+    private void openCarSettings() {
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new android.content.ComponentName(
+                    "com.byd.carsettings", "com.byd.carsettings.MainActivity"));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Log.e(TAG, "打开原车设置失败: " + e.getMessage());
+            toast("未找到原车设置");
         }
     }
 
