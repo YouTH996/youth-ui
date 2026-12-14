@@ -177,6 +177,9 @@ public class AppDrawerAdapter extends RecyclerView.Adapter<AppDrawerAdapter.AppV
                         openOnDesktopPip(appInfo.packageName);
                         return;
                     }
+                    // 其它应用若正显示在画中画窗口里，先收起画中画再全屏打开，
+                    // 避免回到桌面时被 resumeAll 把任务重新拉回虚拟屏
+                    hidePipWindow(appInfo.packageName);
                     // 使用上下文启动Activity
                     context.startActivity(appInfo.intent);
                 }
@@ -212,6 +215,13 @@ public class AppDrawerAdapter extends RecyclerView.Adapter<AppDrawerAdapter.AppV
             }
         }
 
+        /** 全屏打开前收起该应用的画中画窗口（未显示时无操作） */
+        private void hidePipWindow(String packageName) {
+            if (PipDisplayManager.get().isShowing(packageName)) {
+                PipDisplayManager.get().hide(packageName);
+            }
+        }
+
         /**
          * 显示应用信息对话框
          *
@@ -235,6 +245,7 @@ public class AppDrawerAdapter extends RecyclerView.Adapter<AppDrawerAdapter.AppV
             dialog.findViewById(R.id.btn_action_open).setOnClickListener(v -> {
                 dialog.dismiss();
                 if (appInfo.intent != null) {
+                    hidePipWindow(appInfo.packageName);
                     context.startActivity(appInfo.intent);
                 }
             });

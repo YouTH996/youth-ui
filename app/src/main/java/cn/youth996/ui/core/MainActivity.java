@@ -3528,48 +3528,12 @@ public class MainActivity extends AppCompatActivity {
         }
         
         // ==================== 悬浮地图状态切换按钮 ====================
-        // 单个按钮：根据当前是否显示悬浮地图，切换图标和点击行为
-        //   - 未显示（默认） → 显示地图图标，点击 → 开启悬浮地图
-        //   - 已显示         → 显示关闭图标，点击 → 关闭悬浮地图
+        // 单个按钮：按当前地图模式切换显隐。
+        // 画中画模式切换桌面内嵌的画中画地图，悬浮模式切换高德悬浮地图；
+        // 车模 / 控车卡片显示时先退出车辆详情，避免与地图互相遮挡。
         View btnFloatingMap = findViewById(R.id.btn_floating_map);
         if (btnFloatingMap != null) {
-            btnFloatingMap.setOnClickListener(v -> {
-                // 车机卡片显示中：先退出车辆详情（退出会自动恢复此前开启的悬浮地图），
-                // 避免悬浮地图与车机卡片同时显示
-                if (vehicleDetailVisible) {
-                    setVehicleDetailVisible(false);
-                    if (!cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)
-                            && !cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()) {
-                        if (cn.youth996.ui.core.FloatingWindowManager.isAmapInstalled(this)) {
-                            cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(this);
-                            Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
-                        } else {
-                            Toast.makeText(this, "请先安装高德地图车机版", Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                    refreshFloatingMapButtonIcon();
-                    return;
-                }
-                if (cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)) {
-                    toggleEmbeddedPipMap();
-                } else if (cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()) {
-                    // 当前已显示 → 点击关闭
-                    Log.i(TAG, "【悬浮地图】点击关闭悬浮");
-                    cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
-                    Toast.makeText(this, "悬浮地图已关闭", Toast.LENGTH_SHORT).show();
-                } else {
-                    // 当前未显示 → 检查安装后开启
-                    Log.i(TAG, "【悬浮地图】点击开启悬浮");
-                    if (!cn.youth996.ui.core.FloatingWindowManager.isAmapInstalled(this)) {
-                        Log.w(TAG, "【悬浮地图】高德地图未安装");
-                        Toast.makeText(this, "请先安装高德地图车机版", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(this);
-                    Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
-                }
-                refreshFloatingMapButtonIcon();
-            });
+            btnFloatingMap.setOnClickListener(v -> handleTaskbarMapClick());
         }
 
         // ==================== 音乐显示/隐藏切换按钮 ====================
@@ -3597,7 +3561,7 @@ public class MainActivity extends AppCompatActivity {
      *   - 音乐卡片模式：显隐 music_player_card
      *   - 音乐画中画模式：显隐音乐画中画窗口
      */
-    private void toggleMusicVisibility() {
+    public void toggleMusicVisibility() {
         String musicPackage = DesktopCardSettings.getMusicPackage(this);
         boolean musicPip = DesktopCardSettings.isMusicPipMode(this)
                 && !musicPackage.isEmpty()
@@ -3688,17 +3652,7 @@ public class MainActivity extends AppCompatActivity {
     private void refreshMusicButtonIcon() {
         ImageView img = findViewById(R.id.img_music_state_icon);
         if (img == null) return;
-        boolean showing;
-        String musicPackage = DesktopCardSettings.getMusicPackage(this);
-        boolean musicPip = DesktopCardSettings.isMusicPipMode(this)
-                && !musicPackage.isEmpty()
-                && !musicPackage.equals(getPackageName());
-        if (musicPip) {
-            showing = PipDisplayManager.get().isShowing(musicPackage);
-        } else {
-            View card = findViewById(R.id.music_player_card);
-            showing = card != null && card.getVisibility() == View.VISIBLE;
-        }
+        boolean showing = isMusicShowing();
         img.setImageResource(showing
                 ? R.drawable.ic_nav_music_off
                 : R.drawable.ic_nav_music);
@@ -3706,6 +3660,27 @@ public class MainActivity extends AppCompatActivity {
                 ? getResources().getColor(R.color.icon_tint_dark, getTheme())
                 : getResources().getColor(R.color.icon_tint_light, getTheme());
         img.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+        // 桌面任务栏与全局任务栏共用同一状态，刷新时同步全局栏图标
+        cn.youth996.ui.service.GlobalBarService.refreshMusicState();
+    }
+
+    /**
+     * 音乐卡片 / 画中画窗口当前是否显示（桌面任务栏与全局任务栏共用）。
+     */
+    public static boolean isMusicShowing() {
+        MainActivity activity = instance;
+        if (activity == null) {
+            return false;
+        }
+        String musicPackage = DesktopCardSettings.getMusicPackage(activity);
+        boolean musicPip = DesktopCardSettings.isMusicPipMode(activity)
+                && !musicPackage.isEmpty()
+                && !musicPackage.equals(activity.getPackageName());
+        if (musicPip) {
+            return PipDisplayManager.get().isShowing(musicPackage);
+        }
+        View card = activity.findViewById(R.id.music_player_card);
+        return card != null && card.getVisibility() == View.VISIBLE;
     }
 
     // ==================== 窗口自定义实时预览 ====================
@@ -3792,6 +3767,68 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "画中画地图已显示", Toast.LENGTH_SHORT).show();
         }
         refreshFloatingMapButtonIcon();
+    }
+
+    /**
+     * 任务栏地图按钮的统一处理（桌面任务栏与全局任务栏共用）。
+     *
+     * 画中画模式切换桌面内嵌的画中画地图，悬浮模式切换高德悬浮地图；
+     * 车模 / 控车卡片与地图共用桌面中央区域，点击地图按钮时先退出车辆详情。
+     */
+    public void handleTaskbarMapClick() {
+        // 地图（悬浮地图 / 画中画地图）都属于桌面界面，桌面不在前台时不允许操作
+        if (!desktopWindowFocused && !TurnCameraWindow.get().isShowing()) {
+            Toast.makeText(this, "请回到桌面后再开启悬浮地图", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        boolean exitedDetail = vehicleDetailVisible;
+        if (exitedDetail) {
+            // 退出车模与控车卡片；悬浮地图会按原开启状态自动恢复
+            setVehicleDetailVisible(false);
+        }
+
+        if (cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)) {
+            // 画中画模式：只切换桌面内嵌画中画地图
+            String mapPackage = getMapPackage();
+            boolean showing = PipDisplayManager.get().isShowing(mapPackage);
+            if (showing) {
+                // 车模刚退出时画中画地图本来就该保持显示，不再当作「关闭」
+                if (!exitedDetail) {
+                    Log.i(TAG, "【画中画】点击关闭");
+                    toggleEmbeddedPipMap();
+                }
+            } else if (!cn.youth996.ui.core.FloatingWindowManager.isAmapInstalled(this)) {
+                Toast.makeText(this, "请先安装高德地图车机版", Toast.LENGTH_SHORT).show();
+            } else {
+                Log.i(TAG, "【画中画】点击开启");
+                toggleEmbeddedPipMap();
+            }
+            refreshFloatingMapButtonIcon();
+            cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
+            return;
+        }
+
+        if (!cn.youth996.ui.core.FloatingWindowManager.isAmapInstalled(this)) {
+            Log.w(TAG, "【悬浮地图】高德地图未安装");
+            Toast.makeText(this, "请先安装高德地图车机版", Toast.LENGTH_SHORT).show();
+        } else if (cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()) {
+            if (!exitedDetail) {
+                Log.i(TAG, "【悬浮地图】点击关闭悬浮");
+                cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
+                Toast.makeText(this, "悬浮地图已关闭", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
+            }
+        } else if (exitedDetail || canShowFloatMap()) {
+            Log.i(TAG, "【悬浮地图】点击开启悬浮");
+            cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(this);
+            Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "请回到桌面后再开启悬浮地图", Toast.LENGTH_SHORT).show();
+        }
+        refreshFloatingMapButtonIcon();
+        cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
     }
 
     /**
@@ -4270,6 +4307,7 @@ public class MainActivity extends AppCompatActivity {
         }
         // 自动显隐后同步 taskbar 上的地图状态图标
         refreshFloatingMapButtonIcon();
+        cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
     }
 
     /**

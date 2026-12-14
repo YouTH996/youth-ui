@@ -18,7 +18,6 @@ import android.graphics.BitmapFactory;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
-import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -60,6 +59,7 @@ import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.CastDisplayManager;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
+import cn.youth996.ui.core.PipDisplayManager;
 import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.manager.MusicPlayerManager;
 import cn.youth996.ui.manager.SurfaceAppearance;
@@ -259,6 +259,32 @@ public class GlobalBarService extends Service {
         }
     }
 
+    /** 悬浮地图显隐变化时（如进出车辆详情/车模）刷新全局任务栏上的地图状态图标 */
+    public static void refreshFloatingMapState() {
+        GlobalBarService service = instance;
+        if (service == null) {
+            return;
+        }
+        service.handler.post(() -> {
+            if (service.navBarView != null) {
+                service.refreshFloatingMapButtonIcon(service.navBarView);
+            }
+        });
+    }
+
+    /** 音乐卡片 / 音乐画中画显隐变化时刷新全局任务栏上的音乐按钮图标 */
+    public static void refreshMusicState() {
+        GlobalBarService service = instance;
+        if (service == null) {
+            return;
+        }
+        service.handler.post(() -> {
+            if (service.navBarView != null) {
+                service.refreshMusicButtonIcon(service.navBarView);
+            }
+        });
+    }
+
     /**
      * 无障碍服务连上后重建悬浮栏。
      *
@@ -317,6 +343,35 @@ public class GlobalBarService extends Service {
             Log.w(TAG, "全局任务栏丢失，重新显示");
             navBarAdded = false;
             addNavBar();
+        }
+        // 开机 / 覆盖安装后系统配置可能短暂不一致，悬浮窗会按错误的高度或位置创建，
+        // 表现为任务栏只露出一半、图标被屏幕底部裁切。这里按当前屏幕参数校验并重建。
+        if (navBarAdded && navBarView != null && navBarView.isAttachedToWindow()) {
+            int expectedHeight = systemNavBarHeight();
+            int expectedY = screenHeight() - expectedHeight;
+            int actualHeight = navBarView.getHeight();
+            WindowManager.LayoutParams lp =
+                    (WindowManager.LayoutParams) navBarView.getLayoutParams();
+            boolean heightWrong = actualHeight > 0 && Math.abs(actualHeight - expectedHeight) > 1;
+            boolean yWrong = lp != null && lp.y != expectedY;
+            if (heightWrong || yWrong) {
+                Log.w(TAG, "全局任务栏布局异常(实际高度=" + actualHeight
+                        + ", 期望高度=" + expectedHeight
+                        + ", y=" + (lp != null ? lp.y : -1)
+                        + ", 期望y=" + expectedY + ")，重建窗口");
+                removeNavBar();
+                addNavBar();
+            }
+        }
+        if (statusBarAdded && statusBarView != null && statusBarView.isAttachedToWindow()) {
+            int expectedHeight = systemStatusBarHeight();
+            int actualHeight = statusBarView.getHeight();
+            if (actualHeight > 0 && Math.abs(actualHeight - expectedHeight) > 1) {
+                Log.w(TAG, "全局状态栏高度异常(实际=" + actualHeight
+                        + ", 期望=" + expectedHeight + ")，重建窗口");
+                removeStatusBar();
+                addStatusBar();
+            }
         }
     }
 
@@ -883,12 +938,13 @@ public class GlobalBarService extends Service {
      * 避免原车的图标 / 文字从下面透出来。
      */
     private void applySurfaceAppearance() {
-        GradientDrawable background = SurfaceAppearance.buildOverlayBarDrawable(themeContext());
+        // 每条栏必须使用独立的 Drawable：共用一个实例时后设置的 bounds 会覆盖对方，
+        // 导致其中一条栏的底色只画出状态栏高度，看起来像任务栏显示不全
         if (statusBarView != null) {
-            statusBarView.setBackground(background);
+            statusBarView.setBackground(SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
         }
         if (navBarView != null) {
-            navBarView.setBackground(background);
+            navBarView.setBackground(SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
         }
     }
 
@@ -996,7 +1052,7 @@ public class GlobalBarService extends Service {
         // 右侧功能按钮
         bindButton(root.findViewById(R.id.btn_floating_map), this::toggleFloatingMap);
         bindButton(root.findViewById(R.id.btn_cast_toggle), this::toggleCast);
-        bindButton(root.findViewById(R.id.btn_music_toggle), this::openMusicApp);
+        bindButton(root.findViewById(R.id.btn_music_toggle), this::toggleMusic);
         bindButton(root.findViewById(R.id.btn_byd_settings), this::openCarSettings);
         bindButton(root.findViewById(R.id.btn_show_apps), this::openAppDrawer);
         refreshFloatingMapButtonIcon(root);
@@ -1098,24 +1154,24 @@ public class GlobalBarService extends Service {
     }
 
     private void toggleFloatingMap() {
-        try {
-            if (FloatingWindowManager.isAmapFloatShowing()) {
-                FloatingWindowManager.hideAmapFloatMap(this);
-                toast("悬浮地图已关闭");
-            } else if (!FloatingWindowManager.isAmapInstalled(this)) {
-                toast("请先安装高德地图车机版");
+        MainActivity activity = MainActivity.getInstance();
+        if (activity != null) {
+            // 桌面已创建：复用桌面任务栏的统一处理（画中画地图模式、车模与地图互斥都在里面）
+            activity.handleTaskbarMapClick();
+        } else {
+            try {
+                if (FloatingWindowManager.isAmapFloatShowing()) {
+                    FloatingWindowManager.hideAmapFloatMap(this);
+                    toast("悬浮地图已关闭");
+                } else {
+                    // 桌面未创建时不允许开启，避免悬浮地图出现在其它应用之上
+                    toast("请回到桌面后再开启悬浮地图");
+                    return;
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "切换悬浮地图失败: " + e.getMessage());
                 return;
-            } else if (!MainActivity.canShowFloatMap()) {
-                // 桌面不在前台/被遮挡时不允许开启，避免悬浮地图出现在其它应用之上
-                toast("请回到桌面后再开启悬浮地图");
-                return;
-            } else {
-                FloatingWindowManager.showAmapFloatMap(this);
-                toast("悬浮地图已显示");
             }
-        } catch (Exception e) {
-            Log.e(TAG, "切换悬浮地图失败: " + e.getMessage());
-            return;
         }
         if (navBarView != null) {
             refreshFloatingMapButtonIcon(navBarView);
@@ -1127,7 +1183,11 @@ public class GlobalBarService extends Service {
         if (img == null) {
             return;
         }
-        img.setImageResource(FloatingWindowManager.isAmapFloatShowing()
+        // 画中画地图与高德悬浮地图共用同一个按钮，任一显示都按「关闭」图标展示
+        boolean showing = FloatingWindowManager.isAmapFloatShowing()
+                || PipDisplayManager.get().isShowing(
+                        FloatingWindowManager.getMapPackage(this));
+        img.setImageResource(showing
                 ? R.drawable.ic_nav_floating_map_close
                 : R.drawable.ic_nav_floating_map);
         img.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
@@ -1138,8 +1198,28 @@ public class GlobalBarService extends Service {
         if (img == null) {
             return;
         }
-        img.setImageResource(R.drawable.ic_nav_music);
+        // 与桌面任务栏一致：音乐卡片或画中画窗口显示时用「关闭」图标
+        img.setImageResource(MainActivity.isMusicShowing()
+                ? R.drawable.ic_nav_music_off
+                : R.drawable.ic_nav_music);
         img.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+    }
+
+    /**
+     * 音乐按钮：桌面已创建时复用桌面任务栏逻辑
+     * （音乐画中画模式切换画中画窗口，卡片模式切换卡片显隐），
+     * 桌面尚未创建时才直接打开音乐应用。
+     */
+    private void toggleMusic() {
+        MainActivity activity = MainActivity.getInstance();
+        if (activity != null) {
+            activity.toggleMusicVisibility();
+        } else {
+            openMusicApp();
+        }
+        if (navBarView != null) {
+            refreshMusicButtonIcon(navBarView);
+        }
     }
 
     /**

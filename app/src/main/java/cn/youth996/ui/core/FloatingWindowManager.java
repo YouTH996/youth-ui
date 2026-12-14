@@ -134,6 +134,10 @@ public class FloatingWindowManager {
                 .edit()
                 .putBoolean(KEY_MAP_PIP_MODE, isPipMode)
                 .apply();
+        if (isPipMode) {
+            // 切到画中画地图模式后，悬浮地图状态作废，避免回到桌面又自动冒出悬浮小窗
+            isAmapFloatEnabled = false;
+        }
     }
 
     // ==================== 悬浮地图窗口自定义 ====================
@@ -672,6 +676,12 @@ public class FloatingWindowManager {
      * @param context 上下文对象
      */
     public static void resumeAmapFloatMap(Context context) {
+        // 画中画地图模式下地图窗口由 PipDisplayManager 管理，
+        // 这里不能再恢复高德悬浮小窗，否则回来桌面会冒出系统的悬浮地图
+        if (isMapPipMode(context)) {
+            Log.d(TAG, "【高德悬浮窗】当前为画中画地图模式，不恢复悬浮地图");
+            return;
+        }
         if (!isAmapFloatEnabled) {
             Log.d(TAG, "【高德悬浮窗】用户未开启悬浮地图，无需恢复");
             return;
