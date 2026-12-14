@@ -353,6 +353,9 @@ public final class TurnCameraWindow {
                 directMode = false;
                 directView.hide();
                 stopHiddenAvcPreview();
+                // 隐藏的 360 刚被退出，原厂可能已经错过了这一次 R 档触发，
+                // 这时主动请求它重新拉起，倒车全景才能在档位仍在 R 时显示出来
+                sendAvcCommandDelayed(AvcViewSwitcher.MSG_SHOW, 1500L);
                 Log.i(TAG, "倒车档收起转向小窗（直连），已释放摄像头");
             } else {
                 // 虚拟屏销毁时 360 的 Activity 会一起被移除（不会自动搬回主屏），
@@ -542,7 +545,21 @@ public final class TurnCameraWindow {
         }
         hiddenAvcPreview = false;
         PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
+        // 释放虚拟屏后，屏里的 360 Activity 会被系统搬回主屏继续存在，
+        // 它的上下文仍挂在原厂 ContextManager 里，挂 R 档时原厂会误判
+        // 「界面已经显示过」而不再拉起倒车全景。这里显式通知它退出，
+        // 把上下文清干净，倒车全景才能走正常的冷启动流程。
+        sendAvcCommandDelayed(AvcViewSwitcher.MSG_EXIT, 400L);
         Log.i(TAG, "已停止隐藏的原厂 360 预览");
+    }
+
+    /** 延时给原厂 360 发一条 Messenger 指令（host 可能已空，先取应用上下文） */
+    private void sendAvcCommandDelayed(final int what, long delay) {
+        if (host == null) {
+            return;
+        }
+        final Context context = host.getApplicationContext();
+        main.postDelayed(() -> AvcViewSwitcher.get().sendCommand(context, what), delay);
     }
 
     /** 直连不可用：回退到把原厂 360 拉进虚拟屏再裁切的旧方案 */

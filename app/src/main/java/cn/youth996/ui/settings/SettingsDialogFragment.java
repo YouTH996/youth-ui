@@ -109,6 +109,8 @@ public class SettingsDialogFragment extends DialogFragment {
                 dpToPx(960),
                 dpToPx(520)
             );
+            // 弹窗是独立窗口，需要单独隐藏原车系统栏，否则桌面上的原车任务栏会冒出来
+            cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog.getWindow());
         }
         // 弹窗显示 → 暂停悬浮地图（避免被遮挡）
         if (getContext() != null) {

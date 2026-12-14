@@ -201,6 +201,11 @@ public final class KeyActionManager {
         prefs(context).edit().putString(storageKey(definition, pressType), action).apply();
     }
 
+    /** 清除指定按键/按法的自定义功能，清除后该按键交还原车处理 */
+    public static void clearAction(Context context, KeyDefinition definition, int pressType) {
+        prefs(context).edit().remove(storageKey(definition, pressType)).apply();
+    }
+
     /** 功能值的展示文案（打开应用时解析应用名） */
     public static String getActionLabel(Context context, String action) {
         if (action == null || action.isEmpty()) {

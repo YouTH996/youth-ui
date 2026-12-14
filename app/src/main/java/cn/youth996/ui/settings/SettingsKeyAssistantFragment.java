@@ -248,6 +248,7 @@ public class SettingsKeyAssistantFragment extends Fragment {
                     action.setVisibility(View.GONE);
                 } else {
                     action.setVisibility(View.VISIBLE);
+                    action.setTextColor(context.getColor(R.color.dark_tech_accent));
                     action.setText(KeyActionManager.getActionLabel(context, value));
                 }
 
@@ -276,6 +277,20 @@ public class SettingsKeyAssistantFragment extends Fragment {
         LinearLayout container = dialog.findViewById(R.id.action_list_container);
         Map<String, List<KeyActionManager.ActionOption>> groups =
                 KeyActionManager.getGroupedActions();
+
+        // 已配置过的按键顶部提供「恢复原车功能」入口，清除映射后交还原车
+        String current = KeyActionManager.getAction(requireContext(), definition, pressType);
+        if (current != null && !current.isEmpty()) {
+            TextView restoreRow = addOptionRow(container, "恢复原车功能", () -> {
+                dialog.dismiss();
+                if (getContext() == null) {
+                    return;
+                }
+                KeyActionManager.clearAction(requireContext(), definition, pressType);
+                renderKeyRows();
+            });
+            restoreRow.setTextColor(requireContext().getColor(R.color.dark_tech_accent));
+        }
 
         for (Map.Entry<String, List<KeyActionManager.ActionOption>> entry : groups.entrySet()) {
             if (!"无操作".equals(entry.getKey())) {
@@ -334,6 +349,9 @@ public class SettingsKeyAssistantFragment extends Fragment {
         }
         TextView titleView = dialog.findViewById(R.id.text_picker_title);
         titleView.setText(title);
+        // 弹窗是独立窗口，需单独隐藏原车系统栏
+        dialog.setOnShowListener(d ->
+                cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog));
         return dialog;
     }
 
@@ -346,7 +364,7 @@ public class SettingsKeyAssistantFragment extends Fragment {
         container.addView(header);
     }
 
-    private void addOptionRow(LinearLayout container, String text, Runnable onClick) {
+    private TextView addOptionRow(LinearLayout container, String text, Runnable onClick) {
         TextView row = new TextView(requireContext());
         row.setText(text);
         row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
@@ -362,6 +380,7 @@ public class SettingsKeyAssistantFragment extends Fragment {
         row.setBackgroundResource(outValue.resourceId);
         row.setOnClickListener(v -> onClick.run());
         container.addView(row);
+        return row;
     }
 
     private int dp(int value) {

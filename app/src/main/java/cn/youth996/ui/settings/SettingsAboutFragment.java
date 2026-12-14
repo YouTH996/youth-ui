@@ -239,12 +239,15 @@ public class SettingsAboutFragment extends Fragment {
         ScrollView scrollView = new ScrollView(requireContext());
         scrollView.addView(body);
 
-        new AlertDialog.Builder(requireContext())
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
                 .setTitle("发现新版本 " + info.versionName)
                 .setView(scrollView)
-                .setPositiveButton("立即下载", (dialog, which) -> openDownload(info.downloadUrl))
+                .setPositiveButton("立即下载", (d, which) -> openDownload(info.downloadUrl))
                 .setNegativeButton("稍后再说", null)
-                .show();
+                .create();
+        // 弹窗是独立窗口，需单独隐藏原车系统栏
+        dialog.setOnShowListener(d -> cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog));
+        dialog.show();
     }
 
     private void openDownload(@Nullable String downloadUrl) {

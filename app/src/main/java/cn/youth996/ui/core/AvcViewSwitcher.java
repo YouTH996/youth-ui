@@ -23,9 +23,13 @@ public final class AvcViewSwitcher {
 
     private static final String AVC_PACKAGE = "com.byd.avc";
     private static final String ACTION_SERVICE = "com.byd.action.AVCSERVICE";
-    /** Messenger 协议：2=左侧摄像头 3=右侧摄像头 */
+    /** Messenger 协议：2=左侧摄像头 3=右侧摄像头 51=拉起 360 界面 52=退出 360 界面 */
     private static final int MSG_LEFT = 2;
     private static final int MSG_RIGHT = 3;
+    /** 拉起原厂 360（ActivityControler.startAVCActivity） */
+    public static final int MSG_SHOW = 51;
+    /** 退出原厂 360（ExitAVC + showMode(5000)） */
+    public static final int MSG_EXIT = 52;
 
     private static AvcViewSwitcher sInstance;
 
@@ -61,6 +65,11 @@ public final class AvcViewSwitcher {
     /** 切换到左侧 / 右侧视角 */
     public void switchTo(Context context, boolean right) {
         switchTo(context, right ? MSG_RIGHT : MSG_LEFT);
+    }
+
+    /** 发送任意协议指令（51 拉起 / 52 退出等） */
+    public void sendCommand(Context context, int what) {
+        switchTo(context, what);
     }
 
     private void switchTo(Context context, int what) {

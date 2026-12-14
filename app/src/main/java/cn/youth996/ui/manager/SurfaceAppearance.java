@@ -94,6 +94,47 @@ public final class SurfaceAppearance {
 
     /** 半透明状态栏 / 导航栏背景（浅色 / 深色自动取色） */
     public static GradientDrawable buildBarDrawable(Context context) {
+        return buildBarDrawable(context, alpha(context));
+    }
+
+    /** 不透底的状态栏 / 导航栏背景：覆盖原车系统栏时必须用，避免原车图标透上来 */
+    public static GradientDrawable buildSolidBarDrawable(Context context) {
+        return buildBarDrawable(context, 255);
+    }
+
+    /**
+     * 全局悬浮栏用的背景：观感与桌面上的半透明栏一致，但不透底。
+     *
+     * 桌面上栏下面是壁纸，半透明取色后整体偏亮；全局栏下面是被遮住的原车栏，
+     * 直接用实底会明显发黑。这里按设置的透明度把同一套颜色合成到参考底色上，
+     * 既能挡住原车栏内容，又和桌面保持同样的观感。
+     */
+    public static GradientDrawable buildOverlayBarDrawable(Context context) {
+        int a = alpha(context);
+        boolean dark = isDarkMode(context);
+        // 参考底色：本机壁纸在上下栏位置的常见亮度
+        int base = dark ? 0xA0A0A0 : 0xC8C8C8;
+
+        int startR = blend(dark ? DARK_BAR_R : LIGHT_BAR_R, base, a);
+        int startG = blend(dark ? DARK_BAR_G : LIGHT_BAR_G, base, a);
+        int startB = blend(dark ? DARK_BAR_B : LIGHT_BAR_B, base, a);
+        int endR = blend(dark ? DARK_CARD_R : LIGHT_CARD_R, base, a);
+        int endG = blend(dark ? DARK_CARD_G : LIGHT_CARD_G, base, a);
+        int endB = blend(dark ? DARK_CARD_B : LIGHT_CARD_B, base, a);
+
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                        Color.rgb(startR, startG, startB),
+                        Color.rgb(endR, endG, endB)
+                });
+    }
+
+    /** 把前景色按透明度合成到不透明底色上 */
+    private static int blend(int foreground, int background, int a) {
+        return (a * foreground + (255 - a) * background) / 255;
+    }
+
+    private static GradientDrawable buildBarDrawable(Context context, int a) {
         boolean dark = isDarkMode(context);
         int startR = dark ? DARK_BAR_R : LIGHT_BAR_R;
         int startG = dark ? DARK_BAR_G : LIGHT_BAR_G;
@@ -102,7 +143,6 @@ public final class SurfaceAppearance {
         int endG = dark ? DARK_CARD_G : LIGHT_CARD_G;
         int endB = dark ? DARK_CARD_B : LIGHT_CARD_B;
 
-        int a = alpha(context);
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
                         Color.argb(a, startR, startG, startB),

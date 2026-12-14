@@ -6,7 +6,7 @@
     <dimen name="icon_spacing">16dp</dimen>
     <dimen name="icon_margin">8dp</dimen>
 
-    <dimen name="taskbar_height">56dp</dimen>
+    <dimen name="taskbar_height">60dp</dimen>
     <dimen name="taskbar_icon_size">40dp</dimen>
     <dimen name="taskbar_icon_padding">8dp</dimen>
 
@@ -34,7 +34,7 @@
     <dimen name="center_area_padding_h">16dp</dimen>
     <dimen name="music_card_width">300dp</dimen>
     <dimen name="card_corner_radius_main">16dp</dimen>
-    <dimen name="card_container_margin_bottom">56dp</dimen>
+    <dimen name="card_container_margin_bottom">68dp</dimen>
     <dimen name="card_container_padding_h">12dp</dimen>
     <!-- 底部安全区 = taskbar + 小卡片容器+间距，用于外层 LinearLayout 预留底部空间 -->
     <dimen name="bottom_safe_area">180dp</dimen>

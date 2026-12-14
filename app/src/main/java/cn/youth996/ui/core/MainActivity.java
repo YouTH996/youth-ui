@@ -1269,6 +1269,8 @@ public class MainActivity extends AppCompatActivity {
             onConfirm.run();
         });
         dialog.show();
+        // 弹窗是独立窗口，需单独隐藏原车系统栏
+        SystemUiHelper.hideSystemBars(dialog);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1317,7 +1319,7 @@ public class MainActivity extends AppCompatActivity {
         View statusBar = findViewById(R.id.status_bar);
         int statusBarHeight = statusBar != null ? statusBar.getHeight() : 0;
         if (statusBarHeight <= 0) {
-            statusBarHeight = Math.round(28 * density);
+            statusBarHeight = Math.round(32 * density);
         }
         int top = statusBarHeight + gap * 2;
 
@@ -1583,7 +1585,15 @@ public class MainActivity extends AppCompatActivity {
             if (taskbarHeight <= 0) {
                 taskbarHeight = (int) (getResources().getDimension(R.dimen.taskbar_height));
             }
-            int cardScrollMarginBottomPx = (int) (getResources().getDimension(R.dimen.card_container_margin_bottom));
+            int gap = (int) (8 * getResources().getDisplayMetrics().density);
+            // 小卡片容器必须整块位于任务栏上方：底部外边距 = 任务栏实际高度 + 间距
+            int cardScrollMarginBottomPx = taskbarHeight + gap;
+            android.view.ViewGroup.MarginLayoutParams cardLp =
+                    (android.view.ViewGroup.MarginLayoutParams) cardScrollView.getLayoutParams();
+            if (cardLp != null && cardLp.bottomMargin != cardScrollMarginBottomPx) {
+                cardLp.bottomMargin = cardScrollMarginBottomPx;
+                cardScrollView.setLayoutParams(cardLp);
+            }
             int cardScrollHeight = cardScrollView.getHeight();
             int extraPad = (int) (4 * getResources().getDisplayMetrics().density);
             int total = taskbarHeight + cardScrollMarginBottomPx + cardScrollHeight + extraPad;
@@ -2834,7 +2844,7 @@ public class MainActivity extends AppCompatActivity {
         loadUiIcon("webui/img/navbar/sys_nav_bar_back.png", imgBack);
         loadUiIcon("webui/img/navbar/sys_nav_bar_home.png", imgHome);
         loadUiIcon("webui/img/navbar/sys_nav_bar_recents.png", imgRecent);
-        
+
         // 打开原车空调界面图标
         ImageView imgCarAc = findViewById(R.id.img_car_ac);
         if (imgCarAc != null) {
@@ -2847,16 +2857,18 @@ public class MainActivity extends AppCompatActivity {
 
         // 空调控制图标
         loadUiIcon("webui/img/navbar/ac_bar_power0.png", imgAcPower);
+        applyBrightIcon(imgAcPower);
         loadUiIcon("webui/img/navbar/air_control_jian.png", imgAcMinus);
         loadUiIcon("webui/img/navbar/air_control_jia.png", imgAcPlus);
         loadUiIcon("webui/img/navbar/ac_bar_front_defrost0.png", imgDefrostFront);
-        
+        applyBrightIcon(imgDefrostFront);
+
         // 风向图标 - 初始化时设置默认状态
         updateAirDirectionIcon();
 
         // 风速图标 - 初始化时设置默认状态
         updateWindLevelIcon();
-        
+
         // 设置图标（使用汽车 logo 图标）
         loadUiIcon("webui/img/navbar/sys_nav_bar_car.png", imgSettings);
 
@@ -3964,6 +3976,9 @@ public class MainActivity extends AppCompatActivity {
                         ? "webui/img/navbar/ac_bar_front_defrost1.png"
                         : "webui/img/navbar/ac_bar_front_defrost0.png", imgDefrostFront);
                 setAcIconActive(imgDefrostFront, on);
+                if (!on) {
+                    applyBrightIcon(imgDefrostFront);
+                }
             }
         }
         if (state.rearDefrost >= 0) {
@@ -4022,14 +4037,16 @@ public class MainActivity extends AppCompatActivity {
                     ? "webui/img/navbar/ac_bar_power1.png"
                     : "webui/img/navbar/ac_bar_power0.png", imgAcPower);
             setAcIconActive(imgAcPower, isAcOn);
+            if (!isAcOn) {
+                applyBrightIcon(imgAcPower);
+            }
         }
     }
 
     /**
      * 空调类图标激活态：叠加青色
      */
-    private void setAcIconActive(ImageView imageView, boolean active) {
-        if (imageView == null) {
+    private void setAcIconActive(ImageView imageView, boolean active) {        if (imageView == null) {
             return;
         }
         if (active) {
@@ -4045,6 +4062,23 @@ public class MainActivity extends AppCompatActivity {
                     : getResources().getColor(R.color.icon_tint_light, getTheme()),
                 PorterDuff.Mode.SRC_IN);
         }
+    }
+
+    /**
+     * 图标提亮：把这些原车 PNG 图标整体压成纯白，并抬高透明度，
+     * 解决原图本身偏灰、在深色任务栏上看着发暗的问题
+     */
+    private void applyBrightIcon(ImageView imageView) {
+        if (imageView == null) {
+            return;
+        }
+        float[] matrix = {
+                0, 0, 0, 0, 255,
+                0, 0, 0, 0, 255,
+                0, 0, 0, 0, 255,
+                0, 0, 0, 2.2f, 0
+        };
+        imageView.setColorFilter(new android.graphics.ColorMatrixColorFilter(matrix));
     }
 
     /**
@@ -4212,6 +4246,10 @@ public class MainActivity extends AppCompatActivity {
         // 悬浮地图是系统级悬浮窗，只有桌面窗口真正拥有焦点时才允许显示。
         // 这样在切换主题 recreate、设置弹窗、系统下拉面板等场景下不会浮在非桌面内容之上。
         desktopWindowFocused = hasFocus;
+        if (hasFocus) {
+            // 弹窗 / 应用列表 / 输入法等窗口关闭后，系统栏可能重新出现，重新隐藏
+            hideSystemUI();
+        }
         syncFloatingMapVisibility();
     }
 
@@ -4250,8 +4288,21 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        // 桌面可见期间（含设置弹窗、透明应用列表盖在上面）用全局策略隐藏原车系统栏，
+        // 避免新窗口一出现原车任务栏就重新露出来
+        SystemUiHelper.onOwnUiResumed(this);
+        // 桌面可见时全局悬浮栏让位，直接复用桌面自带的栏
+        cn.youth996.ui.service.GlobalBarService.setDesktopVisible(true);
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        cn.youth996.ui.service.GlobalBarService.setDesktopVisible(false);
+        // 桌面完全不可见后恢复原车系统栏，其它应用按原车栏占位排版
+        SystemUiHelper.onOwnUiPaused(this);
         // 桌面完全不可见时才暂停画中画画面输出。
         // 应用抽屉等透明 Activity 只触发 onPause，画中画仍需保持可见。
         PipDisplayManager.get().pauseAll(this);

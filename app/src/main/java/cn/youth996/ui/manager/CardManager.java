@@ -646,6 +646,8 @@ public class CardManager {
             cancelButton.setOnClickListener(v -> dialog.dismiss());
         }
         dialog.show();
+        // 弹窗是独立窗口，需单独隐藏原车系统栏
+        cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

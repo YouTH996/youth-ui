@@ -3,7 +3,19 @@
     android:id="@+id/drawer_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/app_drawer_dim_night">
+    android:background="@android:color/transparent">
+
+    <!--
+        背景遮罩：避开顶部状态栏（32dp）和底部任务栏（60dp）区域，
+        让这两条栏下面的壁纸不被压暗，应用列表里的栏才能和桌面保持同色
+    -->
+    <View
+        android:id="@+id/drawer_dim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="32dp"
+        android:layout_marginBottom="60dp"
+        android:background="@color/app_drawer_dim_night" />
 
     <!-- 弹窗主体：与设置弹窗一致的深色圆角面板 -->
     <LinearLayout

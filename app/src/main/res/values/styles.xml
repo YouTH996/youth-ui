@@ -20,7 +20,8 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:backgroundDimEnabled">true</item>
+        <!-- 由布局里的遮罩负责压暗，窗口级 dim 会把桌面任务栏一起压暗，导致和桌面不同色 -->
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
 
     <style name="IconStyle">

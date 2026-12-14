@@ -15,8 +15,10 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -27,6 +29,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.telephony.TelephonyManager;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -54,6 +57,7 @@ import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.CastDisplayManager;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
+import cn.youth996.ui.core.SystemUiHelper;
 import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.manager.SurfaceAppearance;
 import cn.youth996.ui.manager.ThemeManager;
@@ -92,12 +96,13 @@ public class GlobalBarService extends Service {
     private static final int MIN_TEMP = 17;
     private static final int MAX_TEMP = 33;
 
-    /** 全局沉浸策略：隐藏原车系统状态栏/导航栏 */
+    /** 全局沉浸策略：旧版本用它隐藏原车系统栏，现已改为覆盖式，启动时自动恢复 */
     private static final String SETTING_POLICY_CONTROL = "policy_control";
-    private static final String POLICY_IMMERSIVE_FULL = "immersive.full=*";
     private static final String POLICY_RESET = "null*";
 
     private static volatile boolean desktopForeground = true;
+    /** 桌面 Activity 是否可见（应用列表盖在上面时仍为 true） */
+    private static volatile boolean desktopVisible = true;
     private static GlobalBarService instance;
 
     private WindowManager windowManager;
@@ -202,6 +207,18 @@ public class GlobalBarService extends Service {
         }
     }
 
+    /**
+     * 桌面 Activity 是否可见（应用列表等自有窗口盖在上面时仍为 true）。
+     * 桌面可见时直接复用桌面自带的栏，不再叠加全局悬浮栏。
+     */
+    public static void setDesktopVisible(boolean visible) {
+        desktopVisible = visible;
+        GlobalBarService service = instance;
+        if (service != null) {
+            service.handler.post(service::updateBars);
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -214,8 +231,7 @@ public class GlobalBarService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        boolean anyEnabled = isAnyBarEnabled();
-        applySystemBarsHidden(anyEnabled);
+        restoreSystemBars();
         updateBars();
         applySurfaceAppearance();
         return START_STICKY;
@@ -245,10 +261,8 @@ public class GlobalBarService extends Service {
         }
         removeStatusBar();
         removeNavBar();
-        // 两个开关都关闭时，恢复原车系统栏
-        if (!isAnyBarEnabled()) {
-            applySystemBarsHidden(false);
-        }
+        // 退出时恢复原车系统栏策略，避免残留在沉浸模式
+        restoreSystemBars();
         handler.removeCallbacksAndMessages(null);
         instance = null;
         super.onDestroy();
@@ -287,26 +301,55 @@ public class GlobalBarService extends Service {
                 || prefs.getBoolean(KEY_SHOW_NAVBAR, true);
     }
 
-    /** 通过 policy_control 隐藏 / 恢复原车系统状态栏和导航栏 */
-    private void applySystemBarsHidden(boolean hidden) {
+    /**
+     * 恢复原车系统状态栏 / 导航栏。
+     *
+     * 全局栏改为「覆盖式」：原车系统栏继续占位（其它应用的内容不会被我们的悬浮栏压住），
+     * 我们的悬浮栏按原车栏的尺寸精确盖在同一个位置。旧版本用 policy_control
+     * 写入了沉浸策略，这里负责清理，避免升级后原车栏仍是隐藏状态。
+     */
+    private void restoreSystemBars() {
+        // 桌面（含设置弹窗、应用列表）在前台时需要隐藏原车栏，不能被这里重置
+        if (SystemUiHelper.isOwnUiForeground()) {
+            return;
+        }
         try {
-            // 没有悬浮窗权限时不隐藏原车系统栏，否则用户会彻底看不到状态栏
-            boolean shouldHide = hidden && Settings.canDrawOverlays(this);
-            String desired = shouldHide ? POLICY_IMMERSIVE_FULL : POLICY_RESET;
             String current = Settings.Global.getString(
                     getContentResolver(), SETTING_POLICY_CONTROL);
-            if (!desired.equals(current)) {
-                Settings.Global.putString(getContentResolver(), SETTING_POLICY_CONTROL, desired);
-                Log.i(TAG, "原车系统栏策略: " + current + " -> " + desired);
-            }
-            if (shouldHide) {
-                // 避免进入沉浸模式时弹“滑动退出全屏”的确认提示
-                Settings.Secure.putString(getContentResolver(),
-                        "immersive_mode_confirmations", "confirmed");
+            if (current != null && current.contains("immersive")) {
+                Settings.Global.putString(getContentResolver(),
+                        SETTING_POLICY_CONTROL, POLICY_RESET);
+                Log.i(TAG, "恢复原车系统栏策略: " + current + " -> " + POLICY_RESET);
             }
         } catch (Exception e) {
-            Log.w(TAG, "设置 policy_control 失败: " + e.getMessage());
+            Log.w(TAG, "恢复 policy_control 失败: " + e.getMessage());
         }
+    }
+
+    /** 原车状态栏高度（像素），取不到时按 32dp 兜底 */
+    private int systemStatusBarHeight() {
+        return systemBarHeight("status_bar_height", 32);
+    }
+
+    /** 原车导航栏高度（像素），取不到时按 60dp 兜底 */
+    private int systemNavBarHeight() {
+        return systemBarHeight("navigation_bar_height", 60);
+    }
+
+    /** 读取系统栏尺寸资源：覆盖式显示必须与原车栏完全等高 */
+    private int systemBarHeight(String resName, int fallbackDp) {
+        try {
+            int id = getResources().getIdentifier(resName, "dimen", "android");
+            if (id > 0) {
+                int px = getResources().getDimensionPixelSize(id);
+                if (px > 0) {
+                    return px;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "读取系统栏高度失败: " + resName + ", " + e.getMessage());
+        }
+        return dp(fallbackDp);
     }
 
     private void startForegroundCompat() {
@@ -343,8 +386,12 @@ public class GlobalBarService extends Service {
 
     private void updateBars() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true) && !desktopForeground;
-        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true) && !desktopForeground;
+        // 自有界面（桌面 / 应用列表）在前台时直接复用桌面自带的栏，避免两层栏叠加变暗
+        boolean ownUiVisible = SystemUiHelper.isOwnUiForeground() || desktopVisible;
+        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true)
+                && !desktopForeground && !ownUiVisible;
+        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true)
+                && !desktopForeground && !ownUiVisible;
 
         if (!Settings.canDrawOverlays(this)) {
             Log.w(TAG, "未授予悬浮窗权限，无法显示全局栏");
@@ -368,6 +415,22 @@ public class GlobalBarService extends Service {
 
     // ==================== 全局状态栏 ====================
 
+    /**
+     * 悬浮栏使用的 WindowManager：优先使用无障碍服务的上下文，
+     * 这样窗口类型才能取 TYPE_ACCESSIBILITY_OVERLAY（层级高于原车系统栏）。
+     */
+    private WindowManager barWindowManager() {
+        YouthAccessibilityService acc = YouthAccessibilityService.getInstance();
+        if (acc != null) {
+            WindowManager manager =
+                    (WindowManager) acc.getSystemService(WINDOW_SERVICE);
+            if (manager != null) {
+                return manager;
+            }
+        }
+        return windowManager;
+    }
+
     private void addStatusBar() {
         if (statusBarAdded) {
             updateTimeText();
@@ -380,17 +443,20 @@ public class GlobalBarService extends Service {
 
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
-                    dp(28),
+                    systemStatusBarHeight(),
                     overlayWindowType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.START;
-            windowManager.addView(statusBarView, params);
+            params.y = 0;
+            WindowManager manager = barWindowManager();
+            manager.addView(statusBarView, params);
             statusBarAdded = true;
             applySurfaceAppearance();
+            Log.i(TAG, "全局状态栏高度=" + params.height + "px, 类型=" + params.type);
 
             updateTimeText();
             refreshSystemIcons();
@@ -413,7 +479,7 @@ public class GlobalBarService extends Service {
             return;
         }
         try {
-            windowManager.removeView(statusBarView);
+            barWindowManager().removeView(statusBarView);
         } catch (Exception ignored) {
         }
         statusBarView = null;
@@ -467,18 +533,25 @@ public class GlobalBarService extends Service {
                     .inflate(R.layout.view_taskbar, null);
             bindTaskbar(navBarView);
 
+            int navHeight = systemNavBarHeight();
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
-                    dp(48),
+                    navHeight,
                     overlayWindowType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT);
-            params.gravity = Gravity.BOTTOM | Gravity.START;
-            windowManager.addView(navBarView, params);
+            // 用 TOP 定位并显式贴到屏幕最底部：BOTTOM 定位会被原车导航栏内缩
+            params.gravity = Gravity.TOP | Gravity.START;
+            params.y = screenHeight() - navHeight;
+            WindowManager manager = barWindowManager();
+            manager.addView(navBarView, params);
             navBarAdded = true;
             applySurfaceAppearance();
+            Log.i(TAG, "全局任务栏高度=" + params.height + "px, y=" + params.y
+                    + ", 类型=" + params.type);
 
             applyAcState(null);
             refreshAcState();
@@ -496,7 +569,7 @@ public class GlobalBarService extends Service {
             return;
         }
         try {
-            windowManager.removeView(navBarView);
+            barWindowManager().removeView(navBarView);
         } catch (Exception ignored) {
         }
         navBarView = null;
@@ -509,13 +582,22 @@ public class GlobalBarService extends Service {
         imgWindLevel = null;
     }
 
-    /** 应用全局状态栏 / 导航栏的半透明背景（浅色 / 深色自适应） */
+    /**
+     * 应用全局状态栏 / 导航栏背景。
+     *
+     * 桌面 / 应用列表（自有界面）在前台时，用和桌面完全一致的半透明样式；
+     * 只有切到其它应用时才改用遮罩底色，把下面原车状态栏 / 导航栏盖住。
+     */
     private void applySurfaceAppearance() {
+        boolean covering = !SystemUiHelper.isOwnUiForeground();
+        GradientDrawable background = covering
+                ? SurfaceAppearance.buildOverlayBarDrawable(themeContext())
+                : SurfaceAppearance.buildBarDrawable(themeContext());
         if (statusBarView != null) {
-            statusBarView.setBackground(SurfaceAppearance.buildBarDrawable(themeContext()));
+            statusBarView.setBackground(background);
         }
         if (navBarView != null) {
-            navBarView.setBackground(SurfaceAppearance.buildBarDrawable(themeContext()));
+            navBarView.setBackground(background);
         }
     }
 
@@ -541,6 +623,7 @@ public class GlobalBarService extends Service {
         setTintedIcon(root.findViewById(R.id.img_recent),
                 "webui/img/navbar/sys_nav_bar_recents.png");
         setTintedIcon(imgAcPower, "webui/img/navbar/ac_bar_power0.png");
+        applyBrightIcon(imgAcPower);
         ImageView imgCarAc = root.findViewById(R.id.img_car_ac);
         if (imgCarAc != null) {
             imgCarAc.setImageResource(R.drawable.ic_car_ac_panel);
@@ -555,6 +638,7 @@ public class GlobalBarService extends Service {
         setTintedIcon(root.findViewById(R.id.img_wind_plus),
                 "webui/img/navbar/air_control_jia.png");
         setTintedIcon(imgDefrostFront, "webui/img/navbar/ac_bar_front_defrost0.png");
+        applyBrightIcon(imgDefrostFront);
         setTintedIcon(imgDefrostRear, "webui/img/navbar/ac_bar_back_defrost0.png");
         setTintedIcon(root.findViewById(R.id.img_settings),
                 "webui/img/navbar/sys_nav_bar_car.png");
@@ -854,6 +938,9 @@ public class GlobalBarService extends Service {
                         ? "webui/img/navbar/ac_bar_front_defrost1.png"
                         : "webui/img/navbar/ac_bar_front_defrost0.png");
                 setAcIconActive(imgDefrostFront, on);
+                if (!on) {
+                    applyBrightIcon(imgDefrostFront);
+                }
             }
         }
         if (state.rearDefrost >= 0) {
@@ -890,6 +977,9 @@ public class GlobalBarService extends Service {
                     ? "webui/img/navbar/ac_bar_power1.png"
                     : "webui/img/navbar/ac_bar_power0.png");
             setAcIconActive(power, isAcOn);
+            if (!isAcOn) {
+                applyBrightIcon(power);
+            }
         }
     }
 
@@ -1152,6 +1242,20 @@ public class GlobalBarService extends Service {
         view.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
     }
 
+    /** 图标提亮：压成纯白并抬高透明度，解决空调开关/前除霜图标偏暗的问题 */
+    private void applyBrightIcon(ImageView view) {
+        if (view == null) {
+            return;
+        }
+        float[] matrix = {
+                0, 0, 0, 0, 255,
+                0, 0, 0, 0, 255,
+                0, 0, 0, 0, 255,
+                0, 0, 0, 2.2f, 0
+        };
+        view.setColorFilter(new ColorMatrixColorFilter(matrix));
+    }
+
     /** 唤醒比亚迪语音助手（小迪） */
     private void wakeVoiceAssistant() {
         Intent intent = new Intent("com.intent.action.StartVoice_From_Launcher");
@@ -1193,11 +1297,27 @@ public class GlobalBarService extends Service {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    /**
+     * 悬浮栏窗口类型：必须高于原车状态栏 / 导航栏的层级。
+     *
+     * TYPE_APPLICATION_OVERLAY 在系统栏之下，覆盖式显示时原车图标会透在
+     * 我们的栏上；无障碍服务运行时改用 TYPE_ACCESSIBILITY_OVERLAY，
+     * 该层级高于原车系统栏，可以完整遮住原车栏。
+     */
     private int overlayWindowType() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+        if (YouthAccessibilityService.getInstance() != null) {
+            return WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
         }
-        return WindowManager.LayoutParams.TYPE_PHONE;
+        return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    }
+
+    /** 屏幕物理高度（含系统栏区域），悬浮栏按它定位 */
+    private int screenHeight() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        windowManager.getDefaultDisplay().getRealMetrics(metrics);
+        return metrics.heightPixels > 0
+                ? metrics.heightPixels
+                : getResources().getDisplayMetrics().heightPixels;
     }
 
     private Bitmap loadAsset(String path) {

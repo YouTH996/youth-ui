@@ -146,7 +146,7 @@
     <color name="icon_dim_light_night">#555555</color>
     <color name="icon_dim_accent_night">#00A0C4</color>
 
-    <color name="app_drawer_dim_night">#66FFFFFF</color>
+    <color name="app_drawer_dim_night">#99000000</color>
     <color name="app_drawer_hint_night">#66000000</color>
     <color name="pip_float_bg_night">#CCF2F7FA</color>
     <color name="pip_text_secondary_night">#555555</color>

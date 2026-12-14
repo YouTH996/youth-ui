@@ -97,14 +97,17 @@ public class SettingsAutomationFragment extends Fragment {
         if (getContext() == null) {
             return;
         }
-        new AlertDialog.Builder(requireContext())
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
                 .setTitle("删除任务")
                 .setMessage("确定删除「" + task.name + "」吗？")
-                .setPositiveButton("删除", (dialog, which) -> {
+                .setPositiveButton("删除", (d, which) -> {
                     AutomationStore.remove(requireContext(), task.id);
                     refreshTasks();
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        // 弹窗是独立窗口，需单独隐藏原车系统栏
+        dialog.setOnShowListener(d -> cn.youth996.ui.core.SystemUiHelper.hideSystemBars(dialog));
+        dialog.show();
     }
 }
