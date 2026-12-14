@@ -3776,8 +3776,15 @@ public class MainActivity extends AppCompatActivity {
      * 车模 / 控车卡片与地图共用桌面中央区域，点击地图按钮时先退出车辆详情。
      */
     public void handleTaskbarMapClick() {
+        Log.d(TAG, "【地图按钮】focus=" + desktopWindowFocused
+                + ", windowFocus=" + hasWindowFocus()
+                + ", settings=" + isSettingsDialogShowing()
+                + ", vehicleCards=" + isVehicleCardsShowing()
+                + ", vehicleDetail=" + vehicleDetailVisible
+                + ", pip=" + cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)
+                + ", floatShowing=" + cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing());
         // 地图（悬浮地图 / 画中画地图）都属于桌面界面，桌面不在前台时不允许操作
-        if (!desktopWindowFocused && !TurnCameraWindow.get().isShowing()) {
+        if (!isDesktopWindowFocused() && !TurnCameraWindow.get().isShowing()) {
             Toast.makeText(this, "请回到桌面后再开启悬浮地图", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -4288,6 +4295,7 @@ public class MainActivity extends AppCompatActivity {
         // 悬浮地图是系统级悬浮窗，只有桌面窗口真正拥有焦点时才允许显示。
         // 这样在切换主题 recreate、设置弹窗、系统下拉面板等场景下不会浮在非桌面内容之上。
         desktopWindowFocused = hasFocus;
+        Log.d(TAG, "【焦点】desktopWindowFocused=" + hasFocus);
         if (hasFocus) {
             // 弹窗 / 应用列表 / 输入法等窗口关闭后，重新把内容铺回系统栏后面
             layoutUnderSystemBars();
@@ -4320,9 +4328,20 @@ public class MainActivity extends AppCompatActivity {
     public static boolean canShowFloatMap() {
         MainActivity activity = instance;
         return activity != null
-                && (activity.desktopWindowFocused || TurnCameraWindow.get().isShowing())
+                && (activity.isDesktopWindowFocused() || TurnCameraWindow.get().isShowing())
                 && !activity.isSettingsDialogShowing()
                 && !activity.isVehicleCardsShowing();
+    }
+
+    /**
+     * 桌面窗口当前是否真正持有焦点。
+     *
+     * 既参考 onWindowFocusChanged 缓存的标记，也直接读取窗口的实时焦点：
+     * 部分场景（Toast、系统浮层、切换应用）可能漏掉一次焦点回调，
+     * 只依赖缓存标记会导致悬浮地图一直判定为「不在桌面」而无法自动恢复。
+     */
+    private boolean isDesktopWindowFocused() {
+        return desktopWindowFocused || hasWindowFocus();
     }
 
     /** 设置弹窗是否正在显示（含主题切换 recreate 后被 FragmentManager 恢复的弹窗） */
