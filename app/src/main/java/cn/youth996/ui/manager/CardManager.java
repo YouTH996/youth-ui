@@ -56,6 +56,7 @@ public class CardManager {
     private View musicCard;
     private View vehicleControlCard;
     private View tirePressureCard;
+    private View settingsCard;
     private View frequentAppsCard;
     
     private boolean isPlaying = false;
@@ -75,6 +76,7 @@ public class CardManager {
     
     private static final String PREFS_NAME = "frequent_apps_prefs";
     private static final String KEY_FREQUENT_APPS = "frequent_apps";
+    private static final String SETTINGS_ICON_ASSET = "webui/img/thumb/ico_setting.png";
     private static final int MAX_FREQUENT_APPS = 3;
     
     public CardManager(Activity activity, LinearLayout cardContainer, HorizontalScrollView cardScrollView) {
@@ -100,6 +102,7 @@ public class CardManager {
         musicCard = inflater.inflate(R.layout.card_music, cardContainer, false);
         vehicleControlCard = inflater.inflate(R.layout.card_vehicle_control, cardContainer, false);
         tirePressureCard = inflater.inflate(R.layout.card_tire_pressure, cardContainer, false);
+        settingsCard = inflater.inflate(R.layout.card_settings_entry, cardContainer, false);
         frequentAppsCard = inflater.inflate(R.layout.card_frequent_apps, cardContainer, false);
         
         // 底部小卡片（倒数第二排）高度：因中间主卡调整为屏幕 80%，
@@ -118,7 +121,7 @@ public class CardManager {
         this.cardHeightPx = targetCardHeightPx;
         this.cardPaddingPx = cardPaddingPx;
         for (View card : new View[]{navigationCard, musicCard, vehicleControlCard,
-                tirePressureCard, frequentAppsCard}) {
+                tirePressureCard, settingsCard, frequentAppsCard}) {
             card.getLayoutParams().height = targetCardHeightPx;
             card.setPadding(cardPaddingPx, cardPaddingPx, cardPaddingPx, cardPaddingPx);
             // 胎压卡不参与图标尺寸重写：它的汽车俯视图需要保持自身比例，
@@ -132,6 +135,7 @@ public class CardManager {
         cardContainer.addView(musicCard);
         cardContainer.addView(vehicleControlCard);
         cardContainer.addView(tirePressureCard);
+        cardContainer.addView(settingsCard);
         cardContainer.addView(frequentAppsCard);
         
         setupNavigationCard();
@@ -507,8 +511,16 @@ public class CardManager {
             showAppSelectionDialog();
         });
 
-        // 设置入口（与「添加」并排）
-        LinearLayout btnSettings = frequentAppsCard.findViewById(R.id.btn_settings);
+        // 设置入口（独立卡片，位于胎压卡与常用应用卡之间）
+        ImageView imgSettings = settingsCard.findViewById(R.id.img_settings_card);
+        if (imgSettings != null) {
+            try (InputStream in = activity.getAssets().open(SETTINGS_ICON_ASSET)) {
+                imgSettings.setImageBitmap(BitmapFactory.decodeStream(in));
+            } catch (Exception e) {
+                imgSettings.setImageResource(R.drawable.ic_settings);
+            }
+        }
+        LinearLayout btnSettings = settingsCard.findViewById(R.id.btn_settings);
         if (btnSettings != null) {
             btnSettings.setOnClickListener(v -> {
                 if (activity instanceof MainActivity) {
