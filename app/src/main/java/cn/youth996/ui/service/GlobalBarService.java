@@ -785,6 +785,22 @@ public class GlobalBarService extends Service {
         if (islandLyric != null) {
             islandLyric.setSelected(true); // 触发跑马灯滚动
         }
+        // 主题切换时状态栏视图是复用的，不会重新解析 XML 里的 @color/statusbar_text，
+        // 这里按当前昼夜模式重新取色，避免深色模式下残留浅色模式的深色歌词 / 时间
+        int statusBarTextColor = themeContext().getResources()
+                .getColor(R.color.statusbar_text, themeContext().getTheme());
+        if (textTime != null) {
+            textTime.setTextColor(statusBarTextColor);
+        }
+        if (islandTitle != null) {
+            islandTitle.setTextColor(statusBarTextColor);
+        }
+        if (islandLyric != null) {
+            islandLyric.setTextColor(statusBarTextColor);
+        }
+        if (batteryView != null) {
+            batteryView.setStatusBarTextColor(statusBarTextColor);
+        }
         loadIslandWaveFrames();
         MusicPlayerManager.addIslandStateListener(islandListener);
         applyIslandState();

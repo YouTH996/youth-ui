@@ -125,6 +125,14 @@ public class BatteryView extends View {
                 getResources().getDisplayMetrics());
     }
 
+    /** 昼夜模式切换后按新的状态栏文字色重绘（轨道与文字同色，保持半透明） */
+    public void setStatusBarTextColor(int color) {
+        textPaint.setColor(color);
+        trackPaint.setColor(color);
+        trackPaint.setAlpha(80);
+        invalidate();
+    }
+
     public void setBatteryLevel(int level) {
         this.batteryLevel = level < 0 ? -1 : Math.max(0, Math.min(100, level));
         invalidate();

@@ -1,6 +1,9 @@
 package cn.youth996.ui.settings;
 
+import android.app.Dialog;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Html;
@@ -9,14 +12,13 @@ import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 
 import org.json.JSONArray;
@@ -218,34 +220,79 @@ public class SettingsAboutFragment extends Fragment {
             return;
         }
 
-        SpannableStringBuilder content = new SpannableStringBuilder();
-        content.append("当前版本：").append(localVersion);
-        content.append("\n最新版本：").append(info.versionName);
+        View content = LayoutInflater.from(requireContext())
+                .inflate(R.layout.dialog_update, null, false);
+
+        TextView title = content.findViewById(R.id.text_update_title);
+        if (title != null) {
+            title.setText("发现新版本 " + info.versionName);
+        }
+
+        SpannableStringBuilder versionInfo = new SpannableStringBuilder();
+        versionInfo.append("当前版本 ").append(localVersion)
+                .append("  →  最新版本 ").append(info.versionName);
         if (!TextUtils.isEmpty(info.fileSize)) {
-            content.append("（").append(info.fileSize).append(" MB）");
+            versionInfo.append("（").append(info.fileSize).append(" MB）");
         }
-        if (!TextUtils.isEmpty(info.changelogHtml)) {
-            content.append("\n\n");
-            content.append(Html.fromHtml(info.changelogHtml, Html.FROM_HTML_MODE_LEGACY));
+        TextView versionView = content.findViewById(R.id.text_update_version_info);
+        if (versionView != null) {
+            versionView.setText(versionInfo);
         }
 
-        TextView body = new TextView(requireContext());
-        int padding = dpToPx(20);
-        body.setPadding(padding, dpToPx(8), padding, 0);
-        body.setTextSize(14f);
-        body.setLineSpacing(dpToPx(4), 1f);
-        body.setText(content);
+        CharSequence changelog = TextUtils.isEmpty(info.changelogHtml)
+                ? "暂无更新说明"
+                : Html.fromHtml(info.changelogHtml, Html.FROM_HTML_MODE_LEGACY);
+        TextView changelogView = content.findViewById(R.id.text_update_changelog);
+        if (changelogView != null) {
+            changelogView.setText(changelog);
+        }
 
-        ScrollView scrollView = new ScrollView(requireContext());
-        scrollView.addView(body);
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int dialogWidth = Math.min(dpToPx(480), screenWidth - dpToPx(48));
+        limitChangelogHeight(content, dialogWidth);
 
-        AlertDialog dialog = new AlertDialog.Builder(requireContext())
-                .setTitle("发现新版本 " + info.versionName)
-                .setView(scrollView)
-                .setPositiveButton("立即下载", (d, which) -> openDownload(info.downloadUrl))
-                .setNegativeButton("稍后再说", null)
-                .create();
+        Dialog dialog = new Dialog(requireContext());
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(content);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setLayout(dialogWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        View later = content.findViewById(R.id.btn_update_later);
+        if (later != null) {
+            later.setOnClickListener(v -> dialog.dismiss());
+        }
+        View download = content.findViewById(R.id.btn_update_download);
+        if (download != null) {
+            download.setOnClickListener(v -> {
+                dialog.dismiss();
+                openDownload(info.downloadUrl);
+            });
+        }
+
         dialog.show();
+    }
+
+    /**
+     * 限制更新日志滚动区域高度：小屏车机上文案过长时只滚动日志本身，
+     * 保证底部「立即下载 / 稍后再说」始终完整显示。
+     */
+    private void limitChangelogHeight(View content, int dialogWidth) {
+        View scroll = content.findViewById(R.id.scroll_update_changelog);
+        TextView changelog = content.findViewById(R.id.text_update_changelog);
+        if (scroll == null || changelog == null) {
+            return;
+        }
+        int contentWidth = Math.max(0, dialogWidth - dpToPx(48));
+        changelog.measure(
+                View.MeasureSpec.makeMeasureSpec(contentWidth, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int maxHeight = Math.round(
+                getResources().getDisplayMetrics().heightPixels * 0.30f);
+        ViewGroup.LayoutParams params = scroll.getLayoutParams();
+        params.height = Math.min(changelog.getMeasuredHeight(), maxHeight);
+        scroll.setLayoutParams(params);
     }
 
     private void openDownload(@Nullable String downloadUrl) {
