@@ -111,14 +111,28 @@ public final class AdbAuthorizationKeeper {
                 .apply();
     }
 
+    /**
+     * 是否还能直接写 Settings.Secure。
+     *
+     * 补写通知监听 / 无障碍设置项只需要 WRITE_SECURE_SETTINGS，
+     * 不应因为悬浮窗、用量统计等 appop 被系统重置而放弃补写。
+     */
+    public static boolean canWriteSecureSettings(Context context) {
+        try {
+            return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** ADB 授予的特殊权限是否仍然有效（写设置 / 写安全设置 / 悬浮窗 / 用量统计） */
     public static boolean hasSecurePermissions(Context context) {
         try {
             if (!Settings.System.canWrite(context)) {
                 return false;
             }
-            if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
-                    != PackageManager.PERMISSION_GRANTED) {
+            if (!canWriteSecureSettings(context)) {
                 return false;
             }
             AppOpsManager appOps =
@@ -254,7 +268,16 @@ public final class AdbAuthorizationKeeper {
 
     /** 启动恢复线程，firstDelayMs 后开始第一轮检查 */
     private static void startRestore(Context context, long firstDelayMs) {
-        if (context == null || !isEnabled(context)) {
+        if (context == null) {
+            return;
+        }
+        if (prefs(context).getBoolean(KEY_USER_DISABLED, false)) {
+            return;
+        }
+        // 授权标记可能丢失，但系统里仍留有本应用的监听/无障碍设置时也要继续恢复
+        if (!isEnabled(context)
+                && !isNotificationListenerEnabled(context)
+                && !isAccessibilityEnabled(context)) {
             return;
         }
         if (!restoring.compareAndSet(false, true)) {
@@ -314,7 +337,7 @@ public final class AdbAuthorizationKeeper {
      * 不依赖 ADB。开机后系统把设置清掉时，这一步几秒内就能恢复。
      */
     private static void lightweightFix(Context context) {
-        if (!hasSecurePermissions(context)) {
+        if (!canWriteSecureSettings(context)) {
             return;
         }
         try {
@@ -519,7 +542,7 @@ public final class AdbAuthorizationKeeper {
             String key = KEY_NOTIFICATION_LISTENERS;
             String component = context.getPackageName() + "/" + NOTIFICATION_LISTENER_CLASS;
             String current = Settings.Secure.getString(context.getContentResolver(), key);
-            if (current != null) {
+            if (current != null && current.contains(component)) {
                 StringBuilder builder = new StringBuilder();
                 for (String item : current.split(":")) {
                     if (item.isEmpty() || item.equals(component)) {
@@ -531,12 +554,80 @@ public final class AdbAuthorizationKeeper {
                     builder.append(item);
                 }
                 Settings.Secure.putString(context.getContentResolver(), key, builder.toString());
-                Thread.sleep(400);
+                // 开机早期系统主线程繁忙，两次写入间隔过短会被合并成一次「值未变化」，
+                // 系统不会重新绑定监听服务，这里留足时间让它真正处理一次移除
+                Thread.sleep(1500);
             }
             ensureNotificationListener(context);
+            for (int i = 0; i < 8; i++) {
+                Thread.sleep(500);
+                if (isNotificationServiceRunning()) {
+                    Log.i(TAG, "通知监听服务已重新绑定");
+                    return;
+                }
+            }
+            Log.w(TAG, "本地重新写回后通知监听仍未绑定，改用 ADB shell 强制重新授权");
+            rebindNotificationListenerViaAdb(context);
         } catch (Exception e) {
             Log.w(TAG, "强制重启通知监听失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 恢复通知监听：设置项缺失先直接补写，服务仍未绑定时强制重绑，
+     * 本地写法无效时再走本机 ADB 的 cmd notification allow_listener。
+     */
+    public static void ensureNotificationListenerBound(Context context) {
+        if (context == null || isNotificationServiceRunning()) {
+            return;
+        }
+        if (!isNotificationListenerEnabled(context)) {
+            if (!canWriteSecureSettings(context)) {
+                Log.w(TAG, "缺少写安全设置权限，通知监听设置项无法直接补写，尝试 ADB");
+                rebindNotificationListenerViaAdb(context);
+                return;
+            }
+            ensureNotificationListener(context);
+            try {
+                Thread.sleep(1200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        if (!isNotificationServiceRunning()) {
+            forceToggleNotificationListener(context);
+        }
+    }
+
+    /** 通过本机 ADB 执行 cmd notification allow_listener，强制系统重新绑定通知监听 */
+    private static void rebindNotificationListenerViaAdb(Context context) {
+        final String component = context.getPackageName() + "/" + NOTIFICATION_LISTENER_CLASS;
+        final AdbProtocolClient client = new AdbProtocolClient(context, "127.0.0.1", 5555);
+        client.executeShellCommands(
+                new String[]{"cmd notification allow_listener " + component},
+                new AdbProtocolClient.AdbCallback() {
+                    @Override
+                    public void onConnectionSuccess() {
+                        Log.i(TAG, "ADB 已连接，强制重新授权通知监听");
+                    }
+
+                    @Override
+                    public void onConnectionFailed(String error) {
+                        Log.w(TAG, "ADB 强制重新授权通知监听失败: " + error);
+                        client.shutdown();
+                    }
+
+                    @Override
+                    public void onCommandExecuted(boolean success, String output) {
+                        Log.i(TAG, "ADB 重新授权通知监听完成 success=" + success);
+                        client.shutdown();
+                    }
+
+                    @Override
+                    public void onPermissionGranted() {
+                    }
+                });
     }
 
     /**

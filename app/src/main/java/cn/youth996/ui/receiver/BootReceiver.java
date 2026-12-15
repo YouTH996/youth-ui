@@ -261,26 +261,6 @@ public class BootReceiver extends BroadcastReceiver {
         }
     }
 
-    /** 在现有通知监听列表中追加本服务，避免覆盖其它监听器 */
-    private String buildNotificationListenerList(Context context, String listenerService) {
-        try {
-            String current = android.provider.Settings.Secure.getString(
-                context.getContentResolver(),
-                "enabled_notification_listeners"
-            );
-            if (current == null || current.trim().isEmpty()
-                    || "null".equalsIgnoreCase(current.trim())) {
-                return listenerService;
-            }
-            if (current.contains(listenerService)) {
-                return current;
-            }
-            return current + ":" + listenerService;
-        } catch (Exception e) {
-            return listenerService;
-        }
-    }
-
     private void resetAccessibilityService(Context context, String serviceId) {
         try {
             Log.d(TAG, "重置无障碍服务...");
@@ -385,257 +365,28 @@ public class BootReceiver extends BroadcastReceiver {
         }
     }
 
+    /**
+     * 通知监听服务未运行时的恢复入口。
+     *
+     * 统一交给 {@link AdbAuthorizationKeeper#ensureNotificationListenerBound}：
+     * 先直接补写设置项（需 WRITE_SECURE_SETTINGS），服务仍未绑定时移除后写回，
+     * 本地写法无效再走本机 ADB 的 cmd notification allow_listener。
+     */
     private void initializeNotificationListenerService(Context context) {
         new Thread(() -> {
             try {
-                Log.i(TAG, "═══════════════════════════════════════════════════════════");
-                Log.i(TAG, "【通知监听器】开始初始化通知监听器服务...");
-                Log.i(TAG, "═══════════════════════════════════════════════════════════");
-
-                String packageName = context.getPackageName();
-                String serviceClassName = "cn.youth996.ui.service.MediaNotificationListenerService";
-                String listenerService = packageName + "/" + serviceClassName;
-
-                boolean isEnabled = checkNotificationListenerEnabled(context, listenerService);
-
-                if (!isEnabled && MediaNotificationListenerService.getInstance() != null) {
-                    Log.i(TAG, "【通知监听器】✓ MediaNotificationListenerService 正在运行，假设权限已授予");
-                    isEnabled = true;
-                }
-
-                if (isEnabled) {
-                    Log.i(TAG, "【通知监听器】✓ 通知监听器已启用");
+                if (MediaNotificationListenerService.getInstance() != null) {
+                    Log.i(TAG, "【通知监听器】服务已在运行，无需恢复");
                     return;
                 }
-
-                Log.w(TAG, "【通知监听器】通知监听器未启用，开始多轮重试机制...");
-
-                boolean success = setupNotificationListenerWithRetry(context, listenerService);
-
-                if (success) {
-                    Log.i(TAG, "【通知监听器】✓ 通知监听器设置成功");
-                } else {
-                    if (MediaNotificationListenerService.getInstance() != null) {
-                        Log.i(TAG, "【通知监听器】✓ MediaNotificationListenerService 正在运行，权限应该已授予");
-                    } else {
-                        if (AdbAuthorizationKeeper.isEnabled(context)) {
-                            Log.w(TAG, "【通知监听器】已记住 ADB 授权，交给后台恢复流程重试");
-                        } else {
-                            Log.w(TAG, "【通知监听器】⚠️ ADB权限已设置，但服务未启动");
-                            Log.w(TAG, "【通知监听器】⚠️ 这可能是比亚迪系统限制，需要用户手动授权");
-
-                            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                                try {
-                                    Log.i(TAG, "【通知监听器】正在打开通知访问权限设置页面...");
-                                    Intent intent = new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                    context.startActivity(intent);
-                                    Log.i(TAG, "【通知监听器】✓ 已打开设置页面，请在列表中启用\"轻语桌面\"");
-                                } catch (Exception e) {
-                                    Log.e(TAG, "【通知监听器】无法打开设置页面: " + e.getMessage());
-                                    Log.e(TAG, "【通知监听器】请手动打开: 设置 > 应用 > 轻语桌面 > 通知访问权限");
-                                }
-                            }, 2000);
-                        }
-                    }
-                }
-
-                Log.i(TAG, "═══════════════════════════════════════════════════════════");
-
+                Log.i(TAG, "【通知监听器】服务未运行，开始恢复通知监听授权");
+                AdbAuthorizationKeeper.ensureNotificationListenerBound(context);
+                Log.i(TAG, "【通知监听器】恢复完成，运行状态="
+                        + (MediaNotificationListenerService.getInstance() != null));
             } catch (Exception e) {
-                Log.e(TAG, "【通知监听器】初始化失败: " + e.getMessage());
-                e.printStackTrace();
+                Log.e(TAG, "【通知监听器】恢复失败: " + e.getMessage());
             }
         }, "NotificationListenerInit").start();
     }
 
-    private boolean checkNotificationListenerEnabled(Context context, String listenerService) {
-        try {
-            Log.d(TAG, "【通知监听器】通过服务实例检查权限状态...");
-
-            if (MediaNotificationListenerService.getInstance() != null) {
-                Log.i(TAG, "【通知监听器】✓ 检查结果: MediaNotificationListenerService 正在运行");
-                return true;
-            }
-
-            Log.w(TAG, "【通知监听器】✗ 检查结果: MediaNotificationListenerService 未运行");
-            Log.w(TAG, "【通知监听器】说明: ADB已设置权限，但服务未启动（需要重启应用）");
-            return false;
-
-        } catch (Exception e) {
-            Log.e(TAG, "【通知监听器】检查失败: " + e.getMessage());
-            return false;
-        }
-    }
-
-    private boolean setupNotificationListenerWithRetry(Context context, String listenerService) {
-        try {
-            Log.d(TAG, "【通知监听器】开始多轮重试机制...");
-
-            for (int round = 0; round < 3; round++) {
-                Log.d(TAG, "═══════════════════════════════════════════════════════════");
-                Log.d(TAG, "【通知监听器】第 " + (round + 1) + " 轮尝试");
-
-                boolean success = false;
-
-                switch (round) {
-                    case 0:
-                        success = setupNotificationListenerRound1(context, listenerService);
-                        break;
-                    case 1:
-                        success = setupNotificationListenerRound2(context, listenerService);
-                        break;
-                    case 2:
-                        success = setupNotificationListenerRound3(context, listenerService);
-                        break;
-                }
-
-                if (success) {
-                    Log.i(TAG, "【通知监听器】✓ 第 " + (round + 1) + " 轮成功！");
-                    return true;
-                }
-
-                Log.w(TAG, "【通知监听器】第 " + (round + 1) + " 轮失败，尝试下一轮...");
-            }
-
-            return false;
-
-        } catch (Exception e) {
-            Log.e(TAG, "【通知监听器】多轮重试失败: " + e.getMessage());
-            return false;
-        }
-    }
-
-    private boolean setupNotificationListenerRound1(Context context, String listenerService) {
-        try {
-            Log.d(TAG, "【通知监听器-Round1】使用 cmd notification allow_listener + settings 双重设置");
-            
-            // 方法1：使用 cmd notification allow_listener（比亚迪车机关键命令）
-            try {
-                Process process = Runtime.getRuntime().exec("cmd notification allow_listener " + listenerService);
-                process.waitFor();
-                Log.d(TAG, "【通知监听器-Round1】cmd notification allow_listener 执行完成");
-            } catch (Exception e) {
-                Log.w(TAG, "【通知监听器-Round1】cmd notification 命令失败: " + e.getMessage());
-            }
-            
-            // 方法2：设置 enabled_notification_listeners
-            String currentListeners = android.provider.Settings.Secure.getString(
-                context.getContentResolver(), 
-                "enabled_notification_listeners"
-            );
-            
-            String newListeners;
-            if (currentListeners == null || currentListeners.isEmpty()) {
-                newListeners = listenerService;
-            } else if (currentListeners.contains(listenerService)) {
-                newListeners = currentListeners;
-            } else {
-                newListeners = currentListeners + ":" + listenerService;
-            }
-            
-            android.provider.Settings.Secure.putString(
-                context.getContentResolver(),
-                "enabled_notification_listeners",
-                newListeners
-            );
-            
-            Log.d(TAG, "【通知监听器-Round1】enabled_notification_listeners 设置为: " + newListeners);
-
-            Thread.sleep(500);
-
-            for (int i = 0; i < 6; i++) {
-                Thread.sleep(500);
-                if (checkNotificationListenerEnabled(context, listenerService)) {
-                    return true;
-                }
-            }
-
-            return false;
-
-        } catch (Exception e) {
-            Log.e(TAG, "【通知监听器-Round1】失败: " + e.getMessage());
-            return false;
-        }
-    }
-
-    private boolean setupNotificationListenerRound2(Context context, String listenerService) {
-        try {
-            Log.d(TAG, "【通知监听器-Round2】重新写回监听器列表（保留其它监听器）");
-
-            android.provider.Settings.Secure.putString(
-                context.getContentResolver(),
-                "enabled_notification_listeners",
-                buildNotificationListenerList(context, listenerService)
-            );
-            Thread.sleep(300);
-
-            for (int i = 0; i < 8; i++) {
-                Thread.sleep(500);
-                if (checkNotificationListenerEnabled(context, listenerService)) {
-                    return true;
-                }
-            }
-
-            return false;
-
-        } catch (Exception e) {
-            Log.e(TAG, "【通知监听器-Round2】失败: " + e.getMessage());
-            return false;
-        }
-    }
-
-    private boolean setupNotificationListenerRound3(Context context, String listenerService) {
-        try {
-            Log.d(TAG, "【通知监听器-Round3】强制停止应用后重新设置（最后手段）");
-
-            try {
-                Runtime.getRuntime().exec("cmd notification disallow_listener " + listenerService);
-                Log.d(TAG, "【通知监听器-Round3】已禁用监听器");
-                Thread.sleep(300);
-            } catch (Exception e) {
-                Log.w(TAG, "【通知监听器-Round3】disallow_listener 命令失败: " + e.getMessage());
-            }
-
-            android.provider.Settings.Secure.putString(
-                context.getContentResolver(),
-                "enabled_notification_listeners",
-                buildNotificationListenerList(context, listenerService)
-            );
-            Thread.sleep(200);
-
-            try {
-                Runtime.getRuntime().exec("cmd notification allow_listener " + listenerService);
-                Log.d(TAG, "【通知监听器-Round3】已启用监听器");
-            } catch (Exception e) {
-                Log.w(TAG, "【通知监听器-Round3】allow_listener 命令失败: " + e.getMessage());
-            }
-
-            for (int i = 0; i < 8; i++) {
-                Thread.sleep(500);
-                if (checkNotificationListenerEnabled(context, listenerService)) {
-                    Log.d(TAG, "【通知监听器-Round3】✓ 监听器已启用");
-
-                    Log.d(TAG, "【通知监听器-Round3】正在重启应用以确保服务启动...");
-                    String packageName = context.getPackageName();
-
-                    Runtime.getRuntime().exec("am force-stop " + packageName);
-                    Thread.sleep(1000);
-
-                    Intent intent = new Intent(context, MainActivity.class);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(intent);
-                    Log.d(TAG, "【通知监听器-Round3】✓ MainActivity 已重启");
-
-                    return true;
-                }
-            }
-
-            return false;
-
-        } catch (Exception e) {
-            Log.e(TAG, "【通知监听器-Round3】失败: " + e.getMessage());
-            return false;
-        }
-    }
 }
