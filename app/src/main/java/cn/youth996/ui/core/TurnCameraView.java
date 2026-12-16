@@ -44,6 +44,9 @@ public final class TurnCameraView {
         /** 纹理销毁（窗口关闭或系统重建），需要停止取流 */
         void onSurfaceLost();
 
+        /** 纹理收到新的一帧画面：用于判断取流是否真的有画面输出 */
+        void onFrame();
+
         /** 用户点击了关闭按钮 */
         void onCloseRequested();
     }
@@ -121,6 +124,9 @@ public final class TurnCameraView {
 
             @Override
             public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
+                if (TurnCameraView.this.listener != null) {
+                    TurnCameraView.this.listener.onFrame();
+                }
             }
         });
         if (!attachWindow(x, y, width, height)) {

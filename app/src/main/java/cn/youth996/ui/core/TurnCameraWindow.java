@@ -111,10 +111,18 @@ public final class TurnCameraWindow {
     /** 360 冷启动较慢，按间隔补发多次点击，覆盖界面尚未就绪的时间窗 */
     private static final long CLICK_REPEAT_INTERVAL_MS = 800L;
     private static final int CLICK_REPEAT_COUNT = 6;
-    /** 转向灯熄灭后延时关闭，避免并线时灯短暂熄灭导致窗口反复开关 */
-    private static final long CLOSE_DELAY_MS = 1200L;
+    /**
+     * 转向灯熄灭后延时关闭：
+     *   1. 并线时灯短暂熄灭不应导致窗口反复开关；
+     *   2. 实际行驶中转向灯回正时车辆往往还没完成转向，留几秒继续看侧后方。
+     */
+    private static final long CLOSE_DELAY_MS = 4000L;
     /** 窗口最短显示时长：轻拨变道灯只闪几下，避免窗口一闪而过 */
     private static final long MIN_SHOW_MS = 3000L;
+    /** 直连取流启动后等待第一帧画面的时间，超时视为没有视频信号 */
+    private static final long FIRST_FRAME_TIMEOUT_MS = 2500L;
+    /** 等 accore 确认停流的超时：服务无响应时也要收起窗口 */
+    private static final long STOP_TIMEOUT_MS = 1000L;
 
     private static final int DIRECTION_LEFT = 1;
     private static final int DIRECTION_RIGHT = 2;
@@ -172,6 +180,14 @@ public final class TurnCameraWindow {
     private int displayHeight;
     /** 窗口打开时刻，用于保证最短显示时长 */
     private long windowShownAt;
+    /** 最近一帧画面的时间，0 表示本次取流还没有收到画面 */
+    private volatile long lastFrameAt;
+    /** 首帧检测的代号，关窗后旧检测自行退出 */
+    private int frameCheckToken;
+    /** 直连窗口的代号，延时收起时用于避免误关新打开的窗口 */
+    private int directViewToken;
+    /** 本机直连取流是否已确认不可用（启动失败或无画面）：本次运行内改走虚拟屏镜像 */
+    private static volatile boolean directUnsupported;
     /** 上一轮转向灯状态值，仅用于变化时输出日志 */
     private int lastTurnState = Integer.MIN_VALUE;
     private boolean lastQuerySuccess = true;
@@ -204,6 +220,8 @@ public final class TurnCameraWindow {
 
     /** 保存转向小窗影像开关 */
     public static void setEnabled(Context context, boolean enabled) {
+        // 重新打开开关时允许再次尝试直连取流（上次失败可能只是偶发）
+        directUnsupported = false;
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_ENABLED, enabled)
@@ -349,9 +367,9 @@ public final class TurnCameraWindow {
             windowShowing = false;
             appliedButtonId = null;
             if (directMode) {
-                // 直连取流：直接释放摄像头，把画面让给原厂倒车影像
+                // 直连取流：先停流释放摄像头，再把画面让给原厂倒车影像
                 directMode = false;
-                directView.hide();
+                stopDirectView(null);
             }
             stopHiddenAvcPreview();
             // 虚拟屏里的 360 被收掉后，原厂这次 R 档触发往往已经被错过，
@@ -417,7 +435,9 @@ public final class TurnCameraWindow {
         windowX = horizontalPosition(direction, metrics.widthPixels, windowWidth);
         windowY = Math.max(dp(48), metrics.heightPixels - windowHeight - dp(120));
         CameraSurfaceProvider.setSurface(null);
-        if (openDirectWindow(direction)) {
+        if (directUnsupported) {
+            Log.i(TAG, "本机直连取流不可用，改用虚拟屏镜像方案");
+        } else if (openDirectWindow(direction)) {
             return true;
         }
         return openVirtualDisplayWindow(direction);
@@ -448,11 +468,19 @@ public final class TurnCameraWindow {
         final Activity activity = host;
         boolean shown = directView.show(activity, windowX, windowY, windowWidth, windowHeight,
                 new TurnCameraView.Listener() {
+                    /** 同一次打开只启动一次取流（纹理回调可能重复触发） */
+                    private boolean started;
+
                     @Override
                     public void onSurfaceReady(SurfaceTexture surfaceTexture) {
+                        if (started) {
+                            return;
+                        }
+                        started = true;
                         CameraSurfaceProvider.setSurface(new Surface(surfaceTexture));
                         directMode = true;
                         appliedDirection = direction;
+                        lastFrameAt = 0L;
                         // 直连画面右半部分跟随原厂选中的摄像头，先切到对应侧视镜头
                         switchDirectView(direction);
                         AcCoreBridge.get().startCamera(activity,
@@ -460,8 +488,10 @@ public final class TurnCameraWindow {
                                 (success, message) -> {
                                     if (success) {
                                         Log.i(TAG, "直连取流已启动");
+                                        verifyFirstFrame();
                                     } else if (windowShowing && directMode) {
                                         Log.w(TAG, "直连取流失败，回退虚拟屏方案: " + message);
+                                        directUnsupported = true;
                                         fallbackToVirtualDisplay();
                                     }
                                 });
@@ -469,9 +499,17 @@ public final class TurnCameraWindow {
 
                     @Override
                     public void onSurfaceLost() {
-                        Log.w(TAG, "纹理已销毁，停止取流");
                         CameraSurfaceProvider.setSurface(null);
-                        AcCoreBridge.get().stopCamera(activity, null);
+                        // 正常关窗会先停流再销毁纹理，这里只处理纹理被系统意外销毁的情况
+                        if (directMode) {
+                            Log.w(TAG, "纹理异常销毁，停止取流");
+                            AcCoreBridge.get().stopCamera(activity, null);
+                        }
+                    }
+
+                    @Override
+                    public void onFrame() {
+                        lastFrameAt = SystemClock.elapsedRealtime();
                     }
 
                     @Override
@@ -484,12 +522,37 @@ public final class TurnCameraWindow {
             return false;
         }
         directView.setCrop(DIRECT_CROP_LEFT, 0f, DIRECT_CROP_RIGHT, 1f, false, false);
+        // 新窗口作废掉上一次关窗遗留的延时收起
+        directViewToken++;
         windowShowing = true;
         appliedButtonId = null;
         windowShownAt = SystemClock.elapsedRealtime();
         Log.i(TAG, "转向小窗（直连）已打开: " + windowWidth + "x" + windowHeight
                 + " @" + windowX + "," + windowY);
         return true;
+    }
+
+    /**
+     * 校验直连取流是否真的有画面
+     *
+     * 部分车机上 AVMCamera 启动会返回成功，但实际没有视频帧输出
+     * （原厂 360 这时也会显示「未检测到视频信号」）。这里等一段时间仍没有
+     * 收到第一帧，就认定该车型直连不可用：停流后回退虚拟屏镜像方案，
+     * 避免留下一个黑窗口，也避免反复重开摄像头把车机摄像头服务拖死。
+     */
+    private void verifyFirstFrame() {
+        final int token = ++frameCheckToken;
+        main.postDelayed(() -> {
+            if (token != frameCheckToken || !directMode || !windowShowing) {
+                return;
+            }
+            if (lastFrameAt > 0) {
+                return;
+            }
+            Log.w(TAG, "直连取流没有画面，判定本机不可用，回退虚拟屏方案");
+            directUnsupported = true;
+            fallbackToVirtualDisplay();
+        }, FIRST_FRAME_TIMEOUT_MS);
     }
 
     /** 切换原厂选中的摄像头（直连画面右半部分跟随它） */
@@ -540,12 +603,14 @@ public final class TurnCameraWindow {
         hiddenAvcPreview = false;
         // 先让虚拟屏里的原厂 360 退出，再释放虚拟屏：
         // 否则它的 ContextManager 里会留着「界面已显示」的上下文，
-        // 挂 R 档时原厂误判为已经在显示，就不再拉起倒车全景了（实测现象）
+        // 挂 R 档时原厂误判为已经在显示，就不再拉起倒车全景了（实测现象）。
+        // 留足退出时间：原厂 360 还没停流就释放虚拟屏，它的摄像头预览
+        // 会拿到一个已销毁的 Surface，后续一直报「未检测到视频信号」。
         final Context appContext = host != null ? host.getApplicationContext() : null;
         if (appContext != null) {
             AvcViewSwitcher.get().sendCommand(appContext, AvcViewSwitcher.MSG_EXIT);
         }
-        main.postDelayed(() -> PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE), 350L);
+        main.postDelayed(() -> PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE), 1000L);
         Log.i(TAG, "已停止隐藏的原厂 360 预览");
     }
 
@@ -578,17 +643,65 @@ public final class TurnCameraWindow {
     private void fallbackToVirtualDisplay() {
         directMode = false;
         windowShowing = false;
-        directView.hide();
+        // 先让 accore 停流并释放摄像头，再销毁纹理、拉起虚拟屏方案：
+        // 摄像头还在写帧时销毁纹理，或两个客户端同时抢摄像头，
+        // 都会让部分车机的原厂摄像头服务卡在「未检测到视频信号」
+        stopDirectView(() -> {
+            if (directMode || windowShowing || host == null) {
+                return;
+            }
+            if (hiddenAvcPreview) {
+                hiddenAvcPreview = false;
+                PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
+            }
+            if (openVirtualDisplayWindow(appliedDirection)) {
+                windowShowing = true;
+                appliedButtonId = null;
+                windowShownAt = SystemClock.elapsedRealtime();
+            }
+        });
+    }
+
+    /**
+     * 关闭直连画面
+     *
+     * 必须先让 accore 停流、释放摄像头，再销毁 TextureView：直接移除纹理会让
+     * SurfaceTexture 立刻销毁，而摄像头还在往这个已销毁的 Surface 写帧，
+     * 部分车机的 bmmcameraserver 会卡在「未检测到视频信号」，
+     * 连原厂 360 都取不到画面，只能重启车机才能恢复。
+     */
+    private void stopDirectView(final Runnable afterHidden) {
+        final int token = ++directViewToken;
+        // 作废还没执行的首帧检测，避免误判新窗口没有画面
+        frameCheckToken++;
         CameraSurfaceProvider.setSurface(null);
-        if (hiddenAvcPreview) {
-            hiddenAvcPreview = false;
-            PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
+        final Activity activity = host;
+        final Runnable finish = new Runnable() {
+            private boolean done;
+
+            @Override
+            public void run() {
+                if (done) {
+                    return;
+                }
+                done = true;
+                if (token != directViewToken) {
+                    // 期间已经打开了新的直连窗口，不能把它一起收掉
+                    return;
+                }
+                directView.hide();
+                if (afterHidden != null) {
+                    afterHidden.run();
+                }
+            }
+        };
+        if (activity == null) {
+            main.post(finish);
+            return;
         }
-        if (openVirtualDisplayWindow(appliedDirection)) {
-            windowShowing = true;
-            appliedButtonId = null;
-            windowShownAt = SystemClock.elapsedRealtime();
-        }
+        // 兜底：accore 无响应时也要把窗口收起来
+        main.postDelayed(finish, STOP_TIMEOUT_MS);
+        AcCoreBridge.get().stopCamera(activity, (success, message) -> main.post(finish));
     }
 
     private boolean openVirtualDisplayWindow(int direction) {
@@ -700,10 +813,9 @@ public final class TurnCameraWindow {
         }
         windowShowing = false;
         if (directMode) {
-            // 直连方案：关闭纹理窗口，onSurfaceLost 会通知 accore 停流并释放摄像头
+            // 直连方案：先让 accore 停流并释放摄像头，再销毁纹理窗口
             directMode = false;
-            directView.hide();
-            CameraSurfaceProvider.setSurface(null);
+            stopDirectView(null);
             stopHiddenAvcPreview();
             Log.i(TAG, "转向小窗（直连）已关闭");
             return;

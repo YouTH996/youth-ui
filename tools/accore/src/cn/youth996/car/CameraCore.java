@@ -44,6 +44,9 @@ final class CameraCore {
     /** 无操作超过该时长后主动释放摄像头，避免桌面进程异常退出后一直占用 */
     private static final long IDLE_TIMEOUT_MS = 60_000L;
 
+    /** 停止后到下次打开之间的缓冲时间，避免关闭流还没完成就重新打开同一路摄像头 */
+    private static final long REOPEN_DELAY_MS = 400L;
+
     private static final Object LOCK = new Object();
 
     private static Context appContext;
@@ -51,6 +54,7 @@ final class CameraCore {
     private static Object camera;
     private static Surface surface;
     private static long lastActiveAt;
+    private static long lastStopAt;
     private static boolean watchdogStarted;
 
     private CameraCore() {
@@ -66,15 +70,22 @@ final class CameraCore {
 
     static String start(int width, int height) {
         synchronized (LOCK) {
+            Object instance = null;
+            Surface target = null;
             try {
                 stopLocked();
-                Surface target = requestSurface();
+                // 关闭流后立即重开会把部分车机的 bmmcameraserver 卡死
+                // （现象：之后所有预览都提示「未检测到视频信号」），这里留出缓冲时间
+                long wait = REOPEN_DELAY_MS - (SystemClock.elapsedRealtime() - lastStopAt);
+                if (lastStopAt > 0 && wait > 0) {
+                    SystemClock.sleep(wait);
+                }
+                target = requestSurface();
                 if (target == null) {
                     return "ERR CAMERA_NO_SURFACE";
                 }
-                Object instance = openCamera();
+                instance = openCamera();
                 if (instance == null) {
-                    target.release();
                     return "ERR CAMERA_OPEN";
                 }
                 Method add = cameraClass.getMethod("addPreviewSurface", Surface.class, int.class);
@@ -87,20 +98,33 @@ final class CameraCore {
                 Method startPreview = cameraClass.getMethod("startPreview");
                 Object started = startPreview.invoke(instance);
                 if (!(started instanceof Boolean) || !((Boolean) started)) {
-                    closeQuietly(instance);
-                    target.release();
                     return "ERR CAMERA_START";
                 }
                 camera = instance;
                 surface = target;
+                instance = null;
+                target = null;
+                lastStopAt = 0L;
                 lastActiveAt = SystemClock.elapsedRealtime();
                 startWatchdog();
                 Log.i(TAG, "摄像头已启动 " + width + "x" + height);
                 return "OK CAMERA_START w=" + width + " h=" + height;
             } catch (Throwable e) {
                 Log.e(TAG, "启动摄像头失败: " + e, e);
-                stopLocked();
                 return "ERR CAMERA_EXCEPTION " + e;
+            } finally {
+                // 失败时一定要把申请到的摄像头实例与 Surface 释放掉：
+                // 否则 bmmcameraserver 会一直挂着一个不输出的预览客户端，
+                // 原厂 360 / 倒车影像也跟着失效，只能重启车机恢复
+                if (instance != null) {
+                    closeQuietly(instance);
+                }
+                if (target != null) {
+                    try {
+                        target.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
     }
@@ -121,6 +145,7 @@ final class CameraCore {
             }
             closeQuietly(camera);
             camera = null;
+            lastStopAt = SystemClock.elapsedRealtime();
             Log.i(TAG, "摄像头已释放");
         }
         if (surface != null) {
@@ -251,11 +276,18 @@ final class CameraCore {
         Constructor<?> ctor = cameraClass.getDeclaredConstructor(int.class);
         ctor.setAccessible(true);
         Object instance = ctor.newInstance(cameraId);
-        Method open = cameraClass.getDeclaredMethod("open");
-        open.setAccessible(true);
-        Object opened = open.invoke(instance);
-        if (opened instanceof Boolean && !((Boolean) opened)) {
-            return null;
+        try {
+            Method open = cameraClass.getDeclaredMethod("open");
+            open.setAccessible(true);
+            Object opened = open.invoke(instance);
+            if (opened instanceof Boolean && !((Boolean) opened)) {
+                closeQuietly(instance);
+                return null;
+            }
+        } catch (Throwable e) {
+            // open 抛异常时实例可能已经绑到 bmmcameraserver 上，必须关闭
+            closeQuietly(instance);
+            throw e;
         }
         return instance;
     }
