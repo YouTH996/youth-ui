@@ -1205,6 +1205,16 @@ public class ThemeManager {
     }
 
     /**
+     * 按当前昼夜模式在「浅色 / 深色」两个资源 id 中取一个。
+     *
+     * 带 -night 限定符的图标在部分车机上拿不到夜间配置（界面由代码按主题着色），
+     * 所以图标统一用本方法显式挑选，保证与栏底色、图标染色使用同一套判断。
+     */
+    public static int pickByTheme(Context context, int lightRes, int darkRes) {
+        return isDarkTheme(context) ? darkRes : lightRes;
+    }
+
+    /**
      * 发送主题变更广播
      *
      * 设置页修改昼夜模式后，Activity.onResume 收到广播可主动 recreate 刷新。

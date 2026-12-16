@@ -2818,14 +2818,11 @@ public class MainActivity extends AppCompatActivity {
         loadUiIcon("webui/img/navbar/sys_nav_bar_home.png", imgHome);
         loadUiIcon("webui/img/navbar/sys_nav_bar_recents.png", imgRecent);
 
-        // 打开原车空调界面图标
+        // 打开原车空调界面图标（PNG 卡片图标自带配色，按昼夜模式显式选图，不做染色）
         ImageView imgCarAc = findViewById(R.id.img_car_ac);
         if (imgCarAc != null) {
-            imgCarAc.setImageResource(R.drawable.ic_car_ac_panel);
-            imgCarAc.setColorFilter(isNightMode()
-                ? getResources().getColor(R.color.icon_tint_dark, getTheme())
-                : getResources().getColor(R.color.icon_tint_light, getTheme()),
-                PorterDuff.Mode.SRC_IN);
+            imgCarAc.setImageResource(ThemeManager.pickByTheme(this,
+                    R.drawable.taskbar_card_ac_light, R.drawable.taskbar_card_ac_dark));
         }
 
         // 空调控制图标
@@ -3629,37 +3626,30 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * 刷新投屏显隐按钮图标：
-     *   - 正在显示 → 投屏+斜杠（点击隐藏）
-     *   - 已隐藏   → 投屏（点击显示）
+     *   - 正在显示 → 高亮卡片 + 关闭角标（点击隐藏）
+     *   - 已隐藏   → 普通卡片（点击显示）
      */
     private void refreshCastButtonIcon() {
         ImageView img = findViewById(R.id.img_cast_state_icon);
         if (img == null) return;
-        img.setImageResource(CastDisplayManager.get().isShowing()
-                ? R.drawable.ic_nav_cast_off
-                : R.drawable.ic_nav_cast);
-        int tint = isNightMode()
-                ? getResources().getColor(R.color.icon_tint_dark, getTheme())
-                : getResources().getColor(R.color.icon_tint_light, getTheme());
-        img.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+        boolean showing = CastDisplayManager.get().isShowing();
+        img.setImageResource(ThemeManager.pickByTheme(this,
+                showing ? R.drawable.taskbar_card_cast_active_light : R.drawable.taskbar_card_cast_light,
+                showing ? R.drawable.taskbar_card_cast_active_dark : R.drawable.taskbar_card_cast_dark));
     }
 
     /**
      * 刷新音乐显隐按钮图标：
-     *   - 正在显示（卡片/画中画） → 音符+斜杠（点击隐藏）
-     *   - 已隐藏                  → 音符（点击显示）
+     *   - 正在显示（卡片/画中画） → 高亮卡片 + 关闭角标（点击隐藏）
+     *   - 已隐藏                  → 普通卡片（点击显示）
      */
     private void refreshMusicButtonIcon() {
         ImageView img = findViewById(R.id.img_music_state_icon);
         if (img == null) return;
         boolean showing = isMusicShowing();
-        img.setImageResource(showing
-                ? R.drawable.ic_nav_music_off
-                : R.drawable.ic_nav_music);
-        int tint = isNightMode()
-                ? getResources().getColor(R.color.icon_tint_dark, getTheme())
-                : getResources().getColor(R.color.icon_tint_light, getTheme());
-        img.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+        img.setImageResource(ThemeManager.pickByTheme(this,
+                showing ? R.drawable.taskbar_card_music_active_light : R.drawable.taskbar_card_music_light,
+                showing ? R.drawable.taskbar_card_music_active_dark : R.drawable.taskbar_card_music_dark));
         // 桌面任务栏与全局任务栏共用同一状态，刷新时同步全局栏图标
         cn.youth996.ui.service.GlobalBarService.refreshMusicState();
     }
@@ -3715,22 +3705,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 根据当前悬浮地图显示状态，刷新 taskbar 中状态按钮的图标。
-     *   - 未显示 → 地图图标（开启悬浮）
-     *   - 已显示 → 关闭图标（关闭悬浮）
+     * 根据当前悬浮地图显示状态，刷新 taskbar 中状态按钮的卡片图标。
+     *   - 未显示 → 普通卡片（开启悬浮）
+     *   - 已显示 → 高亮卡片 + 关闭角标（关闭悬浮）
      */
     private void refreshFloatingMapButtonIcon() {
         ImageView img = findViewById(R.id.img_floating_state_icon);
         if (img == null) return;
         boolean showing = cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()
                 || PipDisplayManager.get().isShowing(getMapPackage());
-        img.setImageResource(showing
-                ? R.drawable.ic_nav_floating_map_close
-                : R.drawable.ic_nav_floating_map);
-        int tint = isNightMode()
-                ? getResources().getColor(R.color.icon_tint_dark, getTheme())
-                : getResources().getColor(R.color.icon_tint_light, getTheme());
-        img.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+        img.setImageResource(ThemeManager.pickByTheme(this,
+                showing ? R.drawable.taskbar_card_map_active_light : R.drawable.taskbar_card_map_light,
+                showing ? R.drawable.taskbar_card_map_active_dark : R.drawable.taskbar_card_map_dark));
     }
 
     /**

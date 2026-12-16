@@ -991,8 +991,8 @@ public class GlobalBarService extends Service {
         applyBrightIcon(imgAcPower);
         ImageView imgCarAc = root.findViewById(R.id.img_car_ac);
         if (imgCarAc != null) {
-            imgCarAc.setImageResource(R.drawable.ic_car_ac_panel);
-            imgCarAc.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+            imgCarAc.setImageResource(ThemeManager.pickByTheme(this,
+                    R.drawable.taskbar_card_ac_light, R.drawable.taskbar_card_ac_dark));
         }
         setTintedIcon(root.findViewById(R.id.img_ac_minus),
                 "webui/img/navbar/air_control_jian.png");
@@ -1199,14 +1199,13 @@ public class GlobalBarService extends Service {
         if (img == null) {
             return;
         }
-        // 画中画地图与高德悬浮地图共用同一个按钮，任一显示都按「关闭」图标展示
+        // 画中画地图与高德悬浮地图共用同一个按钮，任一显示都按「已开启」卡片展示
         boolean showing = FloatingWindowManager.isAmapFloatShowing()
                 || PipDisplayManager.get().isShowing(
                         FloatingWindowManager.getMapPackage(this));
-        img.setImageResource(showing
-                ? R.drawable.ic_nav_floating_map_close
-                : R.drawable.ic_nav_floating_map);
-        img.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+        img.setImageResource(ThemeManager.pickByTheme(this,
+                showing ? R.drawable.taskbar_card_map_active_light : R.drawable.taskbar_card_map_light,
+                showing ? R.drawable.taskbar_card_map_active_dark : R.drawable.taskbar_card_map_dark));
     }
 
     private void refreshMusicButtonIcon(View root) {
@@ -1214,11 +1213,11 @@ public class GlobalBarService extends Service {
         if (img == null) {
             return;
         }
-        // 与桌面任务栏一致：音乐卡片或画中画窗口显示时用「关闭」图标
-        img.setImageResource(MainActivity.isMusicShowing()
-                ? R.drawable.ic_nav_music_off
-                : R.drawable.ic_nav_music);
-        img.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+        // 与桌面任务栏一致：音乐卡片或画中画窗口显示时用「已开启」卡片
+        boolean showing = MainActivity.isMusicShowing();
+        img.setImageResource(ThemeManager.pickByTheme(this,
+                showing ? R.drawable.taskbar_card_music_active_light : R.drawable.taskbar_card_music_light,
+                showing ? R.drawable.taskbar_card_music_active_dark : R.drawable.taskbar_card_music_dark));
     }
 
     /**
@@ -1259,10 +1258,10 @@ public class GlobalBarService extends Service {
         if (img == null) {
             return;
         }
-        img.setImageResource(CastDisplayManager.get().isShowing()
-                ? R.drawable.ic_nav_cast_off
-                : R.drawable.ic_nav_cast);
-        img.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+        boolean showing = CastDisplayManager.get().isShowing();
+        img.setImageResource(ThemeManager.pickByTheme(this,
+                showing ? R.drawable.taskbar_card_cast_active_light : R.drawable.taskbar_card_cast_light,
+                showing ? R.drawable.taskbar_card_cast_active_dark : R.drawable.taskbar_card_cast_dark));
     }
 
     /** 读取空调状态（轮询） */

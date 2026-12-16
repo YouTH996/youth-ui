@@ -78,7 +78,7 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="2"
+        android:layout_weight="1.8"
         android:orientation="horizontal"
         android:gravity="center"
         android:paddingStart="12dp"
@@ -90,27 +90,6 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center">
-
-            <!-- 打开原车空调界面 -->
-            <LinearLayout
-                android:id="@+id/btn_car_ac"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:orientation="vertical"
-                android:gravity="center"
-                android:background="@drawable/icon_background_selector">
-
-                <ImageView
-                    android:id="@+id/img_car_ac"
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:padding="8dp"
-                    android:scaleType="fitCenter" />
-            </LinearLayout>
-
-            <View
-                android:layout_width="8dp"
-                android:layout_height="0dp" />
 
             <!-- 空调开关 -->
             <LinearLayout
@@ -309,13 +288,29 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 右侧：悬浮地图 / 投屏 / 音乐 / 应用 / 设置 -->
+    <!-- 右侧：打开空调 / 悬浮地图 / 投屏 / 音乐 / 应用 / 设置（卡片图标，宽度自适应） -->
     <LinearLayout
-        android:layout_width="0dp"
+        android:layout_width="wrap_content"
         android:layout_height="match_parent"
-        android:layout_weight="1"
         android:orientation="horizontal"
         android:gravity="center">
+
+        <!-- 打开原车空调界面 -->
+        <LinearLayout
+            android:id="@+id/btn_car_ac"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/icon_background_selector">
+
+            <ImageView
+                android:id="@+id/img_car_ac"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:scaleType="fitCenter" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/btn_floating_map"
@@ -328,11 +323,8 @@
 
             <ImageView
                 android:id="@+id/img_floating_state_icon"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_nav_floating_map"
-                android:tint="@color/nav_icon_tint"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:scaleType="fitCenter" />
         </LinearLayout>
 
@@ -347,9 +339,8 @@
 
             <ImageView
                 android:id="@+id/img_cast_state_icon"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:padding="8dp"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:scaleType="fitCenter" />
         </LinearLayout>
 
@@ -364,9 +355,8 @@
 
             <ImageView
                 android:id="@+id/img_music_state_icon"
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:padding="8dp"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:scaleType="fitCenter" />
         </LinearLayout>
 
