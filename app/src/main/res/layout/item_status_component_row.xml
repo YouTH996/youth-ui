@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态栏组件列表行：拖动把手 + 名称 + 显示开关 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/settings_card_row_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="4dp"
+    android:paddingEnd="12dp">
+
+    <TextView
+        android:id="@+id/text_component_drag"
+        android:layout_width="34dp"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:text="≡"
+        android:textColor="@color/dark_tech_text_secondary"
+        android:textSize="18sp" />
+
+    <TextView
+        android:id="@+id/text_component_label"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:textColor="@color/dark_tech_text"
+        android:textSize="14sp" />
+
+    <Switch
+        android:id="@+id/switch_component_visible"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:thumbTint="@color/switch_thumb_tint"
+        android:trackTint="@color/switch_track_tint" />
+</LinearLayout>

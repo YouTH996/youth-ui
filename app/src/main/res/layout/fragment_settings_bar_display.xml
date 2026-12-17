@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态栏 / 导航栏「显示」页：仿设置主界面的分组卡片 -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/dark_tech_bg"
+    android:overScrollMode="never"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="28dp"
+        android:paddingEnd="28dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="20dp">
+
+        <TextView
+            android:id="@+id/text_bar_display_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="状态栏显示"
+            android:textColor="@color/dark_tech_text"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/text_bar_display_desc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="全局栏会覆盖在原车系统栏上方"
+            android:textColor="@color/dark_tech_text_secondary"
+            android:textSize="12sp" />
+
+        <!-- 显示 / 隐藏 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/settings_card_row_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="14dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/text_bar_switch_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="始终显示"
+                    android:textColor="@color/dark_tech_text"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/text_bar_switch_desc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:text="在所有应用界面上方显示同一套栏，关闭后仅保留原车系统栏"
+                    android:textColor="@color/dark_tech_text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <Switch
+                android:id="@+id/switch_bar_visible"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:thumbTint="@color/switch_thumb_tint"
+                android:trackTint="@color/switch_track_tint" />
+        </LinearLayout>
+
+        <!-- 说明 -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:alpha="0.75"
+            android:lineSpacingExtra="4dp"
+            android:text="关闭后，其它应用上方的这套栏不再显示，桌面内仍按原车系统栏尺寸留出位置。"
+            android:textColor="@color/dark_tech_text_secondary"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

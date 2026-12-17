@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.core.DesktopLayoutSettings;
 
 public class MusicPlayerManager {
     private static final String TAG = "MusicPlayerManager";
@@ -250,6 +251,12 @@ public class MusicPlayerManager {
 
     private void updateIslandVisibility() {
         if (islandContainer == null) return;
+        // 用户在「状态栏 → 自定义」里关掉了歌词组件
+        if (!DesktopLayoutSettings.isVisible(activity,
+                DesktopLayoutSettings.SECTION_STATUS, "lyric")) {
+            islandContainer.setVisibility(View.GONE);
+            return;
+        }
         boolean hasTitle = currentTitle != null && !currentTitle.isEmpty();
         boolean hasLyric = islandLyric != null && islandLyric.getText().length() > 0;
         islandContainer.setVisibility(hasTitle || hasLyric ? View.VISIBLE : View.GONE);

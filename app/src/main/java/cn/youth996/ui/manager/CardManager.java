@@ -33,7 +33,9 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import cn.youth996.ui.R;
@@ -42,6 +44,7 @@ import cn.youth996.ui.carcontrol.CarCardState;
 import cn.youth996.ui.carcontrol.CarCardStore;
 import cn.youth996.ui.carcontrol.PressFeedback;
 import cn.youth996.ui.core.AppInfo;
+import cn.youth996.ui.core.DesktopLayoutSettings;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 
@@ -58,6 +61,11 @@ public class CardManager {
     private View tirePressureCard;
     private View settingsCard;
     private View frequentAppsCard;
+
+    /** 卡片 id（与桌面自定义设置里的条目 id 一致）→ 卡片视图 */
+    private final Map<String, View> cardViews = new LinkedHashMap<>();
+    /** 胎压卡片是否在基本设置里开启 */
+    private boolean tireCardVisible = true;
     
     private boolean isPlaying = false;
     
@@ -131,30 +139,56 @@ public class CardManager {
             }
         }
         
-        cardContainer.addView(navigationCard);
-        cardContainer.addView(musicCard);
-        cardContainer.addView(vehicleControlCard);
-        cardContainer.addView(tirePressureCard);
-        cardContainer.addView(settingsCard);
-        cardContainer.addView(frequentAppsCard);
-        
+        cardViews.put("navigation", navigationCard);
+        cardViews.put("music", musicCard);
+        cardViews.put("vehicle", vehicleControlCard);
+        cardViews.put("tire", tirePressureCard);
+        cardViews.put("settings", settingsCard);
+        cardViews.put("apps", frequentAppsCard);
+        // 顺序 / 显隐由「桌面自定义」决定
+        applyCardLayout();
+
         setupNavigationCard();
         setupMusicCard();
         setupVehicleControlCard();
         setupTirePressureCard();
         setupFrequentAppsCard();
     }
-    
+
+    /**
+     * 按「桌面自定义」设置重排底部卡片并应用显隐。
+     *
+     * 卡片视图一直复用，重排只是调整父容器里的顺序，点击监听不受影响。
+     */
+    public void applyCardLayout() {
+        if (cardContainer == null || cardViews.isEmpty()) {
+            return;
+        }
+        cardContainer.removeAllViews();
+        for (String cardId : DesktopLayoutSettings.getOrder(activity,
+                DesktopLayoutSettings.SECTION_CARDS)) {
+            View card = cardViews.get(cardId);
+            if (card == null) {
+                continue;
+            }
+            boolean visible = DesktopLayoutSettings.isVisible(activity,
+                    DesktopLayoutSettings.SECTION_CARDS, cardId);
+            if (visible && "tire".equals(cardId) && !tireCardVisible) {
+                visible = false;
+            }
+            card.setVisibility(visible ? View.VISIBLE : View.GONE);
+            cardContainer.addView(card);
+        }
+    }
+
     /**
      * 设置胎压卡片是否显示
      *
      * @param visible true 显示，false 隐藏
      */
     public void setTireCardVisible(boolean visible) {
-        if (tirePressureCard == null) {
-            return;
-        }
-        tirePressureCard.setVisibility(visible ? View.VISIBLE : View.GONE);
+        tireCardVisible = visible;
+        applyCardLayout();
     }
     
     private void setupNavigationCard() {

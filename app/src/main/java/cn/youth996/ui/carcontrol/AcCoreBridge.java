@@ -116,7 +116,7 @@ public final class AcCoreBridge {
         public int elecRange = -1;
         public int fuelPercent = -1;
         public int fuelRange = -1;
-        /** 1=录像中 0=未录像 -1=不可用 */
+        /** 行车记录仪状态：1=录像中 2=已关闭 0=无效 -1=不可用 */
         public int dvr = -1;
         /** 胎压 kPa，-1 不可用；顺序：左前、右前、左后、右后 */
         public int tpFl = -1;

@@ -78,52 +78,66 @@ public final class CarSdkHelper {
     }
 
     /**
-     * 读取行车记录仪状态。
+     * 读取行车记录仪状态，与原车 SystemUI 的取值顺序一致。
      *
-     * 优先级：
-     * 仪表 getDrivingRecorder -> 设置 getDrivingRecorder -> 设置 getDrivingRecorderSwitchState。
-     * 返回 1=录制/开启，0=关闭，-1=读取失败。
+     * 原车初始化读的是系统属性 sys.byd.cdr_recording（对应
+     * BYDAutoSettingDevice.getDrivingRecorderSwitchState()，bit0=1 表示录像中）；
+     * 属性读不到时才退回特性 SET_CAR_DRVING_RECORD_DET（getDrivingRecorder）。
+     * 返回 {@link DrivingRecorderState} 的取值，读不到返回 UNKNOWN。
      */
-    public static int readDrivingRecorder(Context context) {
+    public static int readDrivingRecorderState(Context context) {
         long now = SystemClock.elapsedRealtime();
         if (lastDrivingRecorderValue >= 0
                 && now - lastDrivingRecorderReadAt < DRIVING_RECORDER_CACHE_MS) {
             return lastDrivingRecorderValue;
         }
-        Integer value = null;
-        // 优先直接调用（不受 Hidden API 反射限制）
-        try {
-            value = BydDeviceDirect.readInstrumentDrivingRecorder(context);
-        } catch (Throwable e) {
-            Log.w(TAG, "直读仪表记录仪失败: " + e);
+        Integer attribute = readCdrRecordingProperty();
+        if (attribute == null && initSetting(context)) {
+            attribute = invokeInt(settingClass, settingDevice, "getDrivingRecorderSwitchState");
         }
-        if (value == null) {
+        int result;
+        if (attribute != null) {
+            result = (attribute & 1) != 0
+                    ? DrivingRecorderState.RECORDING : DrivingRecorderState.STOPPED;
+        } else {
+            Integer value = null;
             try {
                 value = BydDeviceDirect.readSettingDrivingRecorder(context);
             } catch (Throwable e) {
                 Log.w(TAG, "直读设置记录仪失败: " + e);
             }
-        }
-        // 直读不可用时回退到反射
-        if (value == null && initInstrument(context)) {
-            value = invokeInt(instrumentClass, instrumentDevice, "getDrivingRecorder");
-        }
-        if (value == null && initSetting(context)) {
-            value = invokeInt(settingClass, settingDevice, "getDrivingRecorder");
-            if (value == null) {
-                value = invokeInt(settingClass, settingDevice, "getDrivingRecorderSwitchState");
+            if (value == null && initInstrument(context)) {
+                value = invokeInt(instrumentClass, instrumentDevice, "getDrivingRecorder");
             }
+            result = value == null ? DrivingRecorderState.UNKNOWN
+                    : value > 0 ? DrivingRecorderState.RECORDING : DrivingRecorderState.STOPPED;
         }
-        int result = value == null ? -1 : (value > 0 ? 1 : 0);
-        if (result >= 0) {
+        if (result != DrivingRecorderState.UNKNOWN) {
             lastDrivingRecorderValue = result;
             lastDrivingRecorderReadAt = now;
         }
         if (result != lastDrivingRecorder) {
-            Log.i(TAG, "行车记录仪状态: raw=" + value + " -> " + result);
+            Log.i(TAG, "行车记录仪状态: " + result);
             lastDrivingRecorder = result;
         }
         return result;
+    }
+
+    /**
+     * 读原车 SystemUI 用的系统属性 sys.byd.cdr_recording（bit0=1 表示录像中）。
+     * 部分车型的 getDrivingRecorderSwitchState() 也是读这个属性，这里直接读更稳。
+     */
+    private static Integer readCdrRecordingProperty() {
+        try {
+            Class<?> properties = Class.forName("android.os.SystemProperties");
+            Object value = properties.getMethod("get", String.class)
+                    .invoke(null, "sys.byd.cdr_recording");
+            if (value instanceof String && !((String) value).isEmpty()) {
+                return Integer.parseInt(((String) value).trim());
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static Integer invokeInt(Class<?> cls, Object device, String name) {

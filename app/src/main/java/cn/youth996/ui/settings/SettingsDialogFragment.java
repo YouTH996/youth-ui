@@ -22,16 +22,15 @@ import androidx.fragment.app.FragmentTransaction;
 import cn.youth996.ui.R;
 import cn.youth996.ui.core.FloatingWindowManager;
 
+/**
+ * 桌面设置弹窗
+ *
+ * 左侧主导航按设计稿改为「外观 / 桌面 / 状态栏 / 导航栏 / 系统」五个分类，
+ * 每个分类由 {@link SettingsCategoryFragment} 承载自己的子 Tab 与设置页面。
+ */
 public class SettingsDialogFragment extends DialogFragment {
 
     private RadioGroup radioGroupTabs;
-    private RadioButton radioBasic;
-    private RadioButton radioTheme;
-    private RadioButton radioCards;
-    private RadioButton radioSystem;
-    private RadioButton radioKeyAssistant;
-    private RadioButton radioAutomation;
-    private RadioButton radioAbout;
     private FrameLayout contentContainer;
 
     private Fragment currentFragment;
@@ -83,10 +82,12 @@ public class SettingsDialogFragment extends DialogFragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        initViews(view);
+        radioGroupTabs = view.findViewById(R.id.radio_group_tabs);
+        contentContainer = view.findViewById(R.id.content_container);
+
         setupListeners();
         updateTabTextColors();
-        showContent(0);
+        showCategory(SettingsCategoryFragment.CATEGORY_APPEARANCE);
     }
 
     @NonNull
@@ -106,8 +107,8 @@ public class SettingsDialogFragment extends DialogFragment {
         Dialog dialog = getDialog();
         if (dialog != null && dialog.getWindow() != null) {
             dialog.getWindow().setLayout(
-                dpToPx(960),
-                dpToPx(520)
+                    dpToPx(1160),
+                    dpToPx(580)
             );
         }
         // 弹窗显示 → 暂停悬浮地图（避免被遮挡）
@@ -119,41 +120,24 @@ public class SettingsDialogFragment extends DialogFragment {
         }
     }
 
-    private void initViews(View view) {
-        radioGroupTabs = view.findViewById(R.id.radio_group_tabs);
-        radioBasic = view.findViewById(R.id.radio_basic);
-        radioTheme = view.findViewById(R.id.radio_theme);
-        radioCards = view.findViewById(R.id.radio_cards);
-        radioSystem = view.findViewById(R.id.radio_system);
-        radioKeyAssistant = view.findViewById(R.id.radio_key_assistant);
-        radioAutomation = view.findViewById(R.id.radio_automation);
-        radioAbout = view.findViewById(R.id.radio_about);
-        contentContainer = view.findViewById(R.id.content_container);
-    }
-
     private void setupListeners() {
-        if (radioGroupTabs != null) {
-            radioGroupTabs.setOnCheckedChangeListener((group, checkedId) -> {
-                updateTabTextColors();
-                if (checkedId == R.id.radio_basic) {
-                    showContent(0);
-                } else if (checkedId == R.id.radio_theme) {
-                    showContent(1);
-                } else if (checkedId == R.id.radio_cards) {
-                    showContent(2);
-                } else if (checkedId == R.id.radio_quick_control) {
-                    showContent(5);
-                } else if (checkedId == R.id.radio_system) {
-                    showContent(3);
-                } else if (checkedId == R.id.radio_key_assistant) {
-                    showContent(6);
-                } else if (checkedId == R.id.radio_automation) {
-                    showContent(7);
-                } else if (checkedId == R.id.radio_about) {
-                    showContent(4);
-                }
-            });
+        if (radioGroupTabs == null) {
+            return;
         }
+        radioGroupTabs.setOnCheckedChangeListener((group, checkedId) -> {
+            updateTabTextColors();
+            if (checkedId == R.id.radio_appearance) {
+                showCategory(SettingsCategoryFragment.CATEGORY_APPEARANCE);
+            } else if (checkedId == R.id.radio_desktop) {
+                showCategory(SettingsCategoryFragment.CATEGORY_DESKTOP);
+            } else if (checkedId == R.id.radio_status_bar) {
+                showCategory(SettingsCategoryFragment.CATEGORY_STATUS_BAR);
+            } else if (checkedId == R.id.radio_nav_bar) {
+                showCategory(SettingsCategoryFragment.CATEGORY_NAV_BAR);
+            } else if (checkedId == R.id.radio_system) {
+                showCategory(SettingsCategoryFragment.CATEGORY_SYSTEM);
+            }
+        });
     }
 
     /**
@@ -164,78 +148,40 @@ public class SettingsDialogFragment extends DialogFragment {
      * 其他项恢复普通色，保证选中高亮完整。
      */
     private void updateTabTextColors() {
-        if (getContext() == null || radioGroupTabs == null) return;
+        if (getContext() == null || radioGroupTabs == null) {
+            return;
+        }
         int checkedId = radioGroupTabs.getCheckedRadioButtonId();
         int checkedColor = ContextCompat.getColor(requireContext(), R.color.settings_tab_text_checked);
         int normalColor = ContextCompat.getColor(requireContext(), R.color.settings_tab_text);
         for (int i = 0; i < radioGroupTabs.getChildCount(); i++) {
             View child = radioGroupTabs.getChildAt(i);
-            if (!(child instanceof RadioButton)) continue;
-            RadioButton rb = (RadioButton) child;
-            rb.setTextColor(rb.getId() == checkedId ? checkedColor : normalColor);
+            if (!(child instanceof RadioButton)) {
+                continue;
+            }
+            RadioButton radio = (RadioButton) child;
+            radio.setTextColor(radio.getId() == checkedId ? checkedColor : normalColor);
         }
     }
 
-    private void showContent(int index) {
-        Fragment fragment;
-        String tag;
-
-        switch (index) {
-            case 0:
-                fragment = new SettingsBasicFragment();
-                tag = "basic";
-                break;
-            case 1:
-                fragment = new SettingsThemeFragment();
-                tag = "theme";
-                break;
-            case 2:
-                fragment = new SettingsCardsFragment();
-                tag = "cards";
-                break;
-            case 3:
-                fragment = new SettingsSystemFragment();
-                tag = "system";
-                break;
-            case 5:
-                fragment = new SettingsQuickControlFragment();
-                tag = "quick_control";
-                break;
-            case 6:
-                fragment = new SettingsKeyAssistantFragment();
-                tag = "key_assistant";
-                break;
-            case 7:
-                fragment = new SettingsAutomationFragment();
-                tag = "automation";
-                break;
-            case 4:
-            default:
-                fragment = new SettingsAboutFragment();
-                tag = "about";
-                break;
-        }
-
-        if (currentFragment != null && currentFragment.getTag() != null && 
-            currentFragment.getTag().equals(tag)) {
+    private void showCategory(int category) {
+        String tag = "category_" + category;
+        if (currentFragment != null && tag.equals(currentFragment.getTag())) {
             return;
         }
-
         FragmentTransaction transaction = getChildFragmentManager().beginTransaction();
-        
         if (currentFragment != null) {
             transaction.hide(currentFragment);
         }
-
-        Fragment existingFragment = getChildFragmentManager().findFragmentByTag(tag);
-        if (existingFragment != null) {
-            transaction.show(existingFragment);
-            currentFragment = existingFragment;
+        Fragment existing = getChildFragmentManager().findFragmentByTag(tag);
+        if (existing != null) {
+            transaction.show(existing);
+            currentFragment = existing;
         } else {
+            Fragment fragment = SettingsCategoryFragment.newInstance(category);
             transaction.add(R.id.content_container, fragment, tag);
             currentFragment = fragment;
         }
-
         transaction.commit();
     }
 

@@ -78,16 +78,16 @@
             android:layout_width="12dp"
             android:layout_height="0dp" />
 
-        <!-- 电量及续航 - 使用自定义 BatteryView -->
+        <!-- 电量及续航 - 使用自定义 BatteryView，宽度随文字自适应 -->
         <cn.youth996.ui.view.BatteryView
             android:id="@+id/battery_view"
-            android:layout_width="150dp"
+            android:layout_width="wrap_content"
             android:layout_height="28dp" />
 
-        <!-- 灵动岛：固定歌名 + 波形动画 + 当前歌词（有音乐时显示） -->
+        <!-- 灵动岛：固定歌名 + 波形动画 + 当前歌词（有音乐时显示），宽度由「状态栏 → 自定义」里的歌词宽度决定 -->
         <LinearLayout
             android:id="@+id/island_lyric_container"
-            android:layout_width="wrap_content"
+            android:layout_width="320dp"
             android:layout_height="match_parent"
             android:orientation="horizontal"
             android:gravity="center_vertical"
@@ -105,7 +105,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:maxWidth="160dp"
+                android:maxWidth="140dp"
                 android:singleLine="true"
                 android:ellipsize="end"
                 android:textSize="12sp"
@@ -114,10 +114,10 @@
 
             <TextView
                 android:id="@+id/text_island_lyric"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:layout_marginStart="8dp"
-                android:maxWidth="280dp"
                 android:singleLine="true"
                 android:ellipsize="marquee"
                 android:marqueeRepeatLimit="marquee_forever"
@@ -186,6 +186,189 @@
             android:text="12:00"
             android:textColor="@color/statusbar_text"
             android:textSize="14sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- ==================== 原车数据组件 ====================
+             默认隐藏，在「设置 → 状态栏 → 自定义布局」里开启，可拖到任意位置 -->
+
+        <!-- 车外温度 -->
+        <TextView
+            android:id="@+id/text_temp_out"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="--℃"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- 空调设定温度 -->
+        <TextView
+            android:id="@+id/text_temp_ac"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="--℃"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- PM2.5（车内 / 车外） -->
+        <TextView
+            android:id="@+id/text_pm25"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="PM2.5 --"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- 海拔 -->
+        <LinearLayout
+            android:id="@+id/altitude_display"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/img_altitude"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/text_altitude"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:text="--m"
+                android:textColor="@color/statusbar_text"
+                android:textSize="12sp"
+                android:fontFamily="sans-serif-medium" />
+        </LinearLayout>
+
+        <!-- 坡度 -->
+        <LinearLayout
+            android:id="@+id/slope_display"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/img_slope"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/text_slope"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:text="0°"
+                android:textColor="@color/statusbar_text"
+                android:textSize="12sp"
+                android:fontFamily="sans-serif-medium" />
+        </LinearLayout>
+
+        <!-- 日期 -->
+        <TextView
+            android:id="@+id/text_date"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="1月1日"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- 星期 -->
+        <TextView
+            android:id="@+id/text_weekday"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="星期一"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- 农历 -->
+        <TextView
+            android:id="@+id/text_lunar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="正月初一"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- 大灯（近光） -->
+        <ImageView
+            android:id="@+id/img_headlight"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:visibility="gone"
+            android:scaleType="fitCenter" />
+
+        <!-- 远光灯 -->
+        <ImageView
+            android:id="@+id/img_high_beam"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:visibility="gone"
+            android:scaleType="fitCenter" />
+
+        <!-- 日间行车灯 -->
+        <ImageView
+            android:id="@+id/img_daytime_light"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:visibility="gone"
+            android:scaleType="fitCenter" />
+
+        <!-- 转向灯（左 / 右 / 双闪） -->
+        <ImageView
+            android:id="@+id/img_turn_light"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
+            android:visibility="gone"
+            android:scaleType="fitCenter" />
+
+        <!-- 雾灯 -->
+        <ImageView
+            android:id="@+id/img_fog_light"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:visibility="gone"
+            android:scaleType="fitCenter" />
+
+        <!-- 天气（城市 + 温度 + 天气） -->
+        <TextView
+            android:id="@+id/text_weather"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="--"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- 位置（IP 定位城市） -->
+        <TextView
+            android:id="@+id/text_location"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="--"
+            android:textColor="@color/statusbar_text"
+            android:textSize="12sp"
             android:fontFamily="sans-serif-medium" />
     </LinearLayout>
 </LinearLayout>

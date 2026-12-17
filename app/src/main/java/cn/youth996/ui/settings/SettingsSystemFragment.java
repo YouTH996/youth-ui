@@ -1728,16 +1728,28 @@ public class SettingsSystemFragment extends Fragment {
 
     /** 关闭此前的设置弹窗，让桌面上的真实窗口露出来；不自动恢复悬浮地图 */
     private void dismissSettingsDialog() {
-        if (getParentFragment() instanceof SettingsDialogFragment) {
-            ((SettingsDialogFragment) getParentFragment()).dismissForCustomize();
+        SettingsDialogFragment dialog = findSettingsDialog();
+        if (dialog != null) {
+            dialog.dismissForCustomize();
         }
     }
 
     /** 打开设置前悬浮地图是否在显示（自定义结束时用于恢复） */
     private boolean floatMapWasShowingBeforeSettings() {
-        return getParentFragment() instanceof SettingsDialogFragment
-                && ((SettingsDialogFragment) getParentFragment())
-                        .wasFloatMapShowingBeforeSettings();
+        SettingsDialogFragment dialog = findSettingsDialog();
+        return dialog != null && dialog.wasFloatMapShowingBeforeSettings();
+    }
+
+    /** 设置页可能嵌在分类页 / 子 Tab 里，逐层向上找设置弹窗 */
+    private SettingsDialogFragment findSettingsDialog() {
+        androidx.fragment.app.Fragment parent = getParentFragment();
+        while (parent != null) {
+            if (parent instanceof SettingsDialogFragment) {
+                return (SettingsDialogFragment) parent;
+            }
+            parent = parent.getParentFragment();
+        }
+        return null;
     }
 
     private MainActivity mainActivity() {

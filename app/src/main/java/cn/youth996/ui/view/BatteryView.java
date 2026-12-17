@@ -71,6 +71,23 @@ public class BatteryView extends View {
     }
 
     @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int height = resolveSize(getSuggestedMinimumHeight(), heightMeasureSpec);
+        if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), height);
+            return;
+        }
+        // 宽度随「百分比 + 续航」文字自适应，避免固定宽度在续航后面留出一块空白
+        textPaint.setTextSize(sp(TEXT_SIZE_SP));
+        String percentText = batteryLevel < 0 ? "--%" : batteryLevel + "%";
+        float width = textPaint.measureText(percentText);
+        if (range >= 0) {
+            width += dp(TEXT_RANGE_GAP_DP) + textPaint.measureText(range + "km");
+        }
+        setMeasuredDimension((int) Math.ceil(width), height);
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
@@ -135,6 +152,8 @@ public class BatteryView extends View {
 
     public void setBatteryLevel(int level) {
         this.batteryLevel = level < 0 ? -1 : Math.max(0, Math.min(100, level));
+        // 宽度跟着文字变化，重新测量
+        requestLayout();
         invalidate();
     }
 
@@ -144,6 +163,7 @@ public class BatteryView extends View {
 
     public void setRange(int range) {
         this.range = range < 0 ? -1 : Math.max(0, range);
+        requestLayout();
         invalidate();
     }
 

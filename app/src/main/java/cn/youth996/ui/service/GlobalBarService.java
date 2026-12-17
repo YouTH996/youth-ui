@@ -55,11 +55,16 @@ import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
 import cn.youth996.ui.carcontrol.CarControlHelper;
 import cn.youth996.ui.carcontrol.CarSdkHelper;
+import cn.youth996.ui.carcontrol.DrivingRecorderState;
 import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.CastDisplayManager;
+import cn.youth996.ui.core.DesktopLayoutApplier;
+import cn.youth996.ui.core.DesktopLayoutSettings;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.core.PipDisplayManager;
+import cn.youth996.ui.core.StatusBarExtraViews;
+import cn.youth996.ui.core.StatusBarNetworkState;
 import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.manager.MusicPlayerManager;
 import cn.youth996.ui.manager.SurfaceAppearance;
@@ -140,11 +145,13 @@ public class GlobalBarService extends Service {
     private TextView textTime;
     private BatteryView batteryView;
 
-    private boolean isBluetoothOn;
-    private boolean isDrivingRecorderOn;
-    private boolean isDrivingRecorderKnown;
+    private int drivingRecorderState = DrivingRecorderState.UNKNOWN;
     /** 是否已尝试过直读 SDK（避免轮询里反复调用 SDK 刷日志） */
     private boolean dvrDirectReadTried;
+    private final DrivingRecorderState.Listener drivingRecorderListener = state -> {
+        drivingRecorderState = state;
+        updateDrivingRecorderIcon();
+    };
     private int currentGear = -1;
 
     // ==================== 状态栏灵动岛（桌面在前台时显示） ====================
@@ -183,6 +190,17 @@ public class GlobalBarService extends Service {
     private int windLevel = 0;
     private int airDirection = 0;
     private long acCooldownUntil = 0L;
+    // 内外循环：0 外循环，1 内循环
+    private int acCycleMode = -1;
+    // 座椅档位：0 关闭，1 一档，2 二档（通风 / 加热各自独立）
+    private int seatVentDriverLevel = 0;
+    private int seatHeatDriverLevel = 0;
+    private int seatVentPassengerLevel = 0;
+    private int seatHeatPassengerLevel = 0;
+    private static final String SEAT_VENT_DRIVER_STATE = "SET_DRIVER_SEAT_VENTILATING_STATE";
+    private static final String SEAT_HEAT_DRIVER_STATE = "SET_DRIVER_SEAT_HEATING_STATE";
+    private static final String SEAT_VENT_PASSENGER_STATE = "SET_PASSENGER_SEAT_VENTILATING_STATE";
+    private static final String SEAT_HEAT_PASSENGER_STATE = "SET_PASSENGER_SEAT_HEATING_STATE";
 
     private final Runnable statusTicker = new Runnable() {
         @Override
@@ -285,6 +303,15 @@ public class GlobalBarService extends Service {
         });
     }
 
+    /** 「桌面自定义」里的顺序 / 显隐变化后，重新应用全局状态栏与任务栏布局 */
+    public static void refreshLayout() {
+        GlobalBarService service = instance;
+        if (service == null) {
+            return;
+        }
+        service.handler.post(service::refreshBarAppearance);
+    }
+
     /**
      * 无障碍服务连上后重建悬浮栏。
      *
@@ -321,6 +348,9 @@ public class GlobalBarService extends Service {
         assetCache = new LruCache<>(24);
         startForegroundCompat();
         registerAppearanceReceiver();
+        // 行车记录仪状态：与原车一致，监听 CDR 状态广播 + 读系统属性初始化
+        DrivingRecorderState.init(this);
+        DrivingRecorderState.addListener(drivingRecorderListener);
         handler.postDelayed(barsWatchdog, WATCHDOG_INTERVAL);
     }
 
@@ -401,6 +431,7 @@ public class GlobalBarService extends Service {
 
     @Override
     public void onDestroy() {
+        DrivingRecorderState.removeListener(drivingRecorderListener);
         if (appearanceReceiver != null) {
             try {
                 unregisterReceiver(appearanceReceiver);
@@ -722,6 +753,7 @@ public class GlobalBarService extends Service {
     private void removeStatusBar() {
         handler.removeCallbacks(statusTicker);
         handler.removeCallbacks(vehicleTicker);
+        StatusBarExtraViews.release(statusBarView);
         removeBarView(statusBarView, statusBarWm);
         statusBarWm = null;
         statusBarAdded = false;
@@ -787,19 +819,18 @@ public class GlobalBarService extends Service {
         }
         // 主题切换时状态栏视图是复用的，不会重新解析 XML 里的 @color/statusbar_text，
         // 这里按当前昼夜模式重新取色，避免深色模式下残留浅色模式的深色歌词 / 时间
-        int statusBarTextColor = themeContext().getResources()
-                .getColor(R.color.statusbar_text, themeContext().getTheme());
+        int textColor = statusBarTextColor();
         if (textTime != null) {
-            textTime.setTextColor(statusBarTextColor);
+            textTime.setTextColor(textColor);
         }
         if (islandTitle != null) {
-            islandTitle.setTextColor(statusBarTextColor);
+            islandTitle.setTextColor(textColor);
         }
         if (islandLyric != null) {
-            islandLyric.setTextColor(statusBarTextColor);
+            islandLyric.setTextColor(textColor);
         }
         if (batteryView != null) {
-            batteryView.setStatusBarTextColor(statusBarTextColor);
+            batteryView.setStatusBarTextColor(textColor);
         }
         loadIslandWaveFrames();
         MusicPlayerManager.addIslandStateListener(islandListener);
@@ -815,9 +846,14 @@ public class GlobalBarService extends Service {
             }
             voiceIcon.setOnClickListener(v -> wakeVoiceAssistant());
         }
-        setTintedIcon(imgWifi, "webui/img/statusbar/statusbar_wifi_4.png");
-        setTintedIcon(img4gSignal, "webui/img/statusbar/statusbar_data_signal_level_4.png");
+        setDefaultNetworkIcon(imgWifi, "webui/img/statusbar/statusbar_wifi_level_0.png");
+        setDefaultNetworkIcon(img4gSignal, "webui/img/statusbar/statusbar_signal_none.png");
+        refreshSystemIcons();
         updateDrivingRecorderIcon();
+        // 状态栏条目顺序 / 显隐（桌面自定义页可调）
+        DesktopLayoutApplier.applyStatusBar(root);
+        // 原车数据组件（温度 / PM2.5 / 海拔 / 坡度 / 日期等）的值与图标
+        StatusBarExtraViews.bind(root);
     }
 
     /** 灵动岛素材与桌面一致：空闲帧 Y1，播放帧 Y11~Y15 */
@@ -835,6 +871,8 @@ public class GlobalBarService extends Service {
             return;
         }
         boolean visible = desktopForeground
+                && DesktopLayoutSettings.isVisible(this,
+                        DesktopLayoutSettings.SECTION_STATUS, "lyric")
                 && !(islandTitleText.isEmpty() && islandLyricText.isEmpty());
         islandContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
         setIslandText(islandTitle, islandTitleText);
@@ -1064,6 +1102,18 @@ public class GlobalBarService extends Service {
                 () -> sendAcCommand("frontDefrost", isFrontDefrostOn ? 0 : 1));
         bindButton(root.findViewById(R.id.btn_defrost_rear),
                 () -> sendAcCommand("rearDefrost", isRearDefrostOn ? 0 : 1));
+        bindButton(root.findViewById(R.id.btn_ac_cycle), () -> {
+            if (!isAcOn) {
+                toast("请先开启空调");
+                return;
+            }
+            sendAcCommand("cycle", acCycleMode == 1 ? 0 : 1);
+        });
+        bindButton(root.findViewById(R.id.btn_seat_vent_driver), () -> cycleSeatLevel(true, false));
+        bindButton(root.findViewById(R.id.btn_seat_heat_driver), () -> cycleSeatLevel(true, true));
+        bindButton(root.findViewById(R.id.btn_seat_vent_passenger), () -> cycleSeatLevel(false, false));
+        bindButton(root.findViewById(R.id.btn_seat_heat_passenger), () -> cycleSeatLevel(false, true));
+        applySeatIcons();
 
         // 右侧功能按钮
         bindButton(root.findViewById(R.id.btn_floating_map), this::toggleFloatingMap);
@@ -1074,6 +1124,8 @@ public class GlobalBarService extends Service {
         refreshFloatingMapButtonIcon(root);
         refreshCastButtonIcon(root);
         refreshMusicButtonIcon(root);
+        // 任务栏条目顺序 / 显隐（桌面自定义页可调）
+        DesktopLayoutApplier.applyTaskbar(root);
     }
 
     private void bindButton(View view, Runnable action) {
@@ -1276,6 +1328,7 @@ public class GlobalBarService extends Service {
             handler.post(() -> {
                 if (navBarAdded) {
                     applyAcState(state);
+                    refreshSeatState();
                 }
             });
         });
@@ -1355,8 +1408,128 @@ public class GlobalBarService extends Service {
                 setAcIconActive(imgDefrostRear, on);
             }
         }
+        if (state.cycle >= 0) {
+            acCycleMode = state.cycle;
+            ImageView cycle = navBarView == null
+                    ? null : navBarView.findViewById(R.id.img_ac_cycle);
+            if (cycle != null) {
+                // 主题切换后也要重刷图标颜色
+                String key = acCycleMode + "_" + ThemeManager.isDarkTheme(this);
+                if (!key.equals(cycle.getTag())) {
+                    cycle.setTag(key);
+                    Bitmap bitmap = loadAsset("webui/img/widget/control_ac_cycle"
+                            + (acCycleMode == 1 ? "1" : "0") + ".png");
+                    if (bitmap != null) {
+                        cycle.setImageBitmap(bitmap);
+                        cycle.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+                    }
+                }
+            }
+        }
         if (displayChanged) {
             updateAcTempDisplay(navBarView);
+        }
+    }
+
+    // ==================== 座椅通风 / 加热 ====================
+
+    /** 座椅按钮：主 / 副驾 × 通风 / 加热，点击切换 关闭 → 一档 → 二档 → 关闭 */
+    private void cycleSeatLevel(boolean driver, boolean heat) {
+        int current;
+        if (driver) {
+            current = heat ? seatHeatDriverLevel : seatVentDriverLevel;
+        } else {
+            current = heat ? seatHeatPassengerLevel : seatVentPassengerLevel;
+        }
+        int next = (current + 1) % 3;
+        String state;
+        if (driver) {
+            state = heat ? SEAT_HEAT_DRIVER_STATE : SEAT_VENT_DRIVER_STATE;
+        } else {
+            state = heat ? SEAT_HEAT_PASSENGER_STATE : SEAT_VENT_PASSENGER_STATE;
+        }
+        AcCoreBridge.get().setFeature(this, state + "_SET", next, (success, message) -> {
+        });
+        if (driver) {
+            if (heat) {
+                seatHeatDriverLevel = next;
+            } else {
+                seatVentDriverLevel = next;
+            }
+        } else {
+            if (heat) {
+                seatHeatPassengerLevel = next;
+            } else {
+                seatVentPassengerLevel = next;
+            }
+        }
+        applySeatIcons();
+    }
+
+    /** 轮询时读取主 / 副驾座椅通风加热档位 */
+    private void refreshSeatState() {
+        AcCoreBridge.get().getFeatures(this, new String[]{
+                SEAT_VENT_DRIVER_STATE, SEAT_HEAT_DRIVER_STATE,
+                SEAT_VENT_PASSENGER_STATE, SEAT_HEAT_PASSENGER_STATE}, (success, values) -> {
+            if (!success || values == null) {
+                return;
+            }
+            int ventDriver = seatLevel(values.get(SEAT_VENT_DRIVER_STATE));
+            int heatDriver = seatLevel(values.get(SEAT_HEAT_DRIVER_STATE));
+            int ventPassenger = seatLevel(values.get(SEAT_VENT_PASSENGER_STATE));
+            int heatPassenger = seatLevel(values.get(SEAT_HEAT_PASSENGER_STATE));
+            seatVentDriverLevel = ventDriver;
+            seatHeatDriverLevel = heatDriver;
+            seatVentPassengerLevel = ventPassenger;
+            seatHeatPassengerLevel = heatPassenger;
+            handler.post(this::applySeatIcons);
+        });
+    }
+
+    /** 档位收敛到 0 / 1 / 2 */
+    private static int seatLevel(Integer value) {
+        if (value == null || value <= 0) {
+            return 0;
+        }
+        return Math.min(value, 2);
+    }
+
+    private void applySeatIcons() {
+        if (navBarView == null) {
+            return;
+        }
+        applySeatIcon(R.id.img_seat_vent_driver, R.id.text_seat_vent_driver_level,
+                R.drawable.ic_sb_seat_vent, seatVentDriverLevel);
+        applySeatIcon(R.id.img_seat_heat_driver, R.id.text_seat_heat_driver_level,
+                R.drawable.ic_sb_seat_heat, seatHeatDriverLevel);
+        applySeatIcon(R.id.img_seat_vent_passenger, R.id.text_seat_vent_passenger_level,
+                R.drawable.ic_sb_seat_vent, seatVentPassengerLevel);
+        applySeatIcon(R.id.img_seat_heat_passenger, R.id.text_seat_heat_passenger_level,
+                R.drawable.ic_sb_seat_heat, seatHeatPassengerLevel);
+    }
+
+    /** 图标：与任务栏其它图标同色（白），关闭时变暗，右下角显示 1 / 2 档 */
+    private void applySeatIcon(int imageId, int levelId, int drawableRes, int level) {
+        ImageView image = navBarView.findViewById(imageId);
+        if (image != null) {
+            // 主题切换后也要重刷图标颜色
+            String key = level + "_" + ThemeManager.isDarkTheme(this);
+            if (!key.equals(image.getTag())) {
+                image.setTag(key);
+                image.setImageResource(drawableRes);
+                image.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+            }
+            image.setAlpha(level > 0 ? 1f : 0.45f);
+        }
+        TextView levelView = navBarView.findViewById(levelId);
+        if (levelView != null) {
+            if (level > 0) {
+                levelView.setText(String.valueOf(level));
+                levelView.setTextColor(iconTint());
+                levelView.setVisibility(View.VISIBLE);
+            } else {
+                levelView.setVisibility(View.GONE);
+            }
         }
     }
 
@@ -1464,67 +1637,35 @@ public class GlobalBarService extends Service {
                 .format(new Date()));
     }
 
-    /** 刷新 WiFi / 蓝牙 / 移动数据图标（与桌面状态栏逻辑一致） */
+    /** 刷新 WiFi / 移动网络 / 蓝牙图标，状态语义对齐原车 SystemUI */
     private void refreshSystemIcons() {
-        boolean wifiOn = false;
-        try {
-            WifiManager wifiManager = (WifiManager) getApplicationContext()
-                    .getSystemService(Context.WIFI_SERVICE);
-            wifiOn = wifiManager != null && wifiManager.isWifiEnabled();
-        } catch (Exception e) {
-            Log.w(TAG, "读取WiFi状态失败: " + e.getMessage());
-        }
-        if (imgWifi != null) {
-            imgWifi.setAlpha(wifiOn ? 1f : 0.3f);
-        }
-
-        boolean bluetoothOn = false;
-        try {
-            BluetoothManager bluetoothManager =
-                    (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-            BluetoothAdapter adapter = bluetoothManager != null
-                    ? bluetoothManager.getAdapter() : null;
-            bluetoothOn = adapter != null && adapter.getState() == BluetoothAdapter.STATE_ON;
-        } catch (Exception e) {
-            try {
-                bluetoothOn = Settings.Global.getInt(getContentResolver(), "bluetooth_on", 0) == 1;
-            } catch (Exception ignored) {
-            }
-        }
-        if (bluetoothOn != isBluetoothOn) {
-            isBluetoothOn = bluetoothOn;
-            setTintedIcon(imgBluetooth, bluetoothOn
-                    ? "webui/img/statusbar/statusbar_bluetooth1.png"
-                    : "webui/img/statusbar/statusbar_bluetooth0.png");
-        }
-        if (imgBluetooth != null) {
-            imgBluetooth.setAlpha(bluetoothOn ? 1f : 0.35f);
-        }
-
-        if (img4gSignal != null) {
-            img4gSignal.setAlpha(isMobileDataConnected() ? 1f : 0.3f);
-        }
+        StatusBarNetworkState networkState = StatusBarNetworkState.read(this);
+        applyNetworkIcon(imgWifi, networkState.wifiIcon, networkState.wifiAlpha);
+        applyNetworkIcon(imgBluetooth, networkState.bluetoothIcon, networkState.bluetoothAlpha);
+        applyNetworkIcon(img4gSignal, networkState.signalIcon, networkState.signalAlpha);
     }
 
-    /** 移动数据是否已连接：默认网络为蜂窝网络即视为开启 */
-    private boolean isMobileDataConnected() {
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null) {
-                Network network = cm.getActiveNetwork();
-                NetworkCapabilities capabilities = network != null
-                        ? cm.getNetworkCapabilities(network) : null;
-                if (capabilities != null
-                        && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                    return true;
-                }
-            }
-            TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
-            return tm != null && tm.getDataState() == TelephonyManager.DATA_CONNECTED;
-        } catch (Exception e) {
-            Log.w(TAG, "读取移动数据状态失败: " + e.getMessage());
-            return false;
+    /** 图标变化时才重新解码加载，避免每秒轮询都读一次 assets */
+    private void applyNetworkIcon(ImageView view, String path, float alpha) {
+        if (view == null) {
+            return;
         }
+        if (!path.equals(view.getTag())) {
+            view.setTag(path);
+            setTintedIcon(view, path);
+        }
+        // 主题切换时视图复用、图标路径没变，这里每次重刷染色，避免残留上一主题的颜色
+        view.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
+        view.setAlpha(alpha);
+    }
+
+    /** 复位网络图标并清掉"已加载路径"标记，复用视图时才不会因标记未变而继续显示旧图标 */
+    private void setDefaultNetworkIcon(ImageView view, String assetPath) {
+        if (view == null) {
+            return;
+        }
+        setTintedIcon(view, assetPath);
+        view.setTag(null);
     }
 
     /** 读取档位 / 电量续航 / 行车记录仪状态 */
@@ -1562,19 +1703,12 @@ public class GlobalBarService extends Service {
         }
 
         // 优先用车机推送值；拿不到时只直读一次 SDK，避免频繁调用刷日志
-        int dvr = state.dvr;
-        if (dvr < 0 && !dvrDirectReadTried) {
+        // 行车记录仪状态：优先用车机推送值；拿不到时只直读一次 SDK，避免刷日志
+        if (state.dvr >= 0) {
+            DrivingRecorderState.update(state.dvr);
+        } else if (!dvrDirectReadTried) {
             dvrDirectReadTried = true;
-            dvr = CarSdkHelper.readDrivingRecorder(this);
-        }
-        if (dvr >= 0) {
-            boolean recording = dvr != 0;
-            boolean changed = !isDrivingRecorderKnown || recording != isDrivingRecorderOn;
-            isDrivingRecorderOn = recording;
-            isDrivingRecorderKnown = true;
-            if (changed) {
-                updateDrivingRecorderIcon();
-            }
+            DrivingRecorderState.update(CarSdkHelper.readDrivingRecorderState(this));
         }
     }
 
@@ -1582,10 +1716,29 @@ public class GlobalBarService extends Service {
         if (imgDrivingRecorder == null) {
             return;
         }
-        setTintedIcon(imgDrivingRecorder, isDrivingRecorderOn
-                ? "webui/img/statusbar/statusbar_driving_recorder_1.png"
-                : "webui/img/statusbar/statusbar_driving_recorder_0.png");
-        imgDrivingRecorder.setAlpha(isDrivingRecorderKnown ? 1f : 0.25f);
+        switch (drivingRecorderState) {
+            case DrivingRecorderState.RECORDING:
+                setTintedIcon(imgDrivingRecorder,
+                        "webui/img/statusbar/statusbar_driving_recorder_1.png");
+                break;
+            case DrivingRecorderState.ERROR:
+                // 异常图标本身是红色告警，不能套单色染色
+                Bitmap errorBitmap = loadAsset(
+                        "webui/img/statusbar/statusbar_driving_recorder_error.png");
+                if (errorBitmap != null) {
+                    imgDrivingRecorder.setImageBitmap(errorBitmap);
+                    imgDrivingRecorder.clearColorFilter();
+                }
+                break;
+            default:
+                setTintedIcon(imgDrivingRecorder,
+                        "webui/img/statusbar/statusbar_driving_recorder_0.png");
+                break;
+        }
+        boolean known = drivingRecorderState == DrivingRecorderState.RECORDING
+                || drivingRecorderState == DrivingRecorderState.STOPPED
+                || drivingRecorderState == DrivingRecorderState.ERROR;
+        imgDrivingRecorder.setAlpha(known ? 1f : 0.25f);
     }
 
     /** BYD 档位值 -> 桌面档位下标（0=P, 1=R, 2=N, 3=D） */
@@ -1630,8 +1783,13 @@ public class GlobalBarService extends Service {
     // ==================== 通用工具 ====================
 
     private int iconTint() {
-        return themeContext().getResources().getColor(isNightMode()
-                ? R.color.icon_tint_dark : R.color.icon_tint_light, themeContext().getTheme());
+        // 应用主题由 ThemeManager 独立控制，不能依赖 values-night 里的颜色资源
+        return isNightMode() ? 0xFFFFFFFF : 0xFF1A1A1A;
+    }
+
+    /** 状态栏文字色：与图标同色，按应用主题硬编码 */
+    private int statusBarTextColor() {
+        return isNightMode() ? 0xFFFFFFFF : 0xFF1A1A1A;
     }
 
     /** 加载 assets 图标并按日夜模式染色 */

@@ -1,30 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="960dp"
-    android:layout_height="520dp"
-    android:orientation="horizontal"
+    android:layout_width="1160dp"
+    android:layout_height="580dp"
     android:background="@color/settings_bg"
+    android:orientation="horizontal"
     android:padding="0dp">
 
-    <!-- 左侧垂直 Tab 导航 -->
+    <!-- 左侧主导航：外观 / 桌面 / 状态栏 / 导航栏 / 系统 -->
     <LinearLayout
-        android:layout_width="230dp"
+        android:layout_width="180dp"
         android:layout_height="match_parent"
-        android:orientation="vertical"
         android:background="@color/settings_bg_sidebar"
-        android:padding="20dp">
+        android:orientation="vertical"
+        android:padding="18dp">
 
-        <!-- 标题 -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:paddingBottom="22dp"
             android:text="设置"
-            android:textSize="24sp"
             android:textColor="@color/dark_tech_text"
-            android:textStyle="bold"
-            android:paddingBottom="28dp" />
+            android:textSize="24sp"
+            android:textStyle="bold" />
 
-        <!-- 垂直 Tab 列表 -->
         <RadioGroup
             android:id="@+id/radio_group_tabs"
             android:layout_width="match_parent"
@@ -32,121 +30,79 @@
             android:orientation="vertical">
 
             <RadioButton
-                android:id="@+id/radio_basic"
+                android:id="@+id/radio_appearance"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="基本设置"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
+                android:layout_height="52dp"
                 android:background="@drawable/tab_item_selector"
+                android:button="@null"
+                android:checked="true"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical"
                 android:paddingStart="20dp"
                 android:paddingEnd="20dp"
-                android:checked="true" />
+                android:text="外观"
+                android:textColor="@color/settings_tab_text"
+                android:textSize="17sp" />
 
             <RadioButton
-                android:id="@+id/radio_theme"
+                android:id="@+id/radio_desktop"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="主题壁纸"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
+                android:layout_height="52dp"
                 android:background="@drawable/tab_item_selector"
+                android:button="@null"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical"
                 android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
+                android:paddingEnd="20dp"
+                android:text="桌面"
+                android:textColor="@color/settings_tab_text"
+                android:textSize="17sp" />
 
             <RadioButton
-                android:id="@+id/radio_cards"
+                android:id="@+id/radio_status_bar"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="桌面卡片"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
+                android:layout_height="52dp"
                 android:background="@drawable/tab_item_selector"
+                android:button="@null"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical"
                 android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
+                android:paddingEnd="20dp"
+                android:text="状态栏"
+                android:textColor="@color/settings_tab_text"
+                android:textSize="17sp" />
 
             <RadioButton
-                android:id="@+id/radio_quick_control"
+                android:id="@+id/radio_nav_bar"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="快捷控制"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
+                android:layout_height="52dp"
                 android:background="@drawable/tab_item_selector"
+                android:button="@null"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical"
                 android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
+                android:paddingEnd="20dp"
+                android:text="导航栏"
+                android:textColor="@color/settings_tab_text"
+                android:textSize="17sp" />
 
             <RadioButton
                 android:id="@+id/radio_system"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="系统设置"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
+                android:layout_height="52dp"
                 android:background="@drawable/tab_item_selector"
+                android:button="@null"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical"
                 android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
-
-            <RadioButton
-                android:id="@+id/radio_key_assistant"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="按键助手"
-                android:textSize="17sp"
+                android:paddingEnd="20dp"
+                android:text="系统"
                 android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
-                android:background="@drawable/tab_item_selector"
-                android:gravity="center_vertical"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
-
-            <RadioButton
-                android:id="@+id/radio_automation"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="条件联动"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
-                android:background="@drawable/tab_item_selector"
-                android:gravity="center_vertical"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
-
-            <RadioButton
-                android:id="@+id/radio_about"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="关于我们"
-                android:textSize="17sp"
-                android:textColor="@color/settings_tab_text"
-                android:fontFamily="sans-serif-medium"
-                android:button="@null"
-                android:background="@drawable/tab_item_selector"
-                android:gravity="center_vertical"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp" />
+                android:textSize="17sp" />
         </RadioGroup>
     </LinearLayout>
 
-    <!-- 右侧内容区域（点击弹窗外部或返回键关闭） -->
+    <!-- 右侧内容区域 -->
     <FrameLayout
         android:id="@+id/content_container"
         android:layout_width="0dp"

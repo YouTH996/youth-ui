@@ -557,7 +557,7 @@ public final class AcCoreServer {
      * 协议：VEHICLE gear=4 elec=85 elecRange=120 fuel=-1 fuelRange=-1 dvr=0
      *        tpfl=230 tpfr=231 tprl=229 tprr=232 lock=1
      *   gear: 1=P 2=R 3=N 4=D 5=M 6=S，-1 表示该车型未提供
-     *   dvr: 1=录像中 0=未录像 -1=不可用
+     *   dvr: 1=录像中 2=已关闭 0=无效 -1=不可用
      *   tp*: 胎压 kPa，-1 不可用
      *   lock: 1=已上锁 0=已解锁 -1=不可用
      */
@@ -1139,18 +1139,39 @@ public final class AcCoreServer {
      * 行车记录仪：优先仪表 getDrivingRecorder，其次设置设备
      * 状态值 > 0 视为录像中
      */
+    /**
+     * 行车记录仪状态，取值顺序与原车 SystemUI 一致：
+     * 先读系统属性 sys.byd.cdr_recording（bit0=1 录像中，原车 initialization 就是这么读的），
+     * 读不到再退回设置设备的 getDrivingRecorderSwitchState / SET_CAR_DRVING_RECORD_DET。
+     */
     private static int readDrivingRecorder() {
-        int value = readInstrumentInt("getDrivingRecorder");
-        if (value == Integer.MIN_VALUE) {
-            value = readSettingInt("getDrivingRecorder");
+        String property = readSystemProperty("sys.byd.cdr_recording");
+        if (property != null && !property.isEmpty()) {
+            try {
+                return (Integer.parseInt(property.trim()) & 1) != 0 ? 1 : 2;
+            } catch (NumberFormatException ignored) {
+            }
         }
-        if (value == Integer.MIN_VALUE) {
-            value = readSettingInt("getDrivingRecorderSwitchState");
+        int attribute = readSettingInt("getDrivingRecorderSwitchState");
+        if (attribute != Integer.MIN_VALUE) {
+            return (attribute & 1) != 0 ? 1 : 2;
         }
-        if (value == Integer.MIN_VALUE) {
-            return -1;
+        int detect = readSettingInt("getDrivingRecorder");
+        if (detect != Integer.MIN_VALUE) {
+            return detect > 0 ? 1 : 2;
         }
-        return value > 0 ? 1 : 0;
+        return -1;
+    }
+
+    /** app_process（shell 身份）下可直接反射 SystemProperties 读系统属性 */
+    private static String readSystemProperty(String key) {
+        try {
+            Class<?> properties = Class.forName("android.os.SystemProperties");
+            Object value = properties.getMethod("get", String.class).invoke(null, key);
+            return value instanceof String ? (String) value : null;
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     private static int readInstrumentInt(String name) {

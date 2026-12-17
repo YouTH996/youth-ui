@@ -74,73 +74,82 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 中间：空调控制面板 -->
+    <!-- 中间：空调控制面板（每个功能块可在「导航栏 → 自定义」里单独开关、排序） -->
     <LinearLayout
+        android:id="@+id/ac_control_group"
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1.8"
+        android:layout_weight="3"
         android:orientation="horizontal"
         android:gravity="center"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp">
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
 
-        <!-- 左侧：温度控制 -->
+        <!-- 空调开关 -->
         <LinearLayout
+            android:id="@+id/ac_power_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center">
 
-            <!-- 空调开关 -->
             <LinearLayout
                 android:id="@+id/btn_ac_power"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:orientation="vertical"
                 android:gravity="center"
                 android:background="@drawable/icon_background_selector">
 
                 <ImageView
                     android:id="@+id/img_ac_power"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:scaleType="fitCenter" />
             </LinearLayout>
+        </LinearLayout>
 
-            <View
-                android:layout_width="8dp"
-                android:layout_height="0dp" />
+        <!-- 温度调节：− 当前温度 + -->
+        <LinearLayout
+            android:id="@+id/ac_temp_group"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center">
+
 
             <!-- 温度减小 -->
             <LinearLayout
                 android:id="@+id/btn_ac_minus"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:orientation="vertical"
                 android:gravity="center"
                 android:background="@drawable/icon_background_selector">
 
                 <ImageView
                     android:id="@+id/img_ac_minus"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
                     android:scaleType="fitCenter" />
             </LinearLayout>
 
             <!-- 当前温度显示：大数字 -->
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="46dp"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp">
+                android:gravity="center"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp">
 
                 <TextView
                     android:id="@+id/ac_temp_text"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:gravity="center"
                     android:text="--"
-                    android:textSize="36sp"
+                    android:textSize="28sp"
                     android:textColor="@color/text_hint"
                     android:fontFamily="sans-serif-medium" />
             </LinearLayout>
@@ -148,144 +157,260 @@
             <!-- 温度增大 -->
             <LinearLayout
                 android:id="@+id/btn_ac_plus"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:orientation="vertical"
                 android:gravity="center"
                 android:background="@drawable/icon_background_selector">
 
                 <ImageView
                     android:id="@+id/img_ac_plus"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
                     android:scaleType="fitCenter" />
             </LinearLayout>
+        </LinearLayout>
 
-            <View
-                android:layout_width="12dp"
-                android:layout_height="0dp" />
+        <!-- 风量与风向：− [风量条垫底 + 风向图标叠加居中] + -->
+        <LinearLayout
+            android:id="@+id/ac_wind_group"
+            android:layout_width="wrap_content"
+            android:layout_height="52dp"
+            android:orientation="horizontal"
+            android:gravity="center">
 
-            <!-- 风量调节：− [风量条垫底 + 风向图标叠加居中] + -->
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:gravity="center">
-
-                <LinearLayout
-                    android:id="@+id/btn_wind_minus"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                android:id="@+id/btn_wind_minus"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
                     android:orientation="vertical"
                     android:gravity="center"
                     android:background="@drawable/icon_background_selector">
 
                     <ImageView
                         android:id="@+id/img_wind_minus"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
                         android:scaleType="fitCenter" />
                 </LinearLayout>
 
                 <FrameLayout
                     android:id="@+id/btn_air_direction"
-                    android:layout_width="56dp"
-                    android:layout_height="52dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/icon_background_selector">
 
                     <!-- 风量档位：虚线样式垫底 -->
                     <cn.youth996.ui.view.WindLevelView
                         android:id="@+id/img_wind_level"
-                    android:layout_width="52dp"
-                    android:layout_height="18dp"
+                    android:layout_width="46dp"
+                    android:layout_height="16dp"
                         android:layout_gravity="bottom|center_horizontal"
-                        android:layout_marginBottom="5dp" />
+                        android:layout_marginBottom="4dp" />
 
                     <!-- 风向图标叠加在上层居中 -->
                     <ImageView
                         android:id="@+id/img_air_direction"
-                        android:layout_width="40dp"
-                        android:layout_height="30dp"
+                        android:layout_width="34dp"
+                        android:layout_height="26dp"
                         android:layout_gravity="center"
-                        android:layout_marginBottom="6dp"
+                        android:layout_marginBottom="5dp"
                         android:scaleType="fitCenter" />
                 </FrameLayout>
 
                 <LinearLayout
                     android:id="@+id/btn_wind_plus"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
                     android:orientation="vertical"
                     android:gravity="center"
                     android:background="@drawable/icon_background_selector">
 
                     <ImageView
                         android:id="@+id/img_wind_plus"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
                         android:scaleType="fitCenter" />
                 </LinearLayout>
             </LinearLayout>
-        </LinearLayout>
-
-        <View
-            android:layout_width="16dp"
-            android:layout_height="0dp" />
-
-        <!-- 分隔线 -->
-        <View
-            android:layout_width="1dp"
-            android:layout_height="46dp"
-            android:background="@color/text_hint"
-            android:alpha="0.3" />
-
-        <View
-            android:layout_width="16dp"
-            android:layout_height="0dp" />
-
-        <!-- 右侧：其他空调功能 -->
+        <!-- 前挡风除霜（左侧带分隔线） -->
         <LinearLayout
+            android:id="@+id/ac_defrost_front_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center">
 
-            <!-- 前挡风除霜 -->
+            <!-- 分隔线 -->
+            <View
+                android:layout_width="1dp"
+                android:layout_height="46dp"
+                android:background="@color/text_hint"
+                android:alpha="0.3" />
+
+            <View
+                android:layout_width="8dp"
+                android:layout_height="0dp" />
+
             <LinearLayout
                 android:id="@+id/btn_defrost_front"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:orientation="vertical"
                 android:gravity="center"
                 android:background="@drawable/icon_background_selector">
 
                 <ImageView
                     android:id="@+id/img_defrost_front"
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
                     android:scaleType="fitCenter" />
             </LinearLayout>
+        </LinearLayout>
 
-            <View
-                android:layout_width="8dp"
-                android:layout_height="0dp" />
+        <!-- 后挡风玻璃除霜 -->
+        <LinearLayout
+            android:id="@+id/ac_defrost_rear_group"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center">
 
-            <!-- 后挡风玻璃除霜 -->
             <LinearLayout
                 android:id="@+id/btn_defrost_rear"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:orientation="vertical"
                 android:gravity="center"
                 android:background="@drawable/icon_background_selector">
 
                 <ImageView
                     android:id="@+id/img_defrost_rear"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
                     android:scaleType="fitCenter" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- 内外循环 -->
+        <LinearLayout
+            android:id="@+id/ac_cycle_group"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center">
+
+            <LinearLayout
+                android:id="@+id/btn_ac_cycle"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:orientation="vertical"
+                android:gravity="center"
+                android:background="@drawable/icon_background_selector">
+
+                <ImageView
+                    android:id="@+id/img_ac_cycle"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:scaleType="fitCenter" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 主驾座椅通风：关闭 → 一档 → 二档 -->
+        <FrameLayout
+            android:id="@+id/btn_seat_vent_driver"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/icon_background_selector">
+
+            <ImageView
+                android:id="@+id/img_seat_vent_driver"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/text_seat_vent_driver_level"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:textSize="8sp"
+                android:textColor="#FFFFFF"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- 主驾座椅加热：关闭 → 一档 → 二档 -->
+        <FrameLayout
+            android:id="@+id/btn_seat_heat_driver"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/icon_background_selector">
+
+            <ImageView
+                android:id="@+id/img_seat_heat_driver"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/text_seat_heat_driver_level"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:textSize="8sp"
+                android:textColor="#FFFFFF"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- 副驾座椅通风：关闭 → 一档 → 二档 -->
+        <FrameLayout
+            android:id="@+id/btn_seat_vent_passenger"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/icon_background_selector">
+
+            <ImageView
+                android:id="@+id/img_seat_vent_passenger"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/text_seat_vent_passenger_level"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:textSize="8sp"
+                android:textColor="#FFFFFF"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- 副驾座椅加热：关闭 → 一档 → 二档 -->
+        <FrameLayout
+            android:id="@+id/btn_seat_heat_passenger"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/icon_background_selector">
+
+            <ImageView
+                android:id="@+id/img_seat_heat_passenger"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/text_seat_heat_passenger_level"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:textSize="8sp"
+                android:textColor="#FFFFFF"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 
     <!-- 右侧：打开空调 / 悬浮地图 / 投屏 / 音乐 / 应用 / 设置（卡片图标，宽度自适应） -->
