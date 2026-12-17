@@ -83,6 +83,14 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
         } else {
             holder.imgIcon.clearColorFilter();
         }
+        // 座椅通风 / 加热卡片在图标右下角显示档位
+        int level = CarCardState.levelOf(card);
+        if (level > 0) {
+            holder.textLevel.setText(String.valueOf(level));
+            holder.textLevel.setVisibility(View.VISIBLE);
+        } else {
+            holder.textLevel.setVisibility(View.GONE);
+        }
         // 图标切换（打开/关闭）时做一次弹出动画，让状态变化可见
         Object lastIcon = holder.imgIcon.getTag(R.id.img_car_card_icon);
         if (!iconName.equals(lastIcon)) {
@@ -148,11 +156,13 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
     static class Holder extends RecyclerView.ViewHolder {
         final ImageView imgIcon;
         final TextView textLabel;
+        final TextView textLevel;
 
         Holder(@NonNull View itemView) {
             super(itemView);
             imgIcon = itemView.findViewById(R.id.img_car_card_icon);
             textLabel = itemView.findViewById(R.id.text_car_card_label);
+            textLevel = itemView.findViewById(R.id.text_car_card_level);
         }
     }
 }

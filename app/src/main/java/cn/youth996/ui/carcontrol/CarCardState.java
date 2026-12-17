@@ -17,6 +17,8 @@ public final class CarCardState {
 
     private static final String TAG = "CarCardState";
     private static final Map<String, Boolean> ACTIVE = new HashMap<>();
+    /** 座椅通风 / 加热档位缓存：0 关闭、1 一档、2 二档 */
+    private static final Map<String, Integer> LEVEL = new HashMap<>();
     /** 刚下发指令后的保持时间：车窗/天窗等运动部件状态回读有延迟，避免图标被旧状态覆盖 */
     private static final Map<String, Long> HOLD_UNTIL = new HashMap<>();
     private static final long HOLD_MS = 2500L;
@@ -42,6 +44,30 @@ public final class CarCardState {
 
     public static synchronized int version() {
         return version;
+    }
+
+    /** 座椅档位：0 关闭、1 一档、2 二档 */
+    public static synchronized int levelOf(CarCard card) {
+        if (card == null) {
+            return 0;
+        }
+        Integer level = LEVEL.get(card.id);
+        return level == null ? 0 : level;
+    }
+
+    /** 更新座椅档位，档位没变时不触发界面刷新 */
+    public static synchronized void setLevel(String id, int level) {
+        int value = Math.max(0, Math.min(level, 2));
+        Integer old = LEVEL.get(id);
+        if (old != null && old == value) {
+            return;
+        }
+        if (value == 0) {
+            LEVEL.remove(id);
+        } else {
+            LEVEL.put(id, value);
+        }
+        version++;
     }
 
     public static synchronized void setActive(String id, boolean active) {
@@ -97,7 +123,8 @@ public final class CarCardState {
                 setValue(card.id, value > 0 && value <= 100);
                 break;
             case TOGGLE_LEVEL:
-                // 座椅：1=关，2/3=开
+                // 座椅：1=关，2=一档，3=二档
+                setLevel(card.id, value <= 1 ? 0 : Math.min(value - 1, 2));
                 setValue(card.id, value > 1);
                 break;
             default:

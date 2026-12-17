@@ -8,7 +8,10 @@
         <item name="android:windowBackground">@color/background</item>
         <item name="android:navigationBarColor">@color/transparent</item>
         <item name="android:statusBarColor">@color/transparent</item>
-        <item name="android:windowFullscreen">true</item>
+        <!-- 不能开 FLAG_FULLSCREEN：开了之后窗口管理器会直接隐藏原车状态栏，
+             关闭自定义状态栏后就什么都不显示了。这里保持原车栏可见，
+             自定义栏由全局悬浮窗外挂在同一位置盖住它 -->
+        <item name="android:windowFullscreen">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowTranslucentNavigation">true</item>
         <item name="android:windowTranslucentStatus">true</item>

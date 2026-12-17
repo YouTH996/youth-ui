@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.graphics.SurfaceTexture;
@@ -879,6 +880,7 @@ public final class PipDisplayManager {
                         if (layer != null) {
                             layer.bringChildToFront(session.card);
                         }
+                        showDragPlaceholder(session);
                         return true;
                     case MotionEvent.ACTION_MOVE: {
                         int maxLeft = Math.max(0, layer.getWidth() - session.width);
@@ -895,6 +897,7 @@ public final class PipDisplayManager {
                         session.x = params.leftMargin;
                         session.y = params.topMargin;
                         notifyBoundsChanged(session);
+                        hideDragPlaceholder(session);
                         return true;
                     default:
                         return false;
@@ -929,6 +932,7 @@ public final class PipDisplayManager {
                         if (layer != null) {
                             layer.bringChildToFront(session.card);
                         }
+                        showDragPlaceholder(session);
                         return true;
                     case MotionEvent.ACTION_MOVE: {
                         // 缩放上限为浮层剩余空间，保证窗口始终完整可见
@@ -949,14 +953,67 @@ public final class PipDisplayManager {
                     case MotionEvent.ACTION_CANCEL:
                         session.width = params.width;
                         session.height = params.height;
+                        // 未裁切时画面尺寸必须跟卡片一致，否则虚拟屏保持旧分辨率，
+                        // 应用不会重新布局，画面只是被拉伸
+                        if (session.crop == null) {
+                            session.renderWidth = params.width;
+                            session.renderHeight = params.height;
+                        }
                         resizeDisplay(session);
                         notifyBoundsChanged(session);
+                        hideDragPlaceholder(session);
                         return true;
                     default:
                         return false;
                 }
             }
         });
+    }
+
+    /**
+     * 拖动 / 缩放开始：用当前画面截图占位。
+     *
+     * 实时画面跟着窗口一起缩放会拉伸、撕裂，拖动期间只搬动这张静态截图，
+     * 松手后（虚拟屏尺寸已调整）再切回实时画面。
+     */
+    private void showDragPlaceholder(Session session) {
+        if (session == null || session.card == null || session.textureView == null) {
+            return;
+        }
+        ImageView snapshot = session.card.findViewById(R.id.pip_card_snapshot);
+        if (snapshot == null || snapshot.getVisibility() == View.VISIBLE) {
+            return;
+        }
+        Bitmap bitmap = null;
+        try {
+            bitmap = session.textureView.getBitmap();
+        } catch (Exception e) {
+            Log.w(TAG, "获取画中画截图失败: " + e.getMessage());
+        }
+        if (bitmap != null) {
+            snapshot.setImageBitmap(bitmap);
+            snapshot.setVisibility(View.VISIBLE);
+            // TextureView 只做透明处理，保持画面持续刷新
+            session.textureView.setAlpha(0f);
+        }
+    }
+
+    /** 拖动 / 缩放结束：等新尺寸的画面渲染出来后再切回实时画面 */
+    private void hideDragPlaceholder(Session session) {
+        if (session == null || session.card == null) {
+            return;
+        }
+        final View card = session.card;
+        card.postDelayed(() -> {
+            ImageView snapshot = card.findViewById(R.id.pip_card_snapshot);
+            if (snapshot != null) {
+                snapshot.setVisibility(View.GONE);
+                snapshot.setImageDrawable(null);
+            }
+            if (session.textureView != null) {
+                session.textureView.setAlpha(1f);
+            }
+        }, 120);
     }
 
     /**

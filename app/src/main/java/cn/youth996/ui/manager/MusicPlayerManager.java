@@ -143,9 +143,16 @@ public class MusicPlayerManager {
      * music_btn_pause.png 是三角（暂停时显示）
      */
     public void updatePlayPauseButton(boolean playing) {
-        if (btnPlayPause != null && btnPlayBitmap != null && btnPauseBitmap != null) {
+        if (btnPlayPause == null) {
+            return;
+        }
+        if (btnPlayBitmap != null && btnPauseBitmap != null) {
             btnPlayPause.setImageBitmap(playing ? btnPlayBitmap : btnPauseBitmap);
         }
+        // 素材是纯白单色图，浅色主题下白图标贴在浅色卡片上几乎看不见；
+        // 这里按用户选择的昼夜模式统一染色，不依赖 values-night 资源（冷启动时资源可能还是日间配置）
+        int tint = ThemeManager.isDarkTheme(activity) ? 0xFFFFFFFF : 0xFF1A1A1A;
+        btnPlayPause.setColorFilter(tint, android.graphics.PorterDuff.Mode.SRC_IN);
     }
 
     /**

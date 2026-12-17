@@ -60,9 +60,12 @@ public final class CarCardController {
                 bridge.setAllWindows(context, card.multiValues, callback::onResult);
                 break;
             case TOGGLE_BOOL:
-            case TOGGLE_LEVEL:
                 bridge.toggle(context, card.stateFeature, card.cmdFeature, card.cmdValue,
                         callback::onResult);
+                break;
+            case TOGGLE_LEVEL:
+                // 座椅档位原始值 1=关、2/3=开，通用 toggle 的 0/2 语义不适用
+                toggleLevelLocal(context, card, bridge, callback);
                 break;
             case TOGGLE_PERCENT:
                 // 百分比类要读状态后显式下发开/关值，bridge.toggle 的 0 值语义不适用
@@ -88,6 +91,20 @@ public final class CarCardController {
                 toggleTrunkLocal(context, card, bridge, callback);
                 break;
         }
+    }
+
+    /** 座椅档位（1=关，2/3=开）：读状态后按卡片语义显式下发关 / 开值 */
+    private static void toggleLevelLocal(Context context, CarCard card, CarFeatureBridge bridge,
+                                         Callback callback) {
+        bridge.getFeature(context, card.stateFeature, (success, value) -> {
+            int target = success ? targetFor(card, value) : fallbackTarget(card);
+            bridge.setFeature(context, card.cmdFeature, target, (ok, message) -> {
+                if (ok) {
+                    applyOptimistic(card, target);
+                }
+                callback.onResult(ok, message);
+            });
+        });
     }
 
     /** 百分比类（车窗/天窗/遮阳帘）：读状态后按卡片的开/关值显式下发 */
@@ -208,9 +225,14 @@ public final class CarCardController {
                 return active ? 0 : onValue(card, 1);
             }
             case TOGGLE_LEVEL: {
-                // 1=关，2/3=开
-                boolean active = value > 1 || (value <= 1 && shownActive);
-                return active ? offValue(card, 1) : onValue(card, 2);
+                // 座椅原始值：1=关，2=一档，3=二档，点击循环 关闭 → 一档 → 二档 → 关闭
+                if (value < 2) {
+                    return 2;
+                }
+                if (value == 2) {
+                    return 3;
+                }
+                return offValue(card, 1);
             }
             case TOGGLE_PERCENT: {
                 // 百分比 0-100 有效；255 为车机“已到限位/未知”状态，按关闭处理
@@ -253,6 +275,7 @@ public final class CarCardController {
                 break;
             case TOGGLE_LEVEL:
                 CarCardState.setActive(card.id, target > 1, holdMs);
+                CarCardState.setLevel(card.id, target <= 1 ? 0 : Math.min(target - 1, 2));
                 break;
             case TOGGLE_PERCENT:
                 // 车窗控制码是 1=全开 2=全关，不能按 >0 判断开启，需与开值比较

@@ -12,6 +12,14 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- 拖动 / 缩放期间显示当前画面的截图，松手后再切回实时画面 -->
+    <ImageView
+        android:id="@+id/pip_card_snapshot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
     <FrameLayout
         android:id="@+id/pip_card_header"
         android:layout_width="match_parent"

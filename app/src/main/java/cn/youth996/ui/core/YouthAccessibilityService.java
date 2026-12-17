@@ -56,6 +56,35 @@ public class YouthAccessibilityService extends AccessibilityService {
     }
 
     /**
+     * 指定包名当前是否有可见窗口。
+     *
+     * 用于确认「高德悬浮地图」是否真的显示出来了：悬浮窗是高德自己创建的窗口，
+     * 地图应用没运行时广播过去也不会有任何反应。
+     */
+    public static boolean hasVisibleWindow(String packageName) {
+        YouthAccessibilityService service = instance;
+        if (service == null || packageName == null || packageName.isEmpty()) {
+            return false;
+        }
+        try {
+            java.util.List<AccessibilityWindowInfo> windows = service.getWindows();
+            for (AccessibilityWindowInfo window : windows) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null) {
+                    continue;
+                }
+                CharSequence pkg = root.getPackageName();
+                if (pkg != null && packageName.contentEquals(pkg)) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "查询窗口失败: " + e.getMessage());
+        }
+        return false;
+    }
+
+    /**
      * 打开系统最近任务（RecentsActivity 未导出，普通 startActivity 会被拒绝，
      * 只能通过无障碍的全局动作触发）
      */

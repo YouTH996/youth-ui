@@ -325,8 +325,8 @@
 
             <ImageView
                 android:id="@+id/img_seat_vent_driver"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:scaleType="fitCenter" />
 
@@ -349,8 +349,8 @@
 
             <ImageView
                 android:id="@+id/img_seat_heat_driver"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:scaleType="fitCenter" />
 
@@ -373,8 +373,8 @@
 
             <ImageView
                 android:id="@+id/img_seat_vent_passenger"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:scaleType="fitCenter" />
 
@@ -397,8 +397,8 @@
 
             <ImageView
                 android:id="@+id/img_seat_heat_passenger"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:scaleType="fitCenter" />
 

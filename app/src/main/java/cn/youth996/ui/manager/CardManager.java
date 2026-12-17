@@ -323,7 +323,14 @@ public class CardManager {
         ImageView imgAlbumCover = musicCard.findViewById(R.id.img_album_cover);
         TextView textSongTitle = musicCard.findViewById(R.id.text_song_title);
         TextView textSongArtist = musicCard.findViewById(R.id.text_song_artist);
-        
+
+        // 播放控制按钮是单色矢量图，颜色按当前主题实时染色：
+        // 图标里的 @color/card_control_icon 依赖 values-night，冷启动早期资源可能仍是日间配置，
+        // 会出现浅色卡片上残留白图标（或深色卡片上残留黑图标）的情况
+        applyMonochromeTint((ImageView) musicCard.findViewById(R.id.btn_previous));
+        applyMonochromeTint((ImageView) musicCard.findViewById(R.id.btn_play_pause));
+        applyMonochromeTint((ImageView) musicCard.findViewById(R.id.btn_next));
+
         try {
             InputStream is = activity.getAssets().open("webui/img/widget/music_cover.jpg");
             Bitmap bitmap = BitmapFactory.decodeStream(is);
@@ -842,6 +849,8 @@ public class CardManager {
         ImageView btnPlayPause = musicCard.findViewById(R.id.btn_play_pause);
         if (btnPlayPause != null) {
             btnPlayPause.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+            // 换图后重新按主题染色，保证播放/暂停两种图标在浅色、深色下都看得清
+            applyMonochromeTint(btnPlayPause);
         }
     }
 

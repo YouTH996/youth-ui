@@ -1468,26 +1468,28 @@ public class GlobalBarService extends Service {
         } else {
             current = heat ? seatHeatPassengerLevel : seatVentPassengerLevel;
         }
-        int next = (current + 1) % 3;
+        int nextLevel = (current + 1) % 3;
+        // 车机座椅档位原始值：1=关闭，2=一档，3=二档
+        int rawValue = nextLevel + 1;
         String state;
         if (driver) {
             state = heat ? SEAT_HEAT_DRIVER_STATE : SEAT_VENT_DRIVER_STATE;
         } else {
             state = heat ? SEAT_HEAT_PASSENGER_STATE : SEAT_VENT_PASSENGER_STATE;
         }
-        AcCoreBridge.get().setFeature(this, state + "_SET", next, (success, message) -> {
+        AcCoreBridge.get().setFeature(this, state + "_SET", rawValue, (success, message) -> {
         });
         if (driver) {
             if (heat) {
-                seatHeatDriverLevel = next;
+                seatHeatDriverLevel = nextLevel;
             } else {
-                seatVentDriverLevel = next;
+                seatVentDriverLevel = nextLevel;
             }
         } else {
             if (heat) {
-                seatHeatPassengerLevel = next;
+                seatHeatPassengerLevel = nextLevel;
             } else {
-                seatVentPassengerLevel = next;
+                seatVentPassengerLevel = nextLevel;
             }
         }
         applySeatIcons();
@@ -1513,12 +1515,12 @@ public class GlobalBarService extends Service {
         });
     }
 
-    /** 档位收敛到 0 / 1 / 2 */
+    /** 车机座椅档位原始值收敛：1=关闭，2=一档，3=二档 → 0 / 1 / 2 */
     private static int seatLevel(Integer value) {
-        if (value == null || value <= 0) {
+        if (value == null || value <= 1) {
             return 0;
         }
-        return Math.min(value, 2);
+        return Math.min(value - 1, 2);
     }
 
     private void applySeatIcons() {

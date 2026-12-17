@@ -128,6 +128,14 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean desktopWindowFocused = false;
 
+    /**
+     * 桌面 Activity 是否在前台。
+     *
+     * 画中画地图是桌面内嵌窗口，打开后输入焦点会转到虚拟屏、桌面窗口随之失焦，
+     * 所以画中画地图的开关只要求桌面在前台，不要求窗口焦点。
+     */
+    private boolean desktopResumed = false;
+
     // ==================== 视图组件声明 ====================
     private FrameLayout desktopContainer;
     private LinearLayout statusBar;
@@ -3604,21 +3612,38 @@ public class MainActivity extends AppCompatActivity {
      */
     public void toggleMusicVisibility() {
         String musicPackage = DesktopCardSettings.getMusicPackage(this);
-        boolean musicPip = DesktopCardSettings.isMusicPipMode(this)
+        boolean musicPipMode = DesktopCardSettings.isMusicPipMode(this);
+        boolean musicPip = musicPipMode
                 && !musicPackage.isEmpty()
                 && !musicPackage.equals(getPackageName());
+        if (musicPipMode && !musicPip) {
+            // 画中画模式但没选音乐应用：按钮会静默无效，明确提示一下
+            Toast.makeText(this, "请先在桌面设置中选择音乐应用", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (musicPip) {
             if (PipDisplayManager.get().isShowing(musicPackage)) {
                 PipDisplayManager.get().hide(musicPackage);
                 appliedMusicPipPackage = null;
+                Toast.makeText(this, "音乐画中画已关闭", Toast.LENGTH_SHORT).show();
             } else {
                 int[] rect = getMusicPipRect();
                 if (PipDisplayManager.get().show(this, musicPackage,
                         rect[0], rect[1], rect[2], rect[3])) {
                     appliedMusicPipPackage = musicPackage;
+                    Toast.makeText(this, "音乐画中画已显示", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "音乐应用打开失败，请检查应用是否可用",
+                            Toast.LENGTH_SHORT).show();
                 }
             }
         } else {
+            View row = findViewById(R.id.card_scroll_view);
+            if (row != null && row.getVisibility() != View.VISIBLE) {
+                // 整排卡片栏被隐藏时，切换单张卡片看不到任何变化，给出提示
+                Toast.makeText(this, "底部卡片栏已隐藏，请先在设置中开启", Toast.LENGTH_SHORT).show();
+                return;
+            }
             View card = findViewById(R.id.music_player_card);
             if (card != null) {
                 musicCardHidden = card.getVisibility() == View.VISIBLE;
@@ -3813,8 +3838,11 @@ public class MainActivity extends AppCompatActivity {
                 + ", vehicleDetail=" + vehicleDetailVisible
                 + ", pip=" + cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)
                 + ", floatShowing=" + cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing());
-        // 地图（悬浮地图 / 画中画地图）都属于桌面界面，桌面不在前台时不允许操作
-        if (!isDesktopWindowFocused() && !TurnCameraWindow.get().isShowing()) {
+        // 地图（悬浮地图 / 画中画地图）都属于桌面界面，桌面不在前台时不允许操作。
+        // 注意：按钮通常由全局悬浮任务栏转发，点击时窗口焦点会短暂转移、桌面可能暂时失焦，
+        // 所以这里不能用窗口焦点判断，只要桌面 Activity 仍在前台即可（设置弹窗除外）。
+        boolean pipMode = cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this);
+        if (!desktopResumed || (!pipMode && isSettingsDialogShowing())) {
             Toast.makeText(this, "请回到桌面后再开启悬浮地图", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -3825,7 +3853,7 @@ public class MainActivity extends AppCompatActivity {
             setVehicleDetailVisible(false);
         }
 
-        if (cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(this)) {
+        if (pipMode) {
             // 画中画模式：只切换桌面内嵌画中画地图
             String mapPackage = getMapPackage();
             boolean showing = PipDisplayManager.get().isShowing(mapPackage);
@@ -3860,12 +3888,44 @@ public class MainActivity extends AppCompatActivity {
         } else if (exitedDetail || canShowFloatMap()) {
             Log.i(TAG, "【悬浮地图】点击开启悬浮");
             cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(this);
-            Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
+            // 悬浮窗由高德自己创建，地图没运行时广播不会有反应，稍后确认再给提示
+            verifyFloatMapShown();
         } else {
             Toast.makeText(this, "请回到桌面后再开启悬浮地图", Toast.LENGTH_SHORT).show();
         }
         refreshFloatingMapButtonIcon();
         cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
+    }
+
+    /**
+     * 确认悬浮地图是否真的显示出来了。
+     *
+     * 悬浮窗由高德地图自己创建：地图应用没打开时，发过去的广播不会有任何反应，
+     * 之前会误报「悬浮地图已显示」。这里延迟确认高德是否出现窗口，
+     * 没出现就撤销开启状态并提示用户先打开地图。
+     */
+    private void verifyFloatMapShown() {
+        if (cn.youth996.ui.core.YouthAccessibilityService.getInstance() == null) {
+            // 无障碍未就绪时无法确认，保持原提示
+            Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (handler == null) {
+            return;
+        }
+        handler.postDelayed(() -> {
+            String mapPackage = getMapPackage();
+            if (cn.youth996.ui.core.YouthAccessibilityService.hasVisibleWindow(mapPackage)) {
+                Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
+            } else {
+                Log.w(TAG, "【悬浮地图】未检测到高德窗口，撤销开启状态");
+                cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
+                Toast.makeText(this, "请先打开高德地图，再开启悬浮地图",
+                        Toast.LENGTH_SHORT).show();
+            }
+            refreshFloatingMapButtonIcon();
+            cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
+        }, 1500L);
     }
 
     /**
@@ -4092,26 +4152,28 @@ public class MainActivity extends AppCompatActivity {
         } else {
             current = heat ? seatHeatPassengerLevel : seatVentPassengerLevel;
         }
-        int next = (current + 1) % 3;
+        int nextLevel = (current + 1) % 3;
+        // 车机座椅档位原始值：1=关闭，2=一档，3=二档
+        int rawValue = nextLevel + 1;
         String state;
         if (driver) {
             state = heat ? SEAT_HEAT_DRIVER_STATE : SEAT_VENT_DRIVER_STATE;
         } else {
             state = heat ? SEAT_HEAT_PASSENGER_STATE : SEAT_VENT_PASSENGER_STATE;
         }
-        AcCoreBridge.get().setFeature(this, state + "_SET", next, (success, message) -> {
+        AcCoreBridge.get().setFeature(this, state + "_SET", rawValue, (success, message) -> {
         });
         if (driver) {
             if (heat) {
-                seatHeatDriverLevel = next;
+                seatHeatDriverLevel = nextLevel;
             } else {
-                seatVentDriverLevel = next;
+                seatVentDriverLevel = nextLevel;
             }
         } else {
             if (heat) {
-                seatHeatPassengerLevel = next;
+                seatHeatPassengerLevel = nextLevel;
             } else {
-                seatVentPassengerLevel = next;
+                seatVentPassengerLevel = nextLevel;
             }
         }
         applySeatIcons();
@@ -4137,12 +4199,12 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** 档位收敛到 0 / 1 / 2 */
+    /** 车机座椅档位原始值收敛：1=关闭，2=一档，3=二档 → 0 / 1 / 2 */
     private static int seatLevel(Integer value) {
-        if (value == null || value <= 0) {
+        if (value == null || value <= 1) {
             return 0;
         }
-        return Math.min(value, 2);
+        return Math.min(value - 1, 2);
     }
 
     private void applySeatIcons() {
@@ -4367,6 +4429,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        desktopResumed = true;
         // 显示设置里的「状态栏 / 导航栏」同时控制桌面内与全局悬浮栏
         applyBarVisibilitySettings();
         // 回到桌面时同步基本设置里的组件显隐/位置
@@ -4416,6 +4479,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        desktopResumed = false;
         // 离开桌面（切到其它应用）时全局栏继续常驻，只是状态栏收起灵动岛歌词
         cn.youth996.ui.service.GlobalBarService.setDesktopForeground(false);
         // 离开桌面时暂停动态视频壁纸，节省资源
