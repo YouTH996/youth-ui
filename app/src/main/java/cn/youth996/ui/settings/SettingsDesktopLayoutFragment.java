@@ -395,8 +395,17 @@ public class SettingsDesktopLayoutFragment extends Fragment {
         if (hidden == null) {
             return;
         }
-        if (!hidden.remove(itemId)) {
+        boolean nowHidden;
+        if (hidden.remove(itemId)) {
+            nowHidden = false;
+        } else {
             hidden.add(itemId);
+            nowHidden = true;
+        }
+        if (nowHidden && DesktopLayoutSettings.SECTION_CARDS.equals(section)
+                && "settings".equals(itemId)) {
+            // 隐藏设置入口后桌面空白处长按仍可进设置，这里提示一下避免用户以为进不去了
+            toast("设置入口已隐藏，长按桌面空白处仍可打开设置");
         }
         dirty = true;
         if (customMode && section.equals(currentSection)) {

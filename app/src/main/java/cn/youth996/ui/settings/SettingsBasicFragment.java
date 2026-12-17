@@ -18,6 +18,7 @@ import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -44,6 +45,8 @@ public class SettingsBasicFragment extends Fragment {
     public static final String KEY_TIRE_VISIBLE = "tire_card_visible";
     /** 天气组件是否显示 */
     public static final String KEY_WEATHER_VISIBLE = "weather_visible";
+    /** 底部卡片栏（导航/音乐/控车/胎压/设置/常用应用 这一排）是否显示 */
+    public static final String KEY_CARDS_ROW_VISIBLE = "cards_row_visible";
     /** 车模是否显示 */
     public static final String KEY_CAR_MODEL_VISIBLE = "car_model_visible";
     /** 车模车身颜色（#RRGGBB，空字符串表示保持模型原色） */
@@ -60,6 +63,7 @@ public class SettingsBasicFragment extends Fragment {
     private TextView segTimeLeft;
     private TextView segTimeRight;
     private Switch switchTireCard;
+    private Switch switchCardsRow;
     private Switch switchWeather;
     private Switch switchCarModel;
     private LinearLayout colorContainer;
@@ -101,6 +105,7 @@ public class SettingsBasicFragment extends Fragment {
         segTimeLeft = view.findViewById(R.id.seg_time_left);
         segTimeRight = view.findViewById(R.id.seg_time_right);
         switchTireCard = view.findViewById(R.id.switch_tire_card);
+        switchCardsRow = view.findViewById(R.id.switch_cards_row);
         switchWeather = view.findViewById(R.id.switch_weather);
         switchCarModel = view.findViewById(R.id.switch_car_model);
         colorContainer = view.findViewById(R.id.car_model_color_container);
@@ -112,6 +117,7 @@ public class SettingsBasicFragment extends Fragment {
         boolean timeRight = prefs.getBoolean(KEY_TIME_RIGHT, false);
         setSegmentSelection(timeRight ? 1 : 0, segTimeLeft, segTimeRight);
         switchTireCard.setChecked(prefs.getBoolean(KEY_TIRE_VISIBLE, true));
+        switchCardsRow.setChecked(prefs.getBoolean(KEY_CARDS_ROW_VISIBLE, true));
         switchWeather.setChecked(prefs.getBoolean(KEY_WEATHER_VISIBLE, true));
         switchCarModel.setChecked(prefs.getBoolean(KEY_CAR_MODEL_VISIBLE, true));
         buildColorSwatches();
@@ -132,6 +138,15 @@ public class SettingsBasicFragment extends Fragment {
         switchTireCard.setOnCheckedChangeListener((buttonView, isChecked) -> {
             prefs.edit().putBoolean(KEY_TIRE_VISIBLE, isChecked).apply();
             notifyDesktopChanged();
+        });
+        switchCardsRow.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean(KEY_CARDS_ROW_VISIBLE, isChecked).apply();
+            notifyDesktopChanged();
+            if (!isChecked) {
+                // 整栏关掉后连设置入口也没了，提示桌面空白处长按仍可进设置
+                Toast.makeText(requireContext(),
+                        "底部卡片栏已隐藏，长按桌面空白处可进入设置", Toast.LENGTH_LONG).show();
+            }
         });
         switchWeather.setOnCheckedChangeListener((buttonView, isChecked) -> {
             prefs.edit().putBoolean(KEY_WEATHER_VISIBLE, isChecked).apply();

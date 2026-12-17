@@ -316,6 +316,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_TIME_WIDGET_RIGHT = "time_widget_right";
     private static final String KEY_TIRE_CARD_VISIBLE = "tire_card_visible";
     private static final String KEY_WEATHER_VISIBLE = "weather_visible";
+    private static final String KEY_CARDS_ROW_VISIBLE = "cards_row_visible";
     private static final String KEY_CAR_MODEL_VISIBLE = "car_model_visible";
     private static final String KEY_CAR_MODEL_COLOR = "car_model_color";
 
@@ -677,6 +678,13 @@ public class MainActivity extends AppCompatActivity {
         boolean timeRight = prefs.getBoolean(KEY_TIME_WIDGET_RIGHT, false);
         boolean tireVisible = prefs.getBoolean(KEY_TIRE_CARD_VISIBLE, true);
         boolean weatherVisible = prefs.getBoolean(KEY_WEATHER_VISIBLE, true);
+        boolean cardsRowVisible = prefs.getBoolean(KEY_CARDS_ROW_VISIBLE, true);
+
+        // 底部卡片栏整栏开关：关掉后这一排卡片（含设置入口）都不显示，
+        // 此时仍可长按桌面空白处进入设置
+        if (cardScrollView != null) {
+            cardScrollView.setVisibility(cardsRowVisible ? View.VISIBLE : View.GONE);
+        }
 
         View timeWidget = findViewById(R.id.layout_time_widget);
         if (timeWidget != null) {
@@ -2775,6 +2783,12 @@ public class MainActivity extends AppCompatActivity {
      */
     private void setupWallpaperGestureListener() {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public void onLongPress(MotionEvent e) {
+                // 桌面空白处长按打开设置：隐藏「设置入口」卡片后仍有入口进设置页
+                showSettingsDialog();
+            }
+
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
                 if (e1 == null || e2 == null) {
