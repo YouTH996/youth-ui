@@ -187,6 +187,34 @@
                     android:gravity="end" />
             </LinearLayout>
 
+            <!-- 状态栏 / 导航栏毛玻璃背景 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/settings_card_row_bg"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="4dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="状态栏 / 导航栏毛玻璃"
+                    android:textSize="16sp"
+                    android:textColor="@color/dark_tech_text" />
+
+                <Switch
+                    android:id="@+id/switch_bar_frosted"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:thumbTint="@color/switch_thumb_tint"
+                    android:trackTint="@color/switch_track_tint" />
+            </LinearLayout>
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"

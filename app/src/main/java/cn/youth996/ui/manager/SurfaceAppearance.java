@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 
 /**
  * 界面背景样式。
@@ -21,6 +23,8 @@ public final class SurfaceAppearance {
     public static final String KEY_GLOBAL_BAR_COLOR = "global_bar_color";
     /** 全局栏颜色「跟随主题」取值 */
     public static final int GLOBAL_BAR_COLOR_AUTO = -1;
+    /** 状态栏 / 导航栏是否使用毛玻璃背景 */
+    public static final String KEY_BAR_FROSTED = "bar_frosted";
 
     /** 默认不透明度（0 全透明，100 不透明） */
     public static final int DEFAULT_ALPHA = 60;
@@ -82,6 +86,15 @@ public final class SurfaceAppearance {
         prefs(context).edit().remove(KEY_GLOBAL_BAR_COLOR).apply();
     }
 
+    /** 状态栏 / 导航栏毛玻璃背景开关 */
+    public static boolean isBarFrosted(Context context) {
+        return prefs(context).getBoolean(KEY_BAR_FROSTED, false);
+    }
+
+    public static void setBarFrosted(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_BAR_FROSTED, enabled).apply();
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
@@ -110,12 +123,18 @@ public final class SurfaceAppearance {
     }
 
     /** 半透明状态栏 / 导航栏背景（浅色 / 深色自动取色） */
-    public static GradientDrawable buildBarDrawable(Context context) {
+    public static Drawable buildBarDrawable(Context context) {
+        if (isBarFrosted(context)) {
+            return buildFrostedBarDrawable(context, false);
+        }
         return buildBarDrawable(context, alpha(context));
     }
 
     /** 不透底的状态栏 / 导航栏背景：覆盖原车系统栏时必须用，避免原车图标透上来 */
-    public static GradientDrawable buildSolidBarDrawable(Context context) {
+    public static Drawable buildSolidBarDrawable(Context context) {
+        if (isBarFrosted(context)) {
+            return buildFrostedBarDrawable(context, true);
+        }
         return buildBarDrawable(context, 255);
     }
 
@@ -126,9 +145,12 @@ public final class SurfaceAppearance {
      * 直接用实底会明显发黑。这里按设置的透明度把同一套颜色合成到参考底色上，
      * 既能挡住原车栏内容，又和桌面保持同样的观感。
      */
-    public static GradientDrawable buildOverlayBarDrawable(Context context) {
+    public static Drawable buildOverlayBarDrawable(Context context) {
         // 用户在取色盘里自定义过全局栏颜色时，直接使用该颜色（不透底，保证能盖住原车栏）
         int custom = getGlobalBarColor(context);
+        if (isBarFrosted(context)) {
+            return buildFrostedBarDrawable(context, true);
+        }
         if (custom != -1) {
             int start = 0xFF000000 | custom;
             int end = 0xFF000000 | scaleRgb(custom, 0.88f);
@@ -156,6 +178,52 @@ public final class SurfaceAppearance {
         int g = Math.min(255, Math.round(((rgb >> 8) & 0xFF) * scale));
         int b = Math.min(255, Math.round((rgb & 0xFF) * scale));
         return (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * 毛玻璃质感的栏背景（对齐车机原生玻璃风格）：
+     * 1) 半透明玻璃底，跟随「界面背景透明度」
+     * 2) 顶部高光 + 底部轻微压暗，模拟玻璃厚度与反光
+     * 3) 1px 浅色描边，勾出玻璃边缘
+     *
+     * @param opaque true=不透底（全局悬浮栏要盖住原车栏时必须不透底）
+     */
+    private static Drawable buildFrostedBarDrawable(Context context, boolean opaque) {
+        float density = context.getResources().getDisplayMetrics().density;
+        boolean dark = isDarkMode(context);
+        // 玻璃底跟随透明度设置，太透时给个下限，否则看不出玻璃层次
+        int a = opaque ? 255 : Math.max(alpha(context), 0x99);
+
+        int startRgb;
+        int endRgb;
+        int custom = getGlobalBarColor(context);
+        if (custom != -1) {
+            startRgb = custom;
+            endRgb = scaleRgb(custom, 0.88f);
+        } else {
+            startRgb = dark
+                    ? (DARK_BAR_R << 16) | (DARK_BAR_G << 8) | DARK_BAR_B
+                    : (LIGHT_BAR_R << 16) | (LIGHT_BAR_G << 8) | LIGHT_BAR_B;
+            endRgb = dark
+                    ? (DARK_CARD_R << 16) | (DARK_CARD_G << 8) | DARK_CARD_B
+                    : (LIGHT_CARD_R << 16) | (LIGHT_CARD_G << 8) | LIGHT_CARD_B;
+        }
+
+        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                        Color.argb(a, Color.red(startRgb), Color.green(startRgb), Color.blue(startRgb)),
+                        Color.argb(a, Color.red(endRgb), Color.green(endRgb), Color.blue(endRgb))
+                });
+        base.setStroke(Math.max(1, Math.round(density)),
+                dark ? 0x33FFFFFF : 0x4DFFFFFF);
+
+        // 顶部高光淡出 + 底部压暗，形成玻璃的厚度感
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                dark
+                        ? new int[]{0x1FFFFFFF, 0x00FFFFFF, 0x14000000}
+                        : new int[]{0x33FFFFFF, 0x08FFFFFF, 0x0A000000});
+
+        return new LayerDrawable(new Drawable[]{base, sheen});
     }
 
     private static GradientDrawable buildBarDrawable(Context context, int a) {

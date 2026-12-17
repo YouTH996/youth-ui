@@ -66,6 +66,7 @@ public class SettingsThemeFragment extends Fragment {
     private LinearLayout stepperWallpaperRotate;
     private SeekBar seekbarSurfaceAlpha;
     private TextView textSurfaceAlpha;
+    private Switch switchBarFrosted;
     private ColorWheelView wheelGlobalBarColor;
     private SeekBar seekbarGlobalBarValue;
     private TextView textGlobalBarValue;
@@ -156,6 +157,7 @@ public class SettingsThemeFragment extends Fragment {
         stepperWallpaperRotate = view.findViewById(R.id.stepper_wallpaper_rotate);
         seekbarSurfaceAlpha = view.findViewById(R.id.seekbar_surface_alpha);
         textSurfaceAlpha = view.findViewById(R.id.text_surface_alpha);
+        switchBarFrosted = view.findViewById(R.id.switch_bar_frosted);
         wheelGlobalBarColor = view.findViewById(R.id.wheel_global_bar_color);
         seekbarGlobalBarValue = view.findViewById(R.id.seekbar_global_bar_value);
         textGlobalBarValue = view.findViewById(R.id.text_global_bar_value);
@@ -349,6 +351,9 @@ public class SettingsThemeFragment extends Fragment {
         if (textSurfaceAlpha != null) {
             textSurfaceAlpha.setText(surfaceAlpha + "%");
         }
+        if (switchBarFrosted != null) {
+            switchBarFrosted.setChecked(SurfaceAppearance.isBarFrosted(requireContext()));
+        }
         updateGlobalBarColorUi();
     }
 
@@ -397,6 +402,13 @@ public class SettingsThemeFragment extends Fragment {
         if (switchWallpaperSwipe != null) {
             switchWallpaperSwipe.setOnCheckedChangeListener((buttonView, isChecked) ->
                     getThemeManager().setWallpaperSwipeEnabled(isChecked));
+        }
+
+        if (switchBarFrosted != null) {
+            switchBarFrosted.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                SurfaceAppearance.setBarFrosted(requireContext(), isChecked);
+                SurfaceAppearance.notifyChanged(requireContext());
+            });
         }
 
         if (seekbarSurfaceAlpha != null) {

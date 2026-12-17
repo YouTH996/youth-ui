@@ -2431,6 +2431,8 @@ public class MainActivity extends AppCompatActivity {
                 // 用户在设置里主动切换壁纸时允许重新尝试播放，清掉上次的失败标记
                 failedDynamicWallpaper = null;
                 applyWallpaper();
+                // 毛玻璃栏用的是壁纸模糊图，换壁纸后要重新取底色
+                applySurfaceAppearance();
             }
         };
         IntentFilter filter = new IntentFilter(ThemeManager.ACTION_WALLPAPER_CHANGED);
@@ -2499,14 +2501,23 @@ public class MainActivity extends AppCompatActivity {
 
     /** 应用浅色 / 深色模式下的卡片、状态栏、导航栏背景 */
     private void applySurfaceAppearance() {
+        boolean frosted = SurfaceAppearance.isBarFrosted(this);
         View statusBar = findViewById(R.id.status_bar);
         if (statusBar != null) {
-            statusBar.setBackground(SurfaceAppearance.buildBarDrawable(this));
+            android.graphics.drawable.Drawable background = frosted
+                    ? cn.youth996.ui.manager.WallpaperGlass.buildBarDrawable(this,
+                            barHeight(statusBar, R.dimen.statusbar_height), false) : null;
+            statusBar.setBackground(background != null
+                    ? background : SurfaceAppearance.buildBarDrawable(this));
         }
 
         View taskbar = findViewById(R.id.taskbar);
         if (taskbar != null) {
-            taskbar.setBackground(SurfaceAppearance.buildBarDrawable(this));
+            android.graphics.drawable.Drawable background = frosted
+                    ? cn.youth996.ui.manager.WallpaperGlass.buildBarDrawable(this,
+                            barHeight(taskbar, R.dimen.taskbar_height), true) : null;
+            taskbar.setBackground(background != null
+                    ? background : SurfaceAppearance.buildBarDrawable(this));
         }
 
         View musicCard = findViewById(R.id.music_player_card);
@@ -4298,6 +4309,14 @@ public class MainActivity extends AppCompatActivity {
     private int dpToPx(int dp) {
         float density = getResources().getDisplayMetrics().density;
         return Math.round(dp * density);
+    }
+
+    /** 栏的实际高度，未完成布局时用资源里的默认高度兜底 */
+    private int barHeight(View view, int dimenRes) {
+        if (view != null && view.getHeight() > 0) {
+            return view.getHeight();
+        }
+        return getResources().getDimensionPixelSize(dimenRes);
     }
 
     // ==================== 壁纸自动轮播 ====================

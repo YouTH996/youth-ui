@@ -18,6 +18,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -69,6 +70,7 @@ import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.manager.MusicPlayerManager;
 import cn.youth996.ui.manager.SurfaceAppearance;
 import cn.youth996.ui.manager.ThemeManager;
+import cn.youth996.ui.manager.WallpaperGlass;
 import cn.youth996.ui.ui.AppDrawerActivity;
 import cn.youth996.ui.view.BatteryView;
 import cn.youth996.ui.view.WindLevelView;
@@ -274,6 +276,8 @@ public class GlobalBarService extends Service {
         GlobalBarService service = instance;
         if (service != null) {
             service.applyIslandState();
+            // 桌面 / 其它应用切换时，毛玻璃栏要跟着换成"壁纸模糊"或纯色玻璃
+            service.applySurfaceAppearance();
         }
     }
 
@@ -461,6 +465,7 @@ public class GlobalBarService extends Service {
         IntentFilter filter = new IntentFilter();
         filter.addAction(ThemeManager.ACTION_THEME_CHANGED);
         filter.addAction(SurfaceAppearance.ACTION_APPEARANCE_CHANGED);
+        filter.addAction(ThemeManager.ACTION_WALLPAPER_CHANGED);
         ContextCompat.registerReceiver(this, appearanceReceiver, filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED);
     }
@@ -994,12 +999,34 @@ public class GlobalBarService extends Service {
     private void applySurfaceAppearance() {
         // 每条栏必须使用独立的 Drawable：共用一个实例时后设置的 bounds 会覆盖对方，
         // 导致其中一条栏的底色只画出状态栏高度，看起来像任务栏显示不全
+        boolean frosted = SurfaceAppearance.isBarFrosted(themeContext());
         if (statusBarView != null) {
-            statusBarView.setBackground(SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
+            Drawable background = null;
+            if (frosted && desktopForeground) {
+                // 桌面在前台时，栏下面就是壁纸，用模糊壁纸还原"透过玻璃看壁纸"的效果
+                background = WallpaperGlass.buildBarDrawable(this,
+                        barHeight(statusBarView, R.dimen.statusbar_height), false);
+            }
+            statusBarView.setBackground(background != null
+                    ? background : SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
         }
         if (navBarView != null) {
-            navBarView.setBackground(SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
+            Drawable background = null;
+            if (frosted && desktopForeground) {
+                background = WallpaperGlass.buildBarDrawable(this,
+                        barHeight(navBarView, R.dimen.taskbar_height), true);
+            }
+            navBarView.setBackground(background != null
+                    ? background : SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
         }
+    }
+
+    /** 栏的实际高度，未完成布局时用资源里的默认高度兜底 */
+    private int barHeight(View view, int dimenRes) {
+        if (view != null && view.getHeight() > 0) {
+            return view.getHeight();
+        }
+        return getResources().getDimensionPixelSize(dimenRes);
     }
 
     /** 绑定与桌面共用的任务栏控件与交互 */
