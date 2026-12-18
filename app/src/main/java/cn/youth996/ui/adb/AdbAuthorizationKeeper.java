@@ -39,6 +39,8 @@ public final class AdbAuthorizationKeeper {
             "cn.youth996.ui.core.YouthAccessibilityService";
 
     private static final AtomicBoolean watcherRegistered = new AtomicBoolean();
+    // 仅由 Worker.handler 操作，避免窗口回调与授权恢复并发。
+    private static AccPowerMonitor accPower;
     private static volatile boolean shutdownRelease;
     private static volatile boolean bindingTimedOut;
 
@@ -385,9 +387,20 @@ public final class AdbAuthorizationKeeper {
         }
     }
 
-    /** 针对实测 Android 10 的残留绑定，仅在已连接且已授权恢复时随系统关机主动解绑。 */
+    public static void onPowerHint() {
+        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.Q) return;
+        Worker.handler.post(() -> {
+            if (accPower != null) accPower.onPowerHint();
+        });
+    }
+
+    private static boolean accSuspended() {
+        return accPower != null && accPower.isSuspended();
+    }
+
+    /** Android 10 系统关机或 ACC 下电时，只释放已授权恢复、已连接的本应用服务。 */
     public static void prepareForShutdown(YouthAccessibilityService service) {
-        if (android.os.Build.VERSION.SDK_INT != 29 || shutdownRelease
+        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.Q || shutdownRelease
                 || YouthAccessibilityService.getInstance() != service
                 || !isEnabled(service) || !canWriteSecureSettings(service)
                 || !prefs(service).getBoolean(KEY_ACCESSIBILITY_AUTHORIZED, false)
@@ -411,6 +424,7 @@ public final class AdbAuthorizationKeeper {
     public static void onPowerOn(Context context) {
         Context app = context.getApplicationContext();
         Worker.handler.post(() -> {
+            if (accSuspended()) return;
             if (shutdownRelease) {
                 accessibility.wasEnabled = false;
                 shutdownRelease = false;
@@ -467,9 +481,9 @@ public final class AdbAuthorizationKeeper {
                 cancel();
                 return;
             }
-            if (access && shutdownRelease) {
+            if (access && (shutdownRelease || accSuspended())) {
                 cancel();
-                wasEnabled = false;
+                if (shutdownRelease) wasEnabled = false;
                 return;
             }
             boolean active = enabled();
@@ -507,7 +521,7 @@ public final class AdbAuthorizationKeeper {
 
         @Override public void run() {
             pending = false;
-            if ((access && shutdownRelease) || prefs(app).getBoolean(KEY_USER_DISABLED, false)
+            if ((access && (shutdownRelease || accSuspended())) || prefs(app).getBoolean(KEY_USER_DISABLED, false)
                     || !enabled() || connected()) {
                 cancel();
                 return;
@@ -602,6 +616,20 @@ public final class AdbAuthorizationKeeper {
     public static void startWatch(Context context) {
         if (!watcherRegistered.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            Worker.handler.post(() -> {
+                if (accPower != null) return;
+                try {
+                    app.getPackageManager().getPackageInfo("com.byd.avc", 0);
+                    accPower = new AccPowerMonitor(app, Worker.handler);
+                    accPower.start();
+                } catch (PackageManager.NameNotFoundException ignored) {
+                    // 非目标车机沿用普通开机恢复流程。
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "ACC 电源监听不可用", e);
+                }
+            });
+        }
         ContentObserver observer = new ContentObserver(Worker.handler) {
             @Override public void onChange(boolean selfChange) {
                 checkBindings(app);

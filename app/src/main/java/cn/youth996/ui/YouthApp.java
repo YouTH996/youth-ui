@@ -69,6 +69,7 @@ public class YouthApp extends Application {
 
         @Override
         public void onActivityResumed(@NonNull Activity activity) {
+            AdbAuthorizationKeeper.onPowerHint();
             if (activity instanceof MainActivity) {
                 // 回到桌面 → 恢复悬浮地图（如果用户开着）
                 Log.d(TAG, "回到 MainActivity，尝试恢复悬浮地图");
@@ -81,8 +82,13 @@ public class YouthApp extends Application {
             }
         }
 
-        @Override public void onActivityPaused(@NonNull Activity a) {}
-        @Override public void onActivityStopped(@NonNull Activity a) {}
+        @Override public void onActivityPaused(@NonNull Activity a) {
+            AdbAuthorizationKeeper.onPowerHint();
+        }
+
+        @Override public void onActivityStopped(@NonNull Activity a) {
+            AdbAuthorizationKeeper.onPowerHint();
+        }
         @Override public void onActivitySaveInstanceState(@NonNull Activity a, @NonNull Bundle b) {}
         @Override public void onActivityDestroyed(@NonNull Activity a) {}
     };
