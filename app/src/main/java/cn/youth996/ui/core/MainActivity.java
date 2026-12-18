@@ -41,7 +41,6 @@ import android.view.animation.LinearInterpolator;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import org.json.JSONObject;
@@ -183,7 +182,7 @@ public class MainActivity extends AppCompatActivity {
     private long carModelPollLogAt;
 
     /** 车模页面地址 */
-    private static final String CAR_MODEL_URL = "file:///android_asset/webui/car_model.html";
+    private String carModelId = CarModelFiles.DEFAULT.id;
 
     /** 车模联动需要读取的车辆特性（车窗/车门/后备箱/天窗/灯光） */
     private static final String[] CAR_MODEL_FEATURES = {
@@ -212,7 +211,7 @@ public class MainActivity extends AppCompatActivity {
                 carModelLastAckAt = 0;
                 Log.w(TAG, "[CarModel] 页面 8 秒无回执，重新加载车模页面");
                 carModelReady = false;
-                carModelView.loadUrl(CAR_MODEL_URL);
+                carModelView.loadUrl(CarModelFiles.page(carModelId));
             }
             pollCarModelState();
             if (handler != null) {
@@ -728,6 +727,13 @@ public class MainActivity extends AppCompatActivity {
         applyCarCardLayout();
 
         // 车模：显示开关与车身颜色
+        String modelId = CarModelFiles.current(this).id;
+        if (!modelId.equals(carModelId)) {
+            carModelId = modelId;
+            carModelReady = carModelPageStarted = carModelFailed = false;
+            carModelLastAckAt = 0;
+            if (carModelView != null) carModelView.loadUrl("about:blank");
+        }
         carModelVisible = prefs.getBoolean(KEY_CAR_MODEL_VISIBLE, true);
         carModelColor = prefs.getString(KEY_CAR_MODEL_COLOR, "");
         applyCarModelVisibility();
@@ -736,8 +742,8 @@ public class MainActivity extends AppCompatActivity {
 
     /** 把设置里的车身颜色下发给车模页面（空值表示保持模型原色） */
     private void applyCarModelColor() {
-        if (carModelView == null || carModelColor == null || carModelColor.isEmpty()
-                || !carModelColor.matches("^#[0-9A-Fa-f]{6}$")) {
+        if (carModelView == null || carModelColor == null
+                || !carModelColor.matches("^(#[0-9A-Fa-f]{6})?$")) {
             return;
         }
         carModelView.evaluateJavascript(
@@ -795,6 +801,7 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @SuppressWarnings("deprecation")
     private void initCarModelView() {
+        CarModelFiles.migrate(this);
         try {
             carModelView = findViewById(R.id.car_model_view);
             if (carModelView == null) {
@@ -804,15 +811,14 @@ public class MainActivity extends AppCompatActivity {
             carModelView.setVisibility(View.GONE);
             WebSettings settings = carModelView.getSettings();
             settings.setJavaScriptEnabled(true);
-            // 车模页面和 glb 都在 assets 内，需要放开 file 协议访问
-            settings.setAllowFileAccess(true);
-            settings.setAllowFileAccessFromFileURLs(true);
-            settings.setAllowUniversalAccessFromFileURLs(true);
+            settings.setAllowFileAccess(false);
+            settings.setAllowContentAccess(false);
             settings.setDomStorageEnabled(false);
-            carModelView.setWebViewClient(new WebViewClient() {
+            carModelView.setWebViewClient(new CarModelFiles.Client(this) {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
+                    if (!CarModelFiles.page(carModelId).equals(url)) return;
                     // 页面加载完成时强制同步一次，避免隐藏状态下页面继续渲染
                     carModelRendering = false;
                     syncCarModelRendering();
@@ -829,13 +835,9 @@ public class MainActivity extends AppCompatActivity {
     /** 车模页面回调：加载完成后按当前状态启动渲染，加载失败则不再显示 */
     public final class CarModelBridge {
         @JavascriptInterface
-        public void onReady(String ignored) {
-            onReady();
-        }
-
-        @JavascriptInterface
-        public void onReady() {
+        public void onReady(String id) {
             runOnUiThread(() -> {
+                if (!carModelId.equals(id) || carModelView == null) return;
                 carModelReady = true;
                 Log.i(TAG, "[CarModel] 页面就绪");
                 syncCarModelRendering();
@@ -847,8 +849,16 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void onError(final String message) {
             runOnUiThread(() -> {
-                carModelFailed = true;
+                if (message == null || !message.startsWith(carModelId + ":") || carModelView == null) return;
                 Log.w(TAG, "[CarModel] 3D 车模加载失败: " + message);
+                if (!CarModelFiles.DEFAULT.id.equals(carModelId)) {
+                    carModelId = CarModelFiles.DEFAULT.id;
+                    carModelReady = false;
+                    carModelView.loadUrl(CarModelFiles.page(carModelId));
+                    Toast.makeText(MainActivity.this, "车模加载失败，已临时显示内置车模", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                carModelFailed = true;
                 applyCarModelVisibility();
             });
         }
@@ -877,7 +887,7 @@ public class MainActivity extends AppCompatActivity {
         carModelView.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show && !carModelPageStarted) {
             carModelPageStarted = true;
-            carModelView.loadUrl(CAR_MODEL_URL);
+            carModelView.loadUrl(CarModelFiles.page(carModelId));
         }
         syncCarModelRendering();
         // 车模占据桌面中央，天气组件需要上移避让

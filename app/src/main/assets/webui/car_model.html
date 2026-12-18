@@ -31,8 +31,9 @@
 (function () {
 	'use strict';
 
-	/** 本地车模：assets/webui/model/比亚迪元Plus-2022_510Km（全联动）.glb（比亚迪元 PLUS） */
-	var MODEL_URL = encodeURI('model/比亚迪元Plus-2022_510Km（全联动）.glb');
+	var modelId = new URLSearchParams(location.search).get('model') || 'default';
+	var MODEL_URL = 'model.glb?model=' + encodeURIComponent(modelId);
+	var paintMaterials = new Map();
 
 	/** 设置页预览模式：?preview=1[&color=%23RRGGBB]，隐藏调试浮层并按参数换色 */
 	var previewMode = /[?&]preview=1/.test(location.search);
@@ -88,7 +89,10 @@
 	function notify(method, message) {
 		try {
 			if (window.CarModelBridge && window.CarModelBridge[method]) {
-				window.CarModelBridge[method](message || '');
+				var value = message || '';
+				if (method === 'onReady') value = modelId;
+				if (method === 'onError') value = modelId + ':' + value;
+				window.CarModelBridge[method](value);
 			}
 		} catch (e) {
 			/* 原生桥不可用时忽略 */
@@ -261,19 +265,6 @@
 		return map;
 	}
 
-	/** 按 mesh 名称得到其 primitive 展平区间的起始位置与数量 */
-	function primitiveRanges(gltf) {
-		var json = gltf.parser.json;
-		var ranges = {};
-		var offset = 0;
-		for (var i = 0; i < json.meshes.length; i++) {
-			var count = (json.meshes[i].primitives || []).length;
-			ranges[json.meshes[i].name] = { offset: offset, count: count };
-			offset += count;
-		}
-		return ranges;
-	}
-
 	function collectMeshes(map, indices) {
 		var list = [];
 		for (var i = 0; i < (indices || []).length; i++) {
@@ -286,15 +277,6 @@
 			}
 		}
 		return list;
-	}
-
-	/** 收集 [start, start+count) 范围内的 primitive */
-	function collectRange(map, start, count) {
-		var indices = [];
-		for (var i = 0; i < count; i++) {
-			indices.push(start + i);
-		}
-		return collectMeshes(map, indices);
 	}
 
 	/** 取网格包围盒中心 X 的符号，用于区分车身左右侧 */
@@ -668,7 +650,7 @@
 	}
 
 	/** 按 d3car 元数据建立车门/车窗/天窗/后备箱/车灯的可动骨架 */
-	function setupCarRig(gltf) {
+	function setupCarRig(gltf, map) {
 		var parser = gltf.parser;
 		var meta = parser && parser.json && parser.json.asset && parser.json.asset.extras
 				? parser.json.asset.extras.d3car : null;
@@ -681,36 +663,24 @@
 		var carSize = carBox.getSize(new THREE.Vector3());
 		hotspotScale = Math.max(carSize.x, carSize.z) * 0.04;
 		hotspotMargin = hotspotScale * 0.5;
-		var map = buildPrimitiveMap(gltf);
-		var ranges = primitiveRanges(gltf);
+		collectMeshes(map, meta.hide).forEach(function (mesh) { mesh.visible = false; });
 		rig = { doors: {}, windows: {}, sunroof: null, sunshade: null, trunk: null, lights: {}, glows: {} };
-		setupDoor('fl',
-				collectMeshes(map, meta.parts.doorFL ? meta.parts.doorFL.meshes : []),
-				collectMeshes(map, meta.parts.winFL ? meta.parts.winFL.meshes : []), true);
-		setupDoor('fr',
-				collectMeshes(map, meta.parts.doorFR ? meta.parts.doorFR.meshes : []),
-				collectMeshes(map, meta.parts.winFR ? meta.parts.winFR.meshes : []), true);
-		// 该车模元数据中后门索引存在错乱：Door_RL 这个 mesh 里同时混入了右后门的
-		// 镜像副本（Door_RL_11~14 与 Door_RL_7~10 左右镜像），Door_RR 里只有右侧
-		// 5 个部件。这里按后门玻璃所在侧的 X 符号拆分：同侧的网格留在本车门，
-		// 镜像副本归到另一侧车门，否则开一侧后门会把另一侧的门板一起带走。
-		var rl = ranges['Door_RL'];
-		var rr = ranges['Door_RR'];
-		if (rl && rl.count > 1) {
-			var rlGlass = collectRange(map, rl.offset, 1);
-			var rlSide = sideOf(rlGlass);
-			var rlBody = splitBySide(collectRange(map, rl.offset + 1, rl.count - 1), rlSide);
-			var rrGlass = [];
-			var rrBody = { own: [], other: [] };
-			if (rr && rr.count > 1) {
-				rrGlass = collectRange(map, rr.offset, 1);
-				rrBody = splitBySide(collectRange(map, rr.offset + 1, rr.count - 1), -rlSide);
-			}
-			setupDoor('rl', rlBody.own.concat(rrBody.other), rlGlass, false);
-			if (rrGlass.length) {
-				setupDoor('rr', rrBody.own.concat(rlBody.other), rrGlass, false);
-			}
+		// 门板和车窗是独立的索引集，后窗不一定是门的第一个 primitive。
+		function part(key) {
+			return collectMeshes(map, meta.parts[key] && meta.parts[key].meshes);
 		}
+		setupDoor('fl', part('doorFL'), part('winFL'), true);
+		setupDoor('fr', part('doorFR'), part('winFR'), true);
+		var left = part('doorRL'), right = part('doorRR');
+		var winL = part('winRL'), winR = part('winRR');
+		// 元 PLUS 等车模含镜像门板，按对应玻璃所在侧校正。
+		if (winL.length && winR.length && sideOf(winL) !== sideOf(winR)) {
+			var sides = splitBySide(left.concat(right), sideOf(winL));
+			left = sides.own;
+			right = sides.other;
+		}
+		setupDoor('rl', left, winL, false);
+		setupDoor('rr', right, winR, false);
 		setupSunroof(map, meta);
 		setupTrunk(map, meta);
 		setupLights(map, meta);
@@ -878,27 +848,35 @@
 		}
 	}
 
-	/** 车身漆面换色：模型里车身漆统一使用 Car_Paint 材质，改一次即全车生效 */
+	// 车漆可能按材质编号或具体面片指定，秦 L 等车模不使用 Car_Paint 名称。
+	function collectPaint(gltf, map) {
+		var parser = gltf.parser;
+		var meta = (parser.json.asset.extras || {}).d3car || {};
+		var indices = (meta.mats || {}).paint || [];
+		var selected = new Set(collectMeshes(map, (meta.pick || {}).paint));
+		modelRoot.traverse(function (mesh) {
+			if (!mesh.isMesh || !mesh.material) return;
+			function register(mat) {
+				if (!mat || !mat.color) return mat;
+				var ref = parser.associations.get(mat);
+				if (!(ref && indices.indexOf(ref.materials) !== -1) && !/^Car_Paint/.test(mat.name)) {
+					if (!selected.has(mesh)) return mat;
+					// 仅选中的面片换色，避免共享材质的内饰跟着变色。
+					mat = mat.clone();
+				}
+				paintMaterials.set(mat, mat.color.clone());
+				return mat;
+			}
+			mesh.material = Array.isArray(mesh.material) ? mesh.material.map(register) : register(mesh.material);
+		});
+	}
+
 	function applyBodyColor(hex) {
-		if (!hex || !modelRoot) {
-			return;
-		}
-		var color = new THREE.Color(hex);
-		modelRoot.traverse(function (obj) {
-			if (!obj.isMesh || !obj.material) {
-				return;
-			}
-			var mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-			for (var i = 0; i < mats.length; i++) {
-				var mat = mats[i];
-				if (!mat || !mat.name || mat.name.indexOf('Car_Paint') !== 0) {
-					continue;
-				}
-				if (mat.color) {
-					mat.color.copy(color);
-					mat.needsUpdate = true;
-				}
-			}
+		initialBodyColor = hex || '';
+		if (!modelRoot) return;
+		var color = hex ? new THREE.Color(hex) : null;
+		paintMaterials.forEach(function (original, mat) {
+			mat.color.copy(color || original);
 		});
 		dirty = true;
 		ensureLoop();
@@ -1029,9 +1007,7 @@
 	}
 
 	/**
-	 * 读取二进制资源。
-	 * three r147 的 FileLoader 使用 Fetch API，而 WebView 不支持 file:// 协议的 fetch，
-	 * 这里改用 XMLHttpRequest 读取本地 assets 中的 glb（依赖 WebSettings 放开 file 访问）。
+	 * 通过应用内 WebViewClient 读取二进制资源。
 	 */
 	function loadArrayBuffer(url, onLoad, onError) {
 		var xhr = new XMLHttpRequest();
@@ -1056,13 +1032,19 @@
 	}
 
 	function loadModel() {
-		var loader = new THREE.GLTFLoader();
+		var manager = new THREE.LoadingManager();
+		// 只允许加载 GLB 内嵌的贴图。
+		manager.setURLModifier(function (url) {
+			if (url.indexOf('blob:') !== 0) throw new Error('不支持外部资源');
+			return url;
+		});
+		var loader = new THREE.GLTFLoader(manager);
 		// 该车模使用 EXT_meshopt_compression 压缩，必须挂载解码器
 		if (window.MeshoptDecoder) {
 			loader.setMeshoptDecoder(MeshoptDecoder);
 		}
 		loadArrayBuffer(MODEL_URL, function (buffer) {
-			loader.parse(buffer, 'model/', function (gltf) {
+			loader.parseAsync(buffer, '').then(function (gltf) {
 				var root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
 				if (!root) {
 					notify('onError', '模型内容为空');
@@ -1082,13 +1064,16 @@
 				});
 				var box = new THREE.Box3().setFromObject(root);
 				var size = box.getSize(new THREE.Vector3());
+				if (!isFinite(size.length()) || size.length() <= 0) throw new Error('模型尺寸无效');
 				var center = box.getCenter(new THREE.Vector3());
 				// 车模居中到原点，方便相机取景与旋转
 				root.position.sub(center);
 				modelRoot = new THREE.Group();
 				modelRoot.add(root);
 				scene.add(modelRoot);
-				setupCarRig(gltf);
+				var map = buildPrimitiveMap(gltf);
+				collectPaint(gltf, map);
+				setupCarRig(gltf, map);
 				if (initialBodyColor) {
 					applyBodyColor(initialBodyColor);
 				}
@@ -1101,6 +1086,8 @@
 				} else {
 					ensureLoop();
 				}
+				// 文件选择页要在首帧能正常绘制后再提交新车模。
+				if (previewMode) renderer.render(scene, camera);
 				notify('onReady');
 				// WebView 显示瞬间视口尺寸可能还在变化，稍后按真实视口重新取景一次
 				setTimeout(function () {
@@ -1108,9 +1095,8 @@
 						resize();
 					}
 				}, 300);
-			}, function (error) {
-				var message = error && error.message ? error.message : String(error);
-				notify('onError', message);
+			}).catch(function (error) {
+				notify('onError', error && error.message ? error.message : String(error));
 			});
 		}, function (error) {
 			var message = error && error.message ? error.message : String(error);

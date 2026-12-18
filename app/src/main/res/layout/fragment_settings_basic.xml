@@ -279,6 +279,62 @@
                 android:padding="8dp"
                 android:layout_marginBottom="10dp">
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="8dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="12dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/car_model_name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textColor="@color/dark_tech_text"
+                            android:textSize="16sp"
+                            android:ellipsize="middle"
+                            android:maxLines="2" />
+
+                        <TextView
+                            android:id="@+id/car_model_description"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:textColor="@color/dark_tech_text_secondary"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/car_model_reset"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="14dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:text="恢复默认"
+                        android:textColor="@color/dark_tech_text"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/car_model_pick"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="8dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="18dp"
+                        android:background="@drawable/automation_primary_button"
+                        android:text="选择车模文件"
+                        android:textColor="@android:color/white"
+                        android:textSize="15sp" />
+                </LinearLayout>
+
                 <WebView
                     android:id="@+id/car_model_preview"
                     android:layout_width="match_parent"

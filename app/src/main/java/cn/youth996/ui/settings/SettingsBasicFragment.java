@@ -14,17 +14,25 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.IOException;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.core.CarModelFiles;
 import cn.youth996.ui.core.MainActivity;
 
 /**
@@ -68,6 +76,20 @@ public class SettingsBasicFragment extends Fragment {
     private Switch switchCarModel;
     private LinearLayout colorContainer;
     private WebView carModelPreview;
+    private TextView modelName, modelDescription;
+    private View pickModel, resetModel;
+    private CarModelPicker modelPicker;
+    private CarModelFiles.Model pending;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable previewTimeout = () -> {
+        if (pending != null) importFailed("车模预览超时，请检查文件");
+    };
+    private final ActivityResultLauncher<Intent> modelResult =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null) return;
+                Uri uri = result.getData().getData();
+                if (uri != null && carModelPreview != null) importModel(uri, null);
+            });
 
     private SharedPreferences prefs;
 
@@ -89,6 +111,13 @@ public class SettingsBasicFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
+        ui.removeCallbacks(previewTimeout);
+        if (pending != null) CarModelFiles.discard(pending);
+        pending = null;
+        if (modelPicker != null) modelPicker.dismiss();
+        modelPicker = null;
+        modelName = modelDescription = null;
+        pickModel = resetModel = null;
         // 预览用的 WebView 必须显式销毁，否则页面关闭后仍占着渲染进程内存
         if (carModelPreview != null) {
             carModelPreview.loadUrl("about:blank");
@@ -110,6 +139,10 @@ public class SettingsBasicFragment extends Fragment {
         switchCarModel = view.findViewById(R.id.switch_car_model);
         colorContainer = view.findViewById(R.id.car_model_color_container);
         carModelPreview = view.findViewById(R.id.car_model_preview);
+        modelName = view.findViewById(R.id.car_model_name);
+        modelDescription = view.findViewById(R.id.car_model_description);
+        pickModel = view.findViewById(R.id.car_model_pick);
+        resetModel = view.findViewById(R.id.car_model_reset);
     }
 
     private void loadSettings() {
@@ -167,32 +200,115 @@ public class SettingsBasicFragment extends Fragment {
         }
         WebSettings settings = carModelPreview.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowFileAccessFromFileURLs(true);
-        settings.setAllowUniversalAccessFromFileURLs(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
         carModelPreview.setBackgroundColor(Color.TRANSPARENT);
-        carModelPreview.setWebViewClient(new WebViewClient());
-        carModelPreview.loadUrl(previewUrl());
+        carModelPreview.setWebViewClient(new CarModelFiles.Client(requireContext()));
+        carModelPreview.addJavascriptInterface(new PreviewBridge(), "CarModelBridge");
+        modelPicker = new CarModelPicker(requireContext(), this::openDocuments, f -> importModel(null, f));
+        pickModel.setOnClickListener(v -> modelPicker.show());
+        resetModel.setOnClickListener(v -> {
+            CarModelFiles.select(requireContext(), CarModelFiles.DEFAULT);
+            showCurrentModel(true);
+            notifyDesktopChanged();
+        });
+        showCurrentModel(true);
     }
 
-    private String previewUrl() {
+    private void openDocuments() {
+        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            choose.setPackage("com.android.documentsui");
+            if (choose.resolveActivity(requireContext().getPackageManager()) == null) choose.setPackage(null);
+            modelResult.launch(choose);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(requireContext(), "无法打开系统文件，请从本地目录选择", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showCurrentModel(boolean load) {
+        CarModelFiles.Model model = CarModelFiles.current(requireContext());
+        modelName.setText(model.name);
+        modelDescription.setText(model.credit.isEmpty() ? "支持 .glb 全联动车模，最大 32 MB" : model.credit);
+        pickModel.setEnabled(true);
+        resetModel.setVisibility(model == CarModelFiles.DEFAULT ? View.GONE : View.VISIBLE);
+        if (load) loadPreview(model);
+    }
+
+    private void loadPreview(CarModelFiles.Model model) {
         String color = prefs.getString(KEY_CAR_MODEL_COLOR, "");
-        String url = "file:///android_asset/webui/car_model.html?preview=1";
-        if (color != null && !color.isEmpty()) {
-            url += "&color=" + Uri.encode(color);
-        }
-        return url;
+        carModelPreview.loadUrl(CarModelFiles.page(model.id) + "&preview=1&color=" + Uri.encode(color));
     }
 
-    /** 换色实时应用到预览；选「原色」时重载页面还原模型自带漆色 */
+    private void importModel(Uri uri, File file) {
+        Context app = requireContext().getApplicationContext();
+        WebView preview = carModelPreview;
+        pickModel.setEnabled(false);
+        resetModel.setVisibility(View.GONE);
+        modelDescription.setText("正在读取车模…");
+        new Thread(() -> {
+            try {
+                CarModelFiles.Model model = file == null
+                        ? CarModelFiles.stage(app, uri) : CarModelFiles.stage(app, file);
+                ui.post(() -> {
+                    if (preview != carModelPreview || !isAdded()) {
+                        CarModelFiles.discard(model);
+                        return;
+                    }
+                    pending = model;
+                    modelName.setText(model.name);
+                    modelDescription.setText("正在验证 3D 预览…");
+                    ui.postDelayed(previewTimeout, 30000);
+                    loadPreview(model);
+                });
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.w("CarModel", "导入失败", e);
+                ui.post(() -> {
+                    if (preview == carModelPreview && isAdded()) {
+                        importFailed(e.getClass() == IOException.class ? e.getMessage()
+                                : "无法读取文件，请尝试从车机内部存储选择 GLB 车模");
+                    }
+                });
+            }
+        }, "CarModelImport").start();
+    }
+
+    private void importFailed(String reason) {
+        ui.removeCallbacks(previewTimeout);
+        boolean reload = pending != null;
+        CarModelFiles.discard(pending);
+        pending = null;
+        showCurrentModel(reload);
+        Toast.makeText(requireContext(), reason, Toast.LENGTH_LONG).show();
+    }
+
+    public final class PreviewBridge {
+        @JavascriptInterface public void onReady(String id) {
+            ui.post(() -> {
+                if (pending == null || !pending.id.equals(id) || !isAdded()) return;
+                ui.removeCallbacks(previewTimeout);
+                if (!CarModelFiles.select(requireContext(), pending)) {
+                    importFailed("无法保存车模，请检查存储空间或重新选择文件");
+                    return;
+                }
+                pending = null;
+                showCurrentModel(false);
+                notifyDesktopChanged();
+            });
+        }
+
+        @JavascriptInterface public void onError(String error) {
+            ui.post(() -> {
+                if (pending == null || !isAdded() || !error.startsWith(pending.id + ":")) return;
+                android.util.Log.w("CarModel", error);
+                importFailed("车模解析失败，已保留原车模");
+            });
+        }
+    }
+
     private void applyPreviewColor(String color) {
-        if (carModelPreview == null) {
-            return;
-        }
-        if (color == null || color.isEmpty()) {
-            carModelPreview.loadUrl(previewUrl());
-            return;
-        }
+        if (carModelPreview == null) return;
         carModelPreview.evaluateJavascript(
                 "window.CarModel && window.CarModel.setBodyColor('" + color + "');", null);
     }
