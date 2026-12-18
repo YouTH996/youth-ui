@@ -4119,6 +4119,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        cn.youth996.ui.adb.AdbAuthorizationKeeper.checkServices(this);
         desktopResumed = true;
         // 显示设置里的「状态栏 / 导航栏」同时控制桌面内与全局悬浮栏
         applyBarVisibilitySettings();

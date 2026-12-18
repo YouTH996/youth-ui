@@ -1,5 +1,6 @@
 package cn.youth996.ui.adb;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.util.Base64;
@@ -15,6 +16,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import cn.youth996.ui.service.MediaNotificationListenerService;
 
 public class AdbProtocolClient {
     private static final String TAG = "AdbProtocolClient";
@@ -91,6 +94,35 @@ public class AdbProtocolClient {
         }
 
         return crypto;
+    }
+
+    /** 仅刷新已授权的本应用监听器，不执行整套授权，不删除或创建 ADB 密钥。 */
+    void refreshNotificationBinding(int token) {
+        executor.execute(() -> {
+            try (Socket socket = new Socket()) {
+                if (!AdbAuthorizationKeeper.mayRefreshNotificationBinding(context, token)) return;
+                File privateKey = getKeyFile(KEY_PRIVATE);
+                File publicKey = getKeyFile(KEY_PUBLIC);
+                if (!privateKey.isFile() || !publicKey.isFile()) return;
+                AdbCrypto crypto = AdbCrypto.loadAdbKeyPair(
+                        data -> Base64.encodeToString(data, Base64.NO_WRAP), privateKey, publicKey);
+                socket.connect(new java.net.InetSocketAddress("127.0.0.1", 5555), 2500);
+                socket.setSoTimeout(8000);
+                adbConnection = AdbConnection.create(socket, crypto);
+                adbConnection.connect();
+                // 连接期间用户可能撤销权限，服务也可能已经由系统绑定。
+                if (!AdbAuthorizationKeeper.mayRefreshNotificationBinding(context, token)) return;
+                String component = new ComponentName(context,
+                        MediaNotificationListenerService.class).flattenToString();
+                executeCommandAndReport("cmd notification allow_listener " + component + " 0",
+                        "刷新音乐监听连接", new StringBuilder());
+                Log.i(TAG, "已尝试刷新音乐监听，等待服务连接回调");
+            } catch (Exception e) {
+                Log.w(TAG, "本机音乐监听重连失败", e);
+            } finally {
+                shutdown();
+            }
+        });
     }
 
     /** 仅用于本机、已记录且已被重置的特殊权限。每条命令执行前复查授权记录。 */
@@ -532,62 +564,14 @@ public class AdbProtocolClient {
                 output
             );
             
-            // 方法2：设置 enabled_notification_listeners
-            output.append("\n【方法2】设置 enabled_notification_listeners...\n");
-            
-            // 获取当前已注册的监听器列表
-            String existingListeners = executeCommandWithResult(
-                "settings get secure enabled_notification_listeners"
-            );
-            
-            if (existingListeners != null && !existingListeners.isEmpty()) {
-                output.append("【通知监听器】当前列表: " + existingListeners + "\n");
-                
-                // 如果服务已在列表中，不重复添加
-                if (existingListeners.contains(listenerService)) {
-                    output.append("【通知监听器】服务已在列表中\n");
-                } else {
-                    // 添加到现有列表
-                    String newList = existingListeners + ":" + listenerService;
-                    executeCommandAndReport(
-                        "settings put secure enabled_notification_listeners '" + newList + "'",
-                        "添加监听器到列表",
-                        output
-                    );
-                }
-            } else {
-                // 直接设置新的监听器列表
+            // 仅兼容旧系统。已由通知管理器处理的授权不要再写整张列表或反复开关。
+            boolean local = context.getPackageName().equals(packageName)
+                    && ("127.0.0.1".equals(deviceIp) || "localhost".equals(deviceIp));
+            if (!local || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
                 executeCommandAndReport(
-                    AdbAuthorizationKeeper.appendServiceCommand("enabled_notification_listeners", listenerService),
-                    "设置监听器列表",
-                    output
-                );
+                        AdbAuthorizationKeeper.appendServiceCommand("enabled_notification_listeners", listenerService),
+                        "设置监听器列表", output);
             }
-            
-            // 方法3：尝试禁用再启用（强制刷新）
-            output.append("\n【方法3】强制刷新通知监听器状态...\n");
-            executeCommandAndReport(
-                "cmd notification disable_listener " + listenerService,
-                "禁用监听器",
-                output
-            );
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            executeCommandAndReport(
-                "cmd notification allow_listener " + listenerService,
-                "重新启用监听器",
-                output
-            );
-            
-            // 验证设置
-            executeCommandAndReport(
-                "cmd notification list listeners",
-                "验证监听器列表",
-                output
-            );
 
             // 应用操作权限
             output.append("\n【应用操作权限】\n");
@@ -607,8 +591,6 @@ public class AdbProtocolClient {
             }
 
             // 命令发送完成不代表系统已应用设置，以回读的权限与组件状态为准。
-            boolean local = context.getPackageName().equals(packageName)
-                    && ("127.0.0.1".equals(deviceIp) || "localhost".equals(deviceIp));
             boolean verified = local && AdbAuthorizationKeeper.hasRequiredSettings(context);
             for (int i = 0; local && !verified && i < 3; i++) {
                 Thread.sleep(250L);

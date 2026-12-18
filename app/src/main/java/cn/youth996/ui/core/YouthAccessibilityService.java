@@ -2,7 +2,10 @@ package cn.youth996.ui.core;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -15,12 +18,20 @@ import android.widget.Toast;
 import java.util.List;
 
 import cn.youth996.ui.adb.AdbEnhancedClient;
+import cn.youth996.ui.adb.AdbAuthorizationKeeper;
 import cn.youth996.ui.carcontrol.KeyActionManager;
 import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
 
 public class YouthAccessibilityService extends AccessibilityService {
     private static final String TAG = "YouthAccessibilityService";
     private static volatile YouthAccessibilityService instance;
+    private final BroadcastReceiver shutdownReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SHUTDOWN.equals(intent.getAction())) {
+                AdbAuthorizationKeeper.prepareForShutdown(YouthAccessibilityService.this);
+            }
+        }
+    };
 
     /** 方向盘方控（空调 / 360影像） */
     private SteeringKeyAssistant steeringKeyAssistant;
@@ -154,6 +165,7 @@ public class YouthAccessibilityService extends AccessibilityService {
     @Override
     public void onCreate() {
         super.onCreate();
+        registerReceiver(shutdownReceiver, new IntentFilter(Intent.ACTION_SHUTDOWN));
         steeringKeyAssistant = new SteeringKeyAssistant(this);
         keyActionManager = new KeyActionManager(this);
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
@@ -178,6 +190,7 @@ public class YouthAccessibilityService extends AccessibilityService {
     public void onDestroy() {
         Log.w(TAG, "【无障碍服务】服务即将销毁");
         disconnectService();
+        unregisterReceiver(shutdownReceiver);
         super.onDestroy();
         Log.w(TAG, "【无障碍服务】服务已销毁，实例已清空");
     }

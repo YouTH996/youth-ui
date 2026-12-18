@@ -60,6 +60,7 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     private void handleBootCompleted(Context context) {
+        AdbAuthorizationKeeper.onPowerOn(context);
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         boolean isFirstBoot = prefs.getBoolean(KEY_FIRST_BOOT, true);
 

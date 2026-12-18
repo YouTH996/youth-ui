@@ -272,6 +272,7 @@ public class SettingsSystemFragment extends Fragment {
     public void onResume() {
         super.onResume();
         AdbAuthorizationKeeper.setStatusListener(statusListener);
+        AdbAuthorizationKeeper.checkServices(requireContext());
         // 首次展示以及从系统设置页返回后，刷新两个权限开关的真实状态
         refreshPermissionSwitches();
     }

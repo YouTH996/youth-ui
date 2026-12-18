@@ -1,6 +1,10 @@
 package cn.youth996.ui.adb;
 
 import android.Manifest;
+import android.app.NotificationManager;
+import android.os.Build;
+import android.os.UserManager;
+import android.service.notification.NotificationListenerService;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.ComponentName;
@@ -35,7 +39,13 @@ public final class AdbAuthorizationKeeper {
             "cn.youth996.ui.core.YouthAccessibilityService";
 
     private static final AtomicBoolean watcherRegistered = new AtomicBoolean();
-    private static final long[] CHECK_DELAYS = {4000L, 8000L, 30000L};
+    private static volatile boolean shutdownRelease;
+    private static volatile boolean bindingTimedOut;
+
+    // 相邻检查的间隔。开机先等系统自行绑定，约 30 秒时只重绑一次，其余检查不改授权列表。
+    private static final long[] ACCESS_DELAYS = {10000L, 20000L, 45000L, 30000L};
+    // 先让系统正常绑定，启动较慢时给通知管理器和本机 ADB 留出就绪时间。
+    private static final long[] NOTIFICATION_DELAYS = {4000L, 12000L, 30000L, 30000L};
     private static final long COOLDOWN_MS = 120000L;
 
     private static final class Worker {
@@ -85,6 +95,7 @@ public final class AdbAuthorizationKeeper {
 
     /** 保存 / 清除 ADB 授权标记 */
     public static void setEnabled(Context context, boolean enabled) {
+        bindingTimedOut = false;
         generation.incrementAndGet();
         SharedPreferences.Editor editor = prefs(context).edit();
         saveVerified(context, editor, enabled);
@@ -137,7 +148,8 @@ public final class AdbAuthorizationKeeper {
         }
         return text.append("无障碍 · ").append(isAccessibilityServiceRunning() ? "已连接"
                 : isAccessibilityEnabled(context) && isAccessibilityFlagOn(context)
-                ? "已授权，尚未连接" : "未开启").toString();
+                ? (bindingTimedOut ? "系统绑定超时，请完整重启车机" : "已授权，尚未连接")
+                : "未开启").toString();
     }
 
     static boolean mayRestore(Context app, AdbSpecialPermission item, int token) {
@@ -227,8 +239,24 @@ public final class AdbAuthorizationKeeper {
         }
     }
 
-    /** 通知监听是否已在系统设置中启用 */
+    // Android 8.1 起以通知管理器的实际授权为准。null 表示旧系统或暂时无法核验。
+    private static Boolean notificationGrant(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null;
+        try {
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            if (manager != null) {
+                return manager.isNotificationListenerAccessGranted(
+                        new ComponentName(context, MediaNotificationListenerService.class));
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "通知授权状态暂时不可用", e);
+        }
+        return null;
+    }
+
     public static boolean isNotificationListenerEnabled(Context context) {
+        Boolean granted = notificationGrant(context);
+        if (granted != null) return granted;
         try {
             String listeners = Settings.Secure.getString(context.getContentResolver(),
                     KEY_NOTIFICATION_LISTENERS);
@@ -236,6 +264,15 @@ public final class AdbAuthorizationKeeper {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 车机本机用户 0 的授权仍然有效时才允许刷新；不能以本地历史记录代替系统授权。 */
+    static boolean mayRefreshNotificationBinding(Context context, int token) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || token != generation.get()
+                || !isEnabled(context) || isNotificationServiceRunning()
+                || !prefs(context).getBoolean(KEY_NOTIFICATION_AUTHORIZED, false)) return false;
+        UserManager users = context.getSystemService(UserManager.class);
+        return users != null && users.isSystemUser() && Boolean.TRUE.equals(notificationGrant(context));
     }
 
     /** 无障碍服务是否已在系统设置中启用 */
@@ -279,8 +316,8 @@ public final class AdbAuthorizationKeeper {
                 && isAccessibilityServiceRunning();
     }
 
-    /** 追加通知监听（保留列表中已有条目） */
-    public static void ensureNotificationListener(Context context) {
+    /** 仅用于不支持查询系统通知授权的旧版本。 */
+    private static void ensureNotificationListener(Context context) {
         if (prefs(context).getBoolean(KEY_USER_DISABLED, false)) return;
         String component = context.getPackageName() + "/" + NOTIFICATION_LISTENER_CLASS;
         appendSecureList(context, KEY_NOTIFICATION_LISTENERS, component);
@@ -348,13 +385,50 @@ public final class AdbAuthorizationKeeper {
         }
     }
 
+    /** 针对实测 Android 10 的残留绑定，仅在已连接且已授权恢复时随系统关机主动解绑。 */
+    public static void prepareForShutdown(YouthAccessibilityService service) {
+        if (android.os.Build.VERSION.SDK_INT != 29 || shutdownRelease
+                || YouthAccessibilityService.getInstance() != service
+                || !isEnabled(service) || !canWriteSecureSettings(service)
+                || !prefs(service).getBoolean(KEY_ACCESSIBILITY_AUTHORIZED, false)
+                || !isAccessibilityEnabled(service)) return;
+        shutdownRelease = true;
+        try {
+            service.disableSelf();
+            Log.i(TAG, "系统关机，已请求释放本应用无障碍服务");
+        } catch (RuntimeException e) {
+            shutdownRelease = false;
+            Log.w(TAG, "关机释放无障碍失败", e);
+            return;
+        }
+        // 快速关机取消或进程被保留时兜底。正常关机后由新进程的启动检查负责。
+        Context app = service.getApplicationContext();
+        Worker.handler.postDelayed(() -> {
+            if (shutdownRelease) onPowerOn(app);
+        }, 30000L);
+    }
+
+    public static void onPowerOn(Context context) {
+        Context app = context.getApplicationContext();
+        Worker.handler.post(() -> {
+            if (shutdownRelease) {
+                accessibility.wasEnabled = false;
+                shutdownRelease = false;
+            }
+            bindingTimedOut = false;
+            accessibility.cancel();
+            accessibility.check(app, true);
+            notifyStatus();
+        });
+    }
+
     private static final Recovery accessibility = new Recovery(true);
     private static final Recovery notifications = new Recovery(false);
 
     // 所有状态仅由 Worker.handler 访问。两个服务分别计时，互不消耗重试次数。
     private static final class Recovery implements Runnable {
         final boolean access;
-        final String key;
+        final long[] delays;
         final String record;
         final String service;
         Context app;
@@ -365,7 +439,7 @@ public final class AdbAuthorizationKeeper {
 
         Recovery(boolean access) {
             this.access = access;
-            key = access ? Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES : KEY_NOTIFICATION_LISTENERS;
+            delays = access ? ACCESS_DELAYS : NOTIFICATION_DELAYS;
             record = access ? KEY_ACCESSIBILITY_AUTHORIZED : KEY_NOTIFICATION_AUTHORIZED;
             service = access ? ACCESSIBILITY_SERVICE_CLASS : NOTIFICATION_LISTENER_CLASS;
         }
@@ -393,12 +467,24 @@ public final class AdbAuthorizationKeeper {
                 cancel();
                 return;
             }
+            if (access && shutdownRelease) {
+                cancel();
+                wasEnabled = false;
+                return;
+            }
             boolean active = enabled();
+            // 已有整套授权且系统确实重新启用了本组件时，同步恢复单项记录。
+            if (active && isEnabled(app) && !saved.getBoolean(record, false)
+                    && (access || Boolean.TRUE.equals(notificationGrant(app)))) {
+                saved.edit().putBoolean(record, true).apply();
+            }
             // 运行期间观察到关闭，撤销对应补写记录。重绑时的临时移除在同一队列内完成。
             if (!active && wasEnabled) {
                 saved.edit().putBoolean(record, false).apply();
             }
-            if (restoreMissing && !active && !wasEnabled && saved.getBoolean(record, false)
+            // 新系统的通知授权只能由用户开启，不能通过写 Secure 列表覆盖已撤销的选择。
+            if ((access || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1)
+                    && restoreMissing && !active && !wasEnabled && saved.getBoolean(record, false)
                     && !(access && isAccessibilityEnabled(app))
                     && canWriteSecureSettings(app) && !connected()) {
                 Log.i(TAG, "根据已保存的授权记录补回缺失组件 " + service);
@@ -408,34 +494,43 @@ public final class AdbAuthorizationKeeper {
             }
             wasEnabled = active;
             if (!active || connected()) {
+                if (access) bindingTimedOut = false;
                 if (pending) Log.i(TAG, service + (active ? " 已连接，取消重试" : " 已停用，取消重试"));
                 cancel();
                 return;
             }
-            if (pending) return;
+            if (pending || (access && bindingTimedOut)) return;
             pending = true;
             long remaining = cooldownUntil - android.os.SystemClock.elapsedRealtime();
-            Worker.handler.postDelayed(this, Math.max(CHECK_DELAYS[0], remaining));
+            Worker.handler.postDelayed(this, Math.max(delays[0], remaining));
         }
 
         @Override public void run() {
             pending = false;
-            if (prefs(app).getBoolean(KEY_USER_DISABLED, false) || !enabled() || connected()) {
+            if ((access && shutdownRelease) || prefs(app).getBoolean(KEY_USER_DISABLED, false)
+                    || !enabled() || connected()) {
                 cancel();
                 return;
             }
-            if (attempt == CHECK_DELAYS.length - 1) {
+            if (attempt == delays.length - 1) {
                 cooldownUntil = android.os.SystemClock.elapsedRealtime() + COOLDOWN_MS;
                 attempt = 0;
-                Log.w(TAG, service + " 仍未连接，暂停重试，等待下次亮屏或服务状态变化");
+                if (access && canWriteSecureSettings(app)) bindingTimedOut = true;
+                Log.w(TAG, service + " 仍未连接，暂停重试，等待服务状态变化");
+                notifyStatus();
                 return;
             }
             try {
-                if (!access && attempt == 0) {
-                    android.service.notification.NotificationListenerService.requestRebind(
-                            new ComponentName(app, MediaNotificationListenerService.class));
-                } else if (canWriteSecureSettings(app) && (!access || attempt == 0)) {
-                    rebind();
+                if (!access) {
+                    int token = generation.get();
+                    if (attempt == 0 || !mayRefreshNotificationBinding(app, token)) {
+                        NotificationListenerService.requestRebind(
+                                new ComponentName(app, MediaNotificationListenerService.class));
+                    } else {
+                        new AdbProtocolClient(app, "127.0.0.1", 5555).refreshNotificationBinding(token);
+                    }
+                } else if (attempt == 1 && canWriteSecureSettings(app)) {
+                    rebindAccessibility();
                 } else {
                     Log.i(TAG, service + " 等待系统绑定，写设置权限=" + canWriteSecureSettings(app));
                 }
@@ -443,23 +538,22 @@ public final class AdbAuthorizationKeeper {
                 Log.w(TAG, service + " 重新绑定失败", e);
             }
             pending = true;
-            Worker.handler.postDelayed(this, CHECK_DELAYS[++attempt]);
+            Worker.handler.postDelayed(this, delays[++attempt]);
         }
 
-        private void rebind() {
+        private void rebindAccessibility() {
             String component = app.getPackageName() + "/" + service;
             if (connected() || !enabled() || prefs(app).getBoolean(KEY_USER_DISABLED, false)) return;
-            if (!removeComponent(app, key, component)) return;
-            Log.i(TAG, service + " 等待绑定超时，仅重绑本应用组件");
+            if (!removeComponent(app, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, component)) return;
+            Log.i(TAG, service + " 等待绑定超时，第 " + (attempt + 1) + " 次检查，仅重绑本应用组件");
             try {
-                Thread.sleep(access ? 300L : 1500L);
+                Thread.sleep(750L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
                 // 仅恢复刚刚移除的组件，重新读取列表以保留同期增加的其他服务。
                 if (!prefs(app).getBoolean(KEY_USER_DISABLED, false)) {
-                    if (access) ensureAccessibility(app);
-                    else ensureNotificationListener(app);
+                    ensureAccessibility(app);
                 }
             }
         }
@@ -472,7 +566,7 @@ public final class AdbAuthorizationKeeper {
     }
 
     /**
-     * 进程启动、覆盖安装及开机后，按各自记录补写缺失组件。
+     * 进程启动、覆盖安装及开机后，核验各项授权并恢复已获授权的服务连接。
      * 进程可能早于覆盖安装广播启动，每个入口都重新读取系统列表，不能只检查一次。
      */
     public static void restoreSavedServices(Context context) {
