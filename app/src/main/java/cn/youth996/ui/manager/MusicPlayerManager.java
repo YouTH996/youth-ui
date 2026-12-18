@@ -189,11 +189,17 @@ public class MusicPlayerManager {
         this.btnPlayPause = playPauseBtn;
     }
     
+    private final android.view.ViewTreeObserver.OnGlobalLayoutListener lyricsLayout =
+            this::updateLyricsDisplay;
+
     public void bindLyricsViews(ViewGroup container) {
+        if (lyricsContainer != null && lyricsContainer.getViewTreeObserver().isAlive()) {
+            lyricsContainer.getViewTreeObserver().removeOnGlobalLayoutListener(lyricsLayout);
+        }
         this.lyricsContainer = container;
         if (container != null) {
             // 布局完成或高度变化后，重新按可用高度计算可显示的歌词行数
-            container.getViewTreeObserver().addOnGlobalLayoutListener(this::updateLyricsDisplay);
+            container.getViewTreeObserver().addOnGlobalLayoutListener(lyricsLayout);
         }
     }
     
@@ -294,6 +300,7 @@ public class MusicPlayerManager {
     }
 
     public void startListening() {
+        stopListening();
         try {
             notificationMonitor = new NotificationMonitor(activity);
             notificationMonitor.setOnMediaInfoListener(new NotificationMonitor.OnMediaInfoListener() {
@@ -583,6 +590,7 @@ public class MusicPlayerManager {
         }
         this.lyricTexts = lyrics;
         // 置空内置歌词源，避免内置定时器与外部驱动互相覆盖
+        stopLyricsUpdateTimer();
         this.currentLyrics = new String[0];
         this.currentLyricIndex = lyrics.isEmpty()
                 ? 0
@@ -591,10 +599,8 @@ public class MusicPlayerManager {
     }
     
     private void startLyricsUpdateTimer() {
-        if (lyricsUpdateRunnable != null) {
-            handler.removeCallbacks(lyricsUpdateRunnable);
-        }
-        
+        stopLyricsUpdateTimer();
+        if (!isPlaying || currentLyrics.length == 0) return;
         lyricsUpdateRunnable = new Runnable() {
             @Override
             public void run() {
@@ -790,7 +796,15 @@ public class MusicPlayerManager {
         return isPlaying;
     }
     
+    public void dispose() {
+        stopListening();
+        bindLyricsViews(null);
+        listener = null;
+    }
+
     public void stopListening() {
+        handler.removeCallbacksAndMessages(null);
+        stopLyricsUpdateTimer();
         stopWaveAnimation();
         if (refreshRunnable != null) {
             handler.removeCallbacks(refreshRunnable);
@@ -812,33 +826,6 @@ public class MusicPlayerManager {
      * 重新启动音乐监听（ADB 设置权限后调用）
      */
     public void restartListening() {
-        stopListening();
-        
-        handler.postDelayed(() -> {
-            notificationMonitor = new NotificationMonitor(activity);
-            notificationMonitor.setOnMediaInfoListener(new NotificationMonitor.OnMediaInfoListener() {
-                @Override
-                public void onMediaInfoChanged(String packageName, String title, String artist, Bitmap albumArt, boolean playing) {
-                    handler.post(() -> {
-                        if (!packageName.isEmpty()) {
-                            currentPackageName = packageName;
-                            currentTitle = title;
-                            currentArtist = artist;
-                            currentAlbumArt = albumArt;
-                            isPlaying = playing;
-                            
-                            updateMusicUI();
-                        }
-                    });
-                }
-                
-                @Override
-                public void onNotificationServiceConnected() {
-                }
-            });
-            
-            notificationMonitor.checkPermissionAndStart();
-            startPeriodicRefresh();
-        }, 500);
+        if (!activity.isDestroyed()) startListening();
     }
 }

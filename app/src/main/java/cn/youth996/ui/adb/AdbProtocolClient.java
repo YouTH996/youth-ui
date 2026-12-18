@@ -93,6 +93,28 @@ public class AdbProtocolClient {
         return crypto;
     }
 
+    /** 仅用于本机、已记录且已被重置的特殊权限。每条命令执行前复查授权记录。 */
+    void restoreSpecialPermissions(int token, Runnable finished) {
+        executor.execute(() -> {
+            try (Socket socket = new Socket()) {
+                socket.connect(new java.net.InetSocketAddress("127.0.0.1", 5555), 2500);
+                socket.setSoTimeout(8000);
+                adbConnection = AdbConnection.create(socket, loadOrCreateAdbCrypto());
+                adbConnection.connect();
+                for (AdbSpecialPermission item : AdbSpecialPermission.values()) {
+                    if (!AdbAuthorizationKeeper.mayRestore(context, item, token)) continue;
+                    executeCommandAndReport(item.grantCommand(context), item.title, new StringBuilder());
+                    Log.i(TAG, item.title + " 恢复后状态=" + item.read(context));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "本机 ADB 分项恢复失败", e);
+            } finally {
+                shutdown();
+                finished.run();
+            }
+        });
+    }
+
     public void connectAndGrantPermission(String packageName, AdbCallback callback) {
         executor.execute(() -> {
             try {
@@ -286,7 +308,7 @@ public class AdbProtocolClient {
 
                 // Round 1: 直接重启
                 Log.d(TAG, "【桌面重启】Round 1: 直接重启...");
-                executeCommand("settings put secure enabled_accessibility_services " + serviceId);
+                executeCommand(AdbAuthorizationKeeper.appendServiceCommand("enabled_accessibility_services", serviceId));
                 Thread.sleep(300);
                 executeCommand("settings put secure accessibility_enabled 1");
 
@@ -454,7 +476,7 @@ public class AdbProtocolClient {
                 output.append("【无障碍服务】当前列表: " + existingServices + "\n");
                 
                 // 如果服务已在列表中，不重复添加
-                if (existingServices.contains(packageName)) {
+                if (AdbAuthorizationKeeper.containsComponent(existingServices, accessibilityServiceId)) {
                     output.append("【无障碍服务】服务已在列表中\n");
                 } else {
                     // 添加到现有列表
@@ -478,26 +500,6 @@ public class AdbProtocolClient {
             executeCommandAndReport(
                 "settings put secure accessibility_enabled 1",
                 "无障碍功能启用",
-                output
-            );
-            
-            // 方法2：尝试禁用再启用（强制刷新）
-            output.append("\n【方法2】强制刷新无障碍服务状态...\n");
-            executeCommandAndReport(
-                "settings put secure accessibility_enabled 0",
-                "禁用无障碍功能",
-                output
-            );
-            try {
-                // 关闭状态需保持足够长时间，让系统真正处理一次“关闭”事件并清理旧绑定，
-                // 过快切回会被系统合并成一次无变化，服务会一直卡在 Binding 状态
-                Thread.sleep(2500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            executeCommandAndReport(
-                "settings put secure accessibility_enabled 1",
-                "重新启用无障碍功能",
                 output
             );
             
@@ -563,7 +565,7 @@ public class AdbProtocolClient {
             } else {
                 // 直接设置新的监听器列表
                 executeCommandAndReport(
-                    "settings put secure enabled_notification_listeners '" + listenerService + "'",
+                    AdbAuthorizationKeeper.appendServiceCommand("enabled_notification_listeners", listenerService),
                     "设置监听器列表",
                     output
                 );
@@ -611,23 +613,19 @@ public class AdbProtocolClient {
                 );
             }
 
-            output.append("\n\n=== 权限授予完成 ===");
-            callback.onCommandExecuted(true, output.toString());
-            
-            // 注意：NotificationListenerService 不需要也不能通过 am startservice 启动
-            // 系统会在应用启动时自动绑定 NotificationListenerService
-            // 这里不能 force-stop 自身进程，否则授权回调与界面会直接中断
-            
-            // 验证 enabled_notification_listeners 设置
-            output.append("\n【验证设置】正在验证通知监听器配置...\n");
-            executeCommandAndReport(
-                "settings get secure enabled_notification_listeners",
-                "当前监听器列表",
-                output
-            );
-            
-            callback.onPermissionGranted();
-            Log.i(TAG, "【ADB权限授予】所有权限已授予");
+            // 命令发送完成不代表系统已应用设置，以回读的权限与组件状态为准。
+            boolean local = context.getPackageName().equals(packageName)
+                    && ("127.0.0.1".equals(deviceIp) || "localhost".equals(deviceIp));
+            boolean verified = local && AdbAuthorizationKeeper.hasRequiredSettings(context);
+            for (int i = 0; local && !verified && i < 3; i++) {
+                Thread.sleep(250L);
+                verified = AdbAuthorizationKeeper.hasRequiredSettings(context);
+            }
+            if (local) output.append("\n实际权限状态\n").append(AdbAuthorizationKeeper.describePermissions(context));
+            else output.append("\n目标设备权限未核验");
+            callback.onCommandExecuted(verified, output.toString());
+            if (verified) callback.onPermissionGranted();
+            else Log.w(TAG, "特殊权限或服务设置未全部生效");
 
         } catch (Exception e) {
             Log.e(TAG, "授予权限时发生错误: " + e.getMessage());
@@ -659,6 +657,13 @@ public class AdbProtocolClient {
             Log.d(TAG, "读取流时发生异常（可能正常）: " + e.getMessage());
         }
         return content.toString();
+    }
+
+    static boolean reportsFailure(String result) {
+        String lower = result.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("not allowed") || lower.contains("denied") || lower.contains("not granted")
+                || lower.contains("exception") || lower.contains("error") || lower.contains("failed")
+                || lower.contains("requires") || lower.contains("unknown") || lower.contains("failure");
     }
 
     private void executeCommandAndReport(String command, String permissionName, StringBuilder output) {
@@ -710,27 +715,12 @@ public class AdbProtocolClient {
             } catch (IOException e) {
             }
 
-            if (result.isEmpty() || result.contains("granted") ||
-                result.contains("allowed") || result.contains("Success")) {
-                output.append("✓ ").append(permissionName).append("\n");
-                Log.d(TAG, permissionName + " 授权成功");
-            } else if (result.contains("Operation not allowed") ||
-                       result.contains("Not allowed")) {
-                output.append("⚠ ").append(permissionName)
-                      .append(" (需要系统签名)\n");
-                Log.w(TAG, permissionName + " 需要系统签名");
-            } else if (result.contains("requires")) {
-                output.append("⚠ ").append(permissionName)
-                      .append(" (运行时权限)\n");
-                Log.w(TAG, permissionName + " 需要运行时授权");
-            } else if (result.contains("Exception") || result.contains("Error")) {
-                output.append("⚠ ").append(permissionName)
-                      .append(": ").append(result).append("\n");
-                Log.w(TAG, permissionName + ": " + result);
+            if (reportsFailure(result)) {
+                output.append("⚠ ").append(permissionName).append(": ").append(result).append("\n");
+                Log.w(TAG, permissionName + " 执行异常: " + result);
             } else {
-                output.append("✓ ").append(permissionName)
-                      .append(" [").append(result).append("]\n");
-                Log.d(TAG, permissionName + ": " + result);
+                output.append(permissionName).append(result.isEmpty() ? "：已发送" : "：" + result)
+                        .append("\n");
             }
 
         } catch (Exception e) {
@@ -826,7 +816,7 @@ public class AdbProtocolClient {
 
                 String serviceId = packageName + "/" + packageName + ".core.YouthAccessibilityService";
                 executeCommandAndReport(
-                    "settings put secure enabled_accessibility_services '" + serviceId + "'",
+                    AdbAuthorizationKeeper.appendServiceCommand("enabled_accessibility_services", serviceId),
                     "无障碍服务配置",
                     output
                 );

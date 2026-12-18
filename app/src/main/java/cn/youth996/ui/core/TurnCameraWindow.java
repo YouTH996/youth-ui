@@ -121,8 +121,11 @@ public final class TurnCameraWindow {
     private static final long MIN_SHOW_MS = 3000L;
     /** 直连取流启动后等待第一帧画面的时间，超时视为没有视频信号 */
     private static final long FIRST_FRAME_TIMEOUT_MS = 2500L;
-    /** 等 accore 确认停流的超时：服务无响应时也要收起窗口 */
-    private static final long STOP_TIMEOUT_MS = 1000L;
+    private static final String KEY_INCOMPATIBLE = "direct_incompatible";
+    private boolean stopping;
+    private boolean releasingPreview;
+    private int pendingDirection;
+    private Surface outputSurface;
 
     private static final int DIRECTION_LEFT = 1;
     private static final int DIRECTION_RIGHT = 2;
@@ -149,6 +152,11 @@ public final class TurnCameraWindow {
     private boolean querying;
     /** 档位查询是否仍在进行 */
     private boolean queryingGear;
+    private long nextTurnPoll;
+    private long reverseStartedAt;
+    private final Runnable reverseFallback = () -> requestReverseDisplay(true);
+    private boolean reversePending;
+    private static final long ACTIVE_GEAR_INTERVAL_MS = 200L;
     /**
      * 是否处于倒车档：倒车全景必须由原厂全屏显示，
      * 期间不打开转向小窗，也不能结束 360 进程
@@ -186,8 +194,6 @@ public final class TurnCameraWindow {
     private int frameCheckToken;
     /** 直连窗口的代号，延时收起时用于避免误关新打开的窗口 */
     private int directViewToken;
-    /** 本机直连取流是否已确认不可用（启动失败或无画面）：本次运行内改走虚拟屏镜像 */
-    private static volatile boolean directUnsupported;
     /** 上一轮转向灯状态值，仅用于变化时输出日志 */
     private int lastTurnState = Integer.MIN_VALUE;
     private boolean lastQuerySuccess = true;
@@ -220,8 +226,6 @@ public final class TurnCameraWindow {
 
     /** 保存转向小窗影像开关 */
     public static void setEnabled(Context context, boolean enabled) {
-        // 重新打开开关时允许再次尝试直连取流（上次失败可能只是偶发）
-        directUnsupported = false;
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_ENABLED, enabled)
@@ -243,6 +247,8 @@ public final class TurnCameraWindow {
         if (polling) {
             return;
         }
+        lastTurnState = Integer.MIN_VALUE;
+        nextTurnPoll = 0L;
         polling = true;
         main.removeCallbacks(pollRunnable);
         main.post(pollRunnable);
@@ -254,6 +260,8 @@ public final class TurnCameraWindow {
      */
     public void stop() {
         polling = false;
+        reversePending = false;
+        AvcViewSwitcher.get().cancelPendingShow();
         main.removeCallbacks(pollRunnable);
         clickToken++;
         closeToken++;
@@ -290,15 +298,19 @@ public final class TurnCameraWindow {
             stop();
             return;
         }
-        if (!querying) {
-            querying = true;
-            AcCoreBridge.get().getFeatures(host, TURN_FEATURES, this::onTurnState);
-        }
+        // 档位优先入队，只有小窗接管期间加快档位读取，转向灯保持原频率。
         if (!queryingGear) {
             queryingGear = true;
             AcCoreBridge.get().requestVehicleState(host, this::onVehicleState);
         }
-        main.postDelayed(pollRunnable, POLL_INTERVAL_MS);
+        long now = SystemClock.elapsedRealtime();
+        if (!querying && now >= nextTurnPoll) {
+            nextTurnPoll = now + POLL_INTERVAL_MS;
+            querying = true;
+            AcCoreBridge.get().getFeatures(host, TURN_FEATURES, this::onTurnState);
+        }
+        main.postDelayed(pollRunnable, windowShowing || stopping || releasingPreview || reverseGear
+                ? ACTIVE_GEAR_INTERVAL_MS : POLL_INTERVAL_MS);
     }
 
     private void onTurnState(boolean success, Map<String, Integer> values) {
@@ -358,25 +370,34 @@ public final class TurnCameraWindow {
         Log.i(TAG, "档位切换: carGear=" + state.gear
                 + (reverse ? "（倒车档，交给原厂倒车影像）" : ""));
         if (!reverse) {
+            reversePending = false;
+            AvcViewSwitcher.get().cancelPendingShow();
             return;
         }
         // 取消待执行的视角点击与延时关窗
         clickToken++;
         closeToken++;
+        pendingDirection = 0;
+        reversePending = windowShowing || stopping || releasingPreview;
+        reverseStartedAt = SystemClock.elapsedRealtime();
+        main.removeCallbacks(reverseFallback);
+        // 停流回执丢失时仍保留原厂唤醒兜底，不强制销毁直连纹理。
+        if (reversePending) main.postDelayed(reverseFallback, 1200L);
         if (windowShowing) {
+            if (!directMode) {
+                releasingPreview = true;
+                PipDisplayManager.get().releaseLaterIfSame(AVC_PACKAGE, 0L, this::onPreviewReleased);
+            }
             windowShowing = false;
             appliedButtonId = null;
             if (directMode) {
                 // 直连取流：先停流释放摄像头，再把画面让给原厂倒车影像
                 directMode = false;
-                stopDirectView(null);
+                stopDirectView();
             }
             stopHiddenAvcPreview();
-            // 虚拟屏里的 360 被收掉后，原厂这次 R 档触发往往已经被错过，
-            // 这里只在「仍然处于 R 档」且 360 没显示时才请求它重新拉起
-            ensureAvcOnMainDisplayIfReverse(1200L);
-            Log.i(TAG, "倒车档收起转向小窗，恢复全屏倒车影像");
         }
+        resumeReverseIfReady();
     }
 
     private void showForDirection(int direction) {
@@ -388,8 +409,18 @@ public final class TurnCameraWindow {
             Log.i(TAG, "当前为倒车档，跳过转向小窗");
             return;
         }
+        if (stopping || releasingPreview) {
+            pendingDirection = direction;
+            return;
+        }
         // 用户可能手动关掉了小窗，同步一下真实状态
         if (windowShowing && !isWindowAlive()) {
+            if (directMode) {
+                pendingDirection = direction;
+                closeWindowInternal(true);
+                resumePending();
+                return;
+            }
             windowShowing = false;
             appliedButtonId = null;
         }
@@ -435,7 +466,7 @@ public final class TurnCameraWindow {
         windowX = horizontalPosition(direction, metrics.widthPixels, windowWidth);
         windowY = Math.max(dp(48), metrics.heightPixels - windowHeight - dp(120));
         CameraSurfaceProvider.setSurface(null);
-        if (directUnsupported) {
+        if (host.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_INCOMPATIBLE, false)) {
             Log.i(TAG, "本机直连取流不可用，改用虚拟屏镜像方案");
         } else if (openDirectWindow(direction)) {
             return true;
@@ -466,6 +497,10 @@ public final class TurnCameraWindow {
      */
     private boolean openDirectWindow(final int direction) {
         final Activity activity = host;
+        final int session = ++directViewToken;
+        directMode = true;
+        appliedDirection = direction;
+        lastFrameAt = 0L;
         boolean shown = directView.show(activity, windowX, windowY, windowWidth, windowHeight,
                 new TurnCameraView.Listener() {
                     /** 同一次打开只启动一次取流（纹理回调可能重复触发） */
@@ -473,25 +508,21 @@ public final class TurnCameraWindow {
 
                     @Override
                     public void onSurfaceReady(SurfaceTexture surfaceTexture) {
-                        if (started) {
+                        if (started || session != directViewToken || !directMode) {
                             return;
                         }
                         started = true;
-                        CameraSurfaceProvider.setSurface(new Surface(surfaceTexture));
-                        directMode = true;
-                        appliedDirection = direction;
-                        lastFrameAt = 0L;
-                        // 直连画面右半部分跟随原厂选中的摄像头，先切到对应侧视镜头
-                        switchDirectView(direction);
+                        outputSurface = new Surface(surfaceTexture);
+                        CameraSurfaceProvider.setSurface(outputSurface);
+                        switchDirectView(appliedDirection);
                         AcCoreBridge.get().startCamera(activity,
                                 TurnCameraView.FRAME_WIDTH, TurnCameraView.FRAME_HEIGHT,
                                 (success, message) -> {
+                                    if (session != directViewToken || !directMode) return;
                                     if (success) {
-                                        Log.i(TAG, "直连取流已启动");
                                         verifyFirstFrame();
-                                    } else if (windowShowing && directMode) {
-                                        Log.w(TAG, "直连取流失败，回退虚拟屏方案: " + message);
-                                        directUnsupported = true;
+                                    } else {
+                                        Log.w(TAG, "直连启动失败: " + message);
                                         fallbackToVirtualDisplay();
                                     }
                                 });
@@ -499,31 +530,40 @@ public final class TurnCameraWindow {
 
                     @Override
                     public void onSurfaceLost() {
-                        CameraSurfaceProvider.setSurface(null);
-                        // 正常关窗会先停流再销毁纹理，这里只处理纹理被系统意外销毁的情况
-                        if (directMode) {
-                            Log.w(TAG, "纹理异常销毁，停止取流");
-                            AcCoreBridge.get().stopCamera(activity, null);
+                        if (session == directViewToken && directMode) {
+                            main.post(() -> {
+                                if (session == directViewToken && directMode) closeWindowInternal(true);
+                            });
                         }
                     }
 
                     @Override
                     public void onFrame() {
-                        lastFrameAt = SystemClock.elapsedRealtime();
+                        if (session == directViewToken) lastFrameAt = SystemClock.elapsedRealtime();
                     }
 
                     @Override
                     public void onCloseRequested() {
-                        main.post(() -> closeWindowInternal(false));
+                        main.post(() -> {
+                            if (session == directViewToken) closeWindowInternal(false);
+                        });
                     }
                 });
         if (!shown) {
+            directMode = false;
             Log.w(TAG, "直连小窗创建失败，回退虚拟屏方案");
             return false;
         }
         directView.setCrop(DIRECT_CROP_LEFT, 0f, DIRECT_CROP_RIGHT, 1f, false, false);
-        // 新窗口作废掉上一次关窗遗留的延时收起
-        directViewToken++;
+        // 覆盖纹理未就绪、取流请求排队或启动无响应的情况。
+        main.postDelayed(() -> {
+            if (session == directViewToken && directMode && lastFrameAt == 0L) {
+                Log.w(TAG, "直连启动超时");
+                fallbackToVirtualDisplay();
+            }
+        }, 8000L);
+        main.removeCallbacks(pollRunnable);
+        if (polling) main.post(pollRunnable);
         windowShowing = true;
         appliedButtonId = null;
         windowShownAt = SystemClock.elapsedRealtime();
@@ -550,7 +590,6 @@ public final class TurnCameraWindow {
                 return;
             }
             Log.w(TAG, "直连取流没有画面，判定本机不可用，回退虚拟屏方案");
-            directUnsupported = true;
             fallbackToVirtualDisplay();
         }, FIRST_FRAME_TIMEOUT_MS);
     }
@@ -610,98 +649,89 @@ public final class TurnCameraWindow {
         if (appContext != null) {
             AvcViewSwitcher.get().sendCommand(appContext, AvcViewSwitcher.MSG_EXIT);
         }
-        main.postDelayed(() -> PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE), 1000L);
-        Log.i(TAG, "已停止隐藏的原厂 360 预览");
+        releasingPreview = true;
+        PipDisplayManager.get().releaseLaterIfSame(AVC_PACKAGE, 1000L, this::onPreviewReleased);
     }
 
-    /**
-     * 收起小窗后若仍在倒车档、而原厂 360 没显示出来，就请求原厂重新拉起一次。
-     *
-     * 小窗期间 360 的 Activity 在虚拟屏里，档位切到 R 时原厂这次触发会被错过；
-     * 这里只在「仍是 R 档」时才补一条拉起指令，切出 R 档后不会再弹任何画面。
-     */
-    private void ensureAvcOnMainDisplayIfReverse(long delayMs) {
-        final Context appContext = host != null ? host.getApplicationContext() : null;
-        if (appContext == null) {
-            return;
+    private void onPreviewReleased() {
+        releasingPreview = false;
+        resumeReverseIfReady();
+        resumePending();
+    }
+
+    // 两个异步释放可按任意顺序结束。只在本次倒车接管完成后补发一次。
+    private void resumeReverseIfReady() {
+        requestReverseDisplay(SystemClock.elapsedRealtime() - reverseStartedAt >= 1200L);
+    }
+
+    private void requestReverseDisplay(boolean timeout) {
+        if (!reversePending || releasingPreview || !polling || !reverseGear || host == null) return;
+        if (stopping && !timeout) return;
+        main.removeCallbacks(reverseFallback);
+        if (stopping) Log.w(TAG, "停流尚未确认，保留纹理并请求原厂接管");
+        reversePending = false;
+        boolean foreground = isAvcForeground();
+        Log.i(TAG, "R档检查原厂前台状态，耗时=" + (SystemClock.elapsedRealtime() - reverseStartedAt)
+                + "ms，360已在前台=" + foreground);
+        if (!foreground) {
+            AvcViewSwitcher.get().sendCommand(host.getApplicationContext(), AvcViewSwitcher.MSG_SHOW);
         }
-        io.execute(() -> {
-            SystemClock.sleep(delayMs);
-            if (!polling || !reverseGear) {
-                Log.i(TAG, "已不是倒车档，跳过拉起倒车全景");
-                return;
-            }
-            if (isAvcForeground()) {
-                return;
-            }
-            AvcViewSwitcher.get().sendCommand(appContext, AvcViewSwitcher.MSG_SHOW);
-            Log.i(TAG, "仍在倒车档，请求原厂拉起倒车全景");
-        });
     }
 
     /** 直连不可用：回退到把原厂 360 拉进虚拟屏再裁切的旧方案 */
     private void fallbackToVirtualDisplay() {
-        directMode = false;
+        markIncompatible(host);
+        pendingDirection = appliedDirection;
         windowShowing = false;
-        // 先让 accore 停流并释放摄像头，再销毁纹理、拉起虚拟屏方案：
-        // 摄像头还在写帧时销毁纹理，或两个客户端同时抢摄像头，
-        // 都会让部分车机的原厂摄像头服务卡在「未检测到视频信号」
-        stopDirectView(() -> {
-            if (directMode || windowShowing || host == null) {
-                return;
-            }
-            if (hiddenAvcPreview) {
-                hiddenAvcPreview = false;
-                PipDisplayManager.get().releaseKeepTask(AVC_PACKAGE);
-            }
-            if (openVirtualDisplayWindow(appliedDirection)) {
-                windowShowing = true;
-                appliedButtonId = null;
-                windowShownAt = SystemClock.elapsedRealtime();
-            }
-        });
+        directMode = false;
+        stopDirectView();
+        stopHiddenAvcPreview();
+        resumePending();
     }
 
-    /**
-     * 关闭直连画面
-     *
-     * 必须先让 accore 停流、释放摄像头，再销毁 TextureView：直接移除纹理会让
-     * SurfaceTexture 立刻销毁，而摄像头还在往这个已销毁的 Surface 写帧，
-     * 部分车机的 bmmcameraserver 会卡在「未检测到视频信号」，
-     * 连原厂 360 都取不到画面，只能重启车机才能恢复。
-     */
-    private void stopDirectView(final Runnable afterHidden) {
-        final int token = ++directViewToken;
-        // 作废还没执行的首帧检测，避免误判新窗口没有画面
-        frameCheckToken++;
-        CameraSurfaceProvider.setSurface(null);
-        final Activity activity = host;
-        final Runnable finish = new Runnable() {
-            private boolean done;
+    private void markIncompatible(Context context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_INCOMPATIBLE, true).apply();
+    }
 
-            @Override
-            public void run() {
-                if (done) {
-                    return;
-                }
-                done = true;
-                if (token != directViewToken) {
-                    // 期间已经打开了新的直连窗口，不能把它一起收掉
-                    return;
-                }
-                directView.hide();
-                if (afterHidden != null) {
-                    afterHidden.run();
-                }
-            }
-        };
-        if (activity == null) {
-            main.post(finish);
+    private void resumePending() {
+        if (stopping || releasingPreview || pendingDirection == 0) return;
+        int direction = pendingDirection;
+        pendingDirection = 0;
+        if (host != null && !reverseGear) showForDirection(direction);
+    }
+
+    private void stopDirectView() {
+        ++directViewToken;
+        ++frameCheckToken;
+        ++switchToken;
+        CameraSurfaceProvider.setSurface(null);
+        if (outputSurface == null) {
+            directView.hide();
             return;
         }
-        // 兜底：accore 无响应时也要把窗口收起来
-        main.postDelayed(finish, STOP_TIMEOUT_MS);
-        AcCoreBridge.get().stopCamera(activity, (success, message) -> main.post(finish));
+        stopping = true;
+        // 收起画面但保留纹理，直到服务明确确认停流。
+        directView.moveTo(-4000, -4000);
+        requestStop(host.getApplicationContext(), 0);
+    }
+
+    private void requestStop(Context context, int attempt) {
+        AcCoreBridge.get().stopCamera(context, (success, message) -> {
+            if (!success) {
+                Log.e(TAG, "停流未确认，暂停重新取流: " + message);
+                markIncompatible(context);
+                main.postDelayed(() -> requestStop(context, attempt + 1),
+                        attempt < 2 ? 1000L : 15000L);
+                return;
+            }
+            outputSurface.release();
+            outputSurface = null;
+            directView.hide();
+            stopping = false;
+            resumeReverseIfReady();
+            resumePending();
+        });
     }
 
     private boolean openVirtualDisplayWindow(int direction) {
@@ -728,6 +758,8 @@ public final class TurnCameraWindow {
             Log.w(TAG, "转向小窗打开失败");
             return false;
         }
+        main.removeCallbacks(pollRunnable);
+        if (polling) main.post(pollRunnable);
         windowShowing = true;
         appliedButtonId = null;
         windowShownAt = SystemClock.elapsedRealtime();
@@ -772,6 +804,7 @@ public final class TurnCameraWindow {
 
     private void scheduleClose() {
         if (!windowShowing) {
+            pendingDirection = 0;
             return;
         }
         final int token = ++closeToken;
@@ -793,6 +826,7 @@ public final class TurnCameraWindow {
         clickToken++;
         appliedButtonId = null;
         if (!windowShowing) {
+            pendingDirection = 0;
             return;
         }
         if (!immediate) {
@@ -815,7 +849,7 @@ public final class TurnCameraWindow {
         if (directMode) {
             // 直连方案：先让 accore 停流并释放摄像头，再销毁纹理窗口
             directMode = false;
-            stopDirectView(null);
+            stopDirectView();
             stopHiddenAvcPreview();
             Log.i(TAG, "转向小窗（直连）已关闭");
             return;
@@ -843,7 +877,7 @@ public final class TurnCameraWindow {
             return;
         }
         main.postDelayed(() -> {
-            if (activity.isFinishing() || activity.isDestroyed()) {
+            if (reverseGear || !polling || activity != host || activity.isFinishing() || activity.isDestroyed()) {
                 return;
             }
             try {

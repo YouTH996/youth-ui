@@ -93,10 +93,9 @@ public class YouthApp extends Application {
         ensureHomeAliasEnabled(this);
         ThemeManager.applyNightMode(this);
         registerActivityLifecycleCallbacks(lifecycleCallbacks);
-        // 注册授权设置变化监听（系统清掉通知监听/无障碍时自动恢复）
+        // 强停后手动启动也可能缺少服务列表条目，按授权记录恢复。
         AdbAuthorizationKeeper.startWatch(this);
-        // 进程启动时若记住过 ADB 授权，在后台检查并恢复（不阻塞启动）
-        AdbAuthorizationKeeper.restoreAfterBoot(this);
+        AdbAuthorizationKeeper.restoreSavedServices(this);
         // 自动化任务：进程启动后开始轮询触发条件
         AutomationEngine.get(this).start();
     }

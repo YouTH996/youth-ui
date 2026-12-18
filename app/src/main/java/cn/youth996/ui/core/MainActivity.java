@@ -1875,6 +1875,7 @@ public class MainActivity extends AppCompatActivity {
         TextView textIslandLyric = findViewById(R.id.text_island_lyric);
 
         Log.d("MainActivity", "Creating MusicPlayerManager...");
+        if (musicPlayerManager != null) musicPlayerManager.dispose();
         musicPlayerManager = new MusicPlayerManager(this);
         musicPlayerManager.bindViews(imgAlbumCoverCenter, imgMusicSource, textMusicSource,
                                      textSongTitle, textSongArtist, btnPlayPauseCenter);
@@ -1924,15 +1925,15 @@ public class MainActivity extends AppCompatActivity {
         setupLyricsListener();
     }
     
+    private final MediaNotificationListenerService.OnLyricsUpdateListener musicLyricsListener =
+            (lyrics, index) -> runOnUiThread(() -> {
+                if (!isDestroyed() && musicPlayerManager != null) musicPlayerManager.updateLyrics(lyrics, index);
+            });
+
     private void setupLyricsListener() {
-        MediaNotificationListenerService.setLyricsListener(new MediaNotificationListenerService.OnLyricsUpdateListener() {
-            @Override
-            public void onLyricsUpdate(List<String> lyrics, int index) {
-                runOnUiThread(() -> musicPlayerManager.updateLyrics(lyrics, index));
-            }
-        });
+        MediaNotificationListenerService.setLyricsListener(musicLyricsListener);
     }
-    
+
     private void setupMusicControls() {
         ImageView btnPreviousCenter = findViewById(R.id.btn_previous_center);
         ImageView btnPlayPauseCenter = findViewById(R.id.btn_play_pause_center);
@@ -2147,21 +2148,10 @@ public class MainActivity extends AppCompatActivity {
      * 检查通知监听器是否已启用
      */
     private boolean isNotificationListenerEnabled() {
-        try {
-            String flat = Settings.Secure.getString(
-                getContentResolver(),
-                "enabled_notification_listeners"
-            );
-            
-            if (flat != null && flat.contains(getPackageName())) {
-                return true;
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "检查通知监听器状态失败: " + e.getMessage());
-        }
-        return false;
+        return MediaNotificationListenerService.getInstance() != null
+                || cn.youth996.ui.adb.AdbAuthorizationKeeper.isNotificationListenerEnabled(this);
     }
-    
+
     /**
      * 请求通知监听器权限
      */
@@ -4638,6 +4628,8 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        MediaNotificationListenerService.clearLyricsListener(musicLyricsListener);
+        if (musicPlayerManager != null) musicPlayerManager.dispose();
         super.onDestroy();
         if (wallpaperReceiver != null) {
             unregisterReceiver(wallpaperReceiver);

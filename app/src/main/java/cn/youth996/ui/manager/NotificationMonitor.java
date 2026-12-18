@@ -2,7 +2,7 @@ package cn.youth996.ui.manager;
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
+import cn.youth996.ui.adb.AdbAuthorizationKeeper;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -11,11 +11,9 @@ import android.media.session.MediaController;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
-import java.util.concurrent.ExecutorService;
 
 import cn.youth996.ui.service.MediaNotificationListenerService;
 
@@ -24,7 +22,7 @@ public class NotificationMonitor {
     
     private Activity activity;
     private Handler handler;
-    private ExecutorService executor;
+    private BroadcastReceiver receiver;
     
     private String currentPackage = "";
     private String currentTitle = "";
@@ -49,149 +47,38 @@ public class NotificationMonitor {
         this.listener = l;
     }
     
-    /**
-     * 检查NotificationListenerService权限是否已授权
-     * 由于比亚迪系统限制，我们通过服务实例来判断权限是否已授予
-     * @return true如果已授权，false如果未授权
-     */
+    // 授权和系统绑定是两个状态，开机时两者可能相差几秒。
     public boolean checkNotificationListenerPermission() {
-        try {
-            ComponentName componentName = new ComponentName(activity, MediaNotificationListenerService.class);
-            String serviceString = componentName.flattenToString();
-            
-            android.util.Log.i(TAG, "═══════════════════════════════════════════════════════════");
-            android.util.Log.i(TAG, "【通知权限检查】服务名称: " + serviceString);
-            
-            if (MediaNotificationListenerService.getInstance() != null) {
-                android.util.Log.i(TAG, "【通知权限检查】✓ MediaNotificationListenerService 正在运行，权限已授予");
-                android.util.Log.i(TAG, "═══════════════════════════════════════════════════════════");
-                return true;
-            }
-            
-            android.util.Log.w(TAG, "【通知权限检查】✗ MediaNotificationListenerService 未运行");
-            android.util.Log.w(TAG, "【通知权限检查】提示: 请在设置 > 应用 > 轻语桌面中手动开启通知访问权限");
-            android.util.Log.i(TAG, "═══════════════════════════════════════════════════════════");
-            return false;
-            
-        } catch (Exception e) {
-            android.util.Log.e(TAG, "【通知权限检查】检查失败: " + e.getMessage());
-            return false;
-        }
+        return AdbAuthorizationKeeper.isNotificationServiceRunning()
+                || AdbAuthorizationKeeper.isNotificationListenerEnabled(activity);
     }
 
-    
-    /**
-     * 检查并请求NotificationListenerService权限
-     * @return true如果已有权限，false如果需要请求权限
-     */
     public boolean checkAndRequestNotificationPermission() {
-        boolean hasPermission = checkNotificationListenerPermission();
-        
-        Log.d(TAG, "═══════════════════════════════════════════════════════════");
-        Log.d(TAG, "【通知权限检查】权限状态: " + (hasPermission ? "✓ 已授权" : "✗ 未授权"));
-        
-        if (!hasPermission) {
-            Log.d(TAG, "【通知权限检查】需要用户授权才能监听音乐播放");
-        } else {
-            Log.d(TAG, "【通知权限检查】✓ 通知监听器权限已授予");
-        }
-        
-        Log.d(TAG, "═══════════════════════════════════════════════════════════");
-        return hasPermission;
+        return checkNotificationListenerPermission();
     }
-    
-    /**
-     * 重新启动监听（ADB设置权限后调用）
-     * 重新检查权限并启动监听
-     */
+
     public void restartMonitoring() {
-        Log.i(TAG, "═══════════════════════════════════════════════════════════");
-        Log.i(TAG, "【重启监听】正在重新检查权限并启动监听...");
-        
         stopMonitoring();
-        
-        android.os.Handler mainHandler = new android.os.Handler(activity.getMainLooper());
-        mainHandler.postDelayed(() -> {
-            boolean hasPermission = checkNotificationListenerPermission();
-            
-            if (hasPermission) {
-                Log.i(TAG, "【重启监听】✓ 权限已授予，正在启动监听...");
-                startMonitoring();
-            } else {
-                Log.w(TAG, "【重启监听】✗ 权限仍未授予，请通过 ADB 授权");
-            }
-            
-            Log.i(TAG, "═══════════════════════════════════════════════════════════");
-        }, 500);
+        startMonitoring();
     }
-    
-    /**
-     * 检查权限并立即启动监听（不弹出设置）
-     * 用于 ADB 设置权限后的检查
-     */
+
     public boolean checkPermissionAndStart() {
-        boolean hasPermission = checkNotificationListenerPermission();
-        
-        Log.d(TAG, "【权限检查】当前权限状态: " + (hasPermission ? "✓ 已授权" : "✗ 未授权"));
-        
-        if (hasPermission) {
-            if (!isListeningForNotifications) {
-                Log.d(TAG, "【权限检查】权限已授予，正在启动监听...");
-                registerBroadcastReceiver();
-                
-                android.os.Handler mainHandler = new android.os.Handler(activity.getMainLooper());
-                mainHandler.postDelayed(() -> {
-                    if (MediaNotificationListenerService.getInstance() != null) {
-                        Log.d(TAG, "【权限检查】✓ MediaNotificationListenerService 已连接");
-                        if (listener != null) {
-                            listener.onNotificationServiceConnected();
-                        }
-                    } else {
-                        Log.d(TAG, "【权限检查】MediaNotificationListenerService 尚未就绪，等待中...");
-                    }
-                }, 3000);
-            }
-            return true;
-        } else {
-            Log.w(TAG, "【权限检查】✗ 权限未授予，无法监听");
-            return false;
-        }
+        if (activity.isDestroyed() || !checkNotificationListenerPermission()) return false;
+        if (!isListeningForNotifications) registerBroadcastReceiver();
+        refreshFromNotificationService();
+        return isListeningForNotifications;
     }
-    
+
+    private final MediaNotificationListenerService.OnMediaInfoListener mediaEvents =
+            (pkg, title, artist, art, playing) -> refreshFromNotificationService();
+
     public void startMonitoring() {
-        try {
-            Log.d(TAG, "=== START MONITORING ===");
-            
-            if (!checkAndRequestNotificationPermission()) {
-                Log.d(TAG, "NotificationListenerService permission not granted, requesting permission...");
-                return;
-            }
-            
-            Log.d(TAG, "NotificationListenerService permission granted, starting monitoring...");
-            registerBroadcastReceiver();
-            
-            Toast.makeText(activity, "正在监听音乐播放...", Toast.LENGTH_SHORT).show();
-            Log.d(TAG, "Broadcast receiver registered");
-            
-            handler.postDelayed(() -> {
-                if (MediaNotificationListenerService.getInstance() != null) {
-                    Log.d(TAG, "NotificationListenerService is now available!");
-                    if (listener != null) {
-                        listener.onNotificationServiceConnected();
-                    }
-                } else {
-                    Log.d(TAG, "NotificationListenerService not yet available, waiting...");
-                }
-            }, 3000);
-            
-        } catch (Exception e) {
-            Log.e(TAG, "Error starting monitor: " + e.getMessage(), e);
-            Toast.makeText(activity, "监听启动失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+        MediaNotificationListenerService.setListener(mediaEvents);
+        checkPermissionAndStart();
     }
-    
+
     private void registerBroadcastReceiver() {
-        BroadcastReceiver receiver = new BroadcastReceiver() {
+        receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent == null) return;
@@ -274,6 +161,11 @@ public class NotificationMonitor {
     public void refreshFromNotificationService() {
         MediaNotificationListenerService service = MediaNotificationListenerService.getInstance();
         if (service != null) {
+            if (!isListeningForNotifications && !activity.isDestroyed()) registerBroadcastReceiver();
+            if (service != connected) {
+                connected = service;
+                if (listener != null) listener.onNotificationServiceConnected();
+            }
             String pkg = service.getCurrentPackage();
             String title = service.getCurrentTitle();
             String artist = service.getCurrentArtist();
@@ -281,6 +173,9 @@ public class NotificationMonitor {
             boolean playing = service.isPlaying();
             
             if (pkg != null && !pkg.isEmpty()) {
+                if (pkg.equals(currentPackage) && java.util.Objects.equals(title, currentTitle)
+                        && java.util.Objects.equals(artist, currentArtist)
+                        && art == currentAlbumArt && playing == isPlaying) return;
                 currentPackage = pkg;
                 currentTitle = title != null ? title : "";
                 currentArtist = artist != null ? artist : "";
@@ -288,7 +183,14 @@ public class NotificationMonitor {
                 isPlaying = playing;
                 
                 updateUI();
+                return;
             }
+        } else {
+            connected = null;
+        }
+        if (isPlaying) {
+            isPlaying = false;
+            updateUI();
         }
     }
 
@@ -309,13 +211,16 @@ public class NotificationMonitor {
         return isListeningForNotifications;
     }
     
+    private MediaNotificationListenerService connected;
+
     public void stopMonitoring() {
-        try {
-            if (executor != null) {
-                executor.shutdownNow();
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error stopping monitor: " + e.getMessage());
+        MediaNotificationListenerService.clearListener(mediaEvents);
+        handler.removeCallbacksAndMessages(null);
+        connected = null;
+        if (isListeningForNotifications) {
+            activity.unregisterReceiver(receiver);
+            isListeningForNotifications = false;
         }
+        receiver = null;
     }
 }

@@ -20,7 +20,7 @@ import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
 
 public class YouthAccessibilityService extends AccessibilityService {
     private static final String TAG = "YouthAccessibilityService";
-    private static YouthAccessibilityService instance;
+    private static volatile YouthAccessibilityService instance;
 
     /** 方向盘方控（空调 / 360影像） */
     private SteeringKeyAssistant steeringKeyAssistant;
@@ -154,7 +154,6 @@ public class YouthAccessibilityService extends AccessibilityService {
     @Override
     public void onCreate() {
         super.onCreate();
-        instance = this;
         steeringKeyAssistant = new SteeringKeyAssistant(this);
         keyActionManager = new KeyActionManager(this);
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
@@ -162,10 +161,23 @@ public class YouthAccessibilityService extends AccessibilityService {
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
     }
 
+    private void disconnectService() {
+        if (instance != this) return;
+        instance = null;
+        appChangeListener = null;
+        cn.youth996.ui.adb.AdbAuthorizationKeeper.onAccessibilityChanged(this);
+    }
+
+    @Override
+    public boolean onUnbind(android.content.Intent intent) {
+        disconnectService();
+        return super.onUnbind(intent);
+    }
+
     @Override
     public void onDestroy() {
         Log.w(TAG, "【无障碍服务】服务即将销毁");
-        instance = null;
+        disconnectService();
         super.onDestroy();
         Log.w(TAG, "【无障碍服务】服务已销毁，实例已清空");
     }
@@ -173,6 +185,8 @@ public class YouthAccessibilityService extends AccessibilityService {
     @Override
     public void onServiceConnected() {
         super.onServiceConnected();
+        instance = this;
+        cn.youth996.ui.adb.AdbAuthorizationKeeper.onAccessibilityChanged(this);
         Log.i(TAG, "【无障碍服务】服务连接成功");
 
         // 全局状态栏 / 任务栏需要无障碍窗口类型才盖得住原车栏，

@@ -3,9 +3,7 @@ package cn.youth996.ui.settings;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.Manifest;
 import android.app.AlertDialog;
-import android.app.AppOpsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -14,7 +12,6 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Process;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
@@ -48,6 +45,7 @@ import cn.youth996.ui.core.TurnCameraWindow;
 import cn.youth996.ui.core.YouthAccessibilityService;
 import cn.youth996.ui.receiver.BootReceiver;
 import cn.youth996.ui.service.MediaNotificationListenerService;
+import cn.youth996.ui.adb.AdbAuthorizationKeeper;
 
 public class SettingsSystemFragment extends Fragment {
 
@@ -271,8 +269,19 @@ public class SettingsSystemFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        AdbAuthorizationKeeper.setStatusListener(statusListener);
         // 首次展示以及从系统设置页返回后，刷新两个权限开关的真实状态
         refreshPermissionSwitches();
+    }
+
+    private final Runnable statusListener = () -> {
+        if (isResumed() && getView() != null) refreshPermissionSwitches();
+    };
+
+    @Override
+    public void onPause() {
+        AdbAuthorizationKeeper.removeStatusListener(statusListener);
+        super.onPause();
     }
 
     /**
@@ -281,19 +290,15 @@ public class SettingsSystemFragment extends Fragment {
     private void refreshPermissionSwitches() {
         if (getContext() == null) return;
 
-        boolean adbAuthorized = isAdbAuthorized();
-        if (adbAuthorized) {
-            // 只要检测到授权完整生效，就记住状态，供重启后自动恢复
-            cn.youth996.ui.adb.AdbAuthorizationKeeper.setEnabled(requireContext(), true);
-        }
+        boolean remembered = AdbAuthorizationKeeper.isEnabled(requireContext());
         bindingPermissionSwitches = true;
         if (switchAdbAuthorized != null) {
-            switchAdbAuthorized.setChecked(adbAuthorized);
+            switchAdbAuthorized.setChecked(remembered || isAdbAuthorized());
         }
         if (textAdbStatus != null) {
-            textAdbStatus.setText(adbAuthorized
-                    ? "已授权：通知监听、无障碍等特殊权限已生效"
-                    : "未授权，开启开关自动授权");
+            String status = AdbAuthorizationKeeper.describePermissions(requireContext());
+            if (remembered && !isAdbAuthorized()) status += "\n已记录授权，点击此处重试恢复缺失项";
+            textAdbStatus.setText(status);
         }
 
         boolean defaultLauncher = isDefaultLauncher();
@@ -310,8 +315,8 @@ public class SettingsSystemFragment extends Fragment {
         // 真机通常由 ADB 授权一并开启，这里仅展示状态并提供入口
         boolean notificationEnabled = isNotificationListenerEnabled();
         if (textNotificationStatus != null) {
-            textNotificationStatus.setText(notificationEnabled
-                    ? "已开启"
+            textNotificationStatus.setText(AdbAuthorizationKeeper.isNotificationServiceRunning()
+                    ? "已连接" : notificationEnabled ? "已授权，服务尚未连接"
                     : "未开启，点击去授权（真机可通过ADB授权开启）");
         }
         bindingPermissionSwitches = false;
@@ -319,17 +324,8 @@ public class SettingsSystemFragment extends Fragment {
 
     /** 检查通知监听器是否已启用 */
     private boolean isNotificationListenerEnabled() {
-        if (getContext() == null) {
-            return false;
-        }
-        try {
-            String flat = android.provider.Settings.Secure.getString(
-                    requireContext().getContentResolver(),
-                    "enabled_notification_listeners");
-            return flat != null && flat.contains(requireContext().getPackageName());
-        } catch (Exception e) {
-            return false;
-        }
+        return getContext() != null && (AdbAuthorizationKeeper.isNotificationListenerEnabled(requireContext())
+                || AdbAuthorizationKeeper.isNotificationServiceRunning());
     }
 
     /** 打开系统通知监听权限设置页 */
@@ -351,45 +347,7 @@ public class SettingsSystemFragment extends Fragment {
      * ADB 授权是否完整生效（写设置、悬浮窗、用量统计、通知监听、无障碍）
      */
     private boolean isAdbAuthorized() {
-        if (getContext() == null) return false;
-        Context context = requireContext();
-        try {
-            if (!Settings.System.canWrite(context)) {
-                return false;
-            }
-            if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                return false;
-            }
-
-            AppOpsManager appOps = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
-            if (appOps != null) {
-                int uid = Process.myUid();
-                String pkg = context.getPackageName();
-                if (appOps.checkOpNoThrow(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, uid, pkg)
-                        != AppOpsManager.MODE_ALLOWED) {
-                    return false;
-                }
-                if (appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, pkg)
-                        != AppOpsManager.MODE_ALLOWED) {
-                    return false;
-                }
-            }
-
-            String listeners = Settings.Secure.getString(context.getContentResolver(),
-                    "enabled_notification_listeners");
-            if (listeners == null || !listeners.contains(context.getPackageName())) {
-                return false;
-            }
-
-            String accessibility = Settings.Secure.getString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            return accessibility != null
-                    && accessibility.contains(context.getPackageName() + "/")
-                    && accessibility.contains("YouthAccessibilityService");
-        } catch (Exception e) {
-            return false;
-        }
+        return getContext() != null && AdbAuthorizationKeeper.hasRequiredSettings(requireContext());
     }
 
     /**
@@ -461,8 +419,6 @@ public class SettingsSystemFragment extends Fragment {
                     @Override
                     public void onCommandExecuted(boolean success, String output) {
                         if (getActivity() == null) return;
-                        saveAdbNotificationAuthorized(requireContext(), false);
-                        saveAdbAccessibilityAuthorized(requireContext(), false);
                         cn.youth996.ui.adb.AdbAuthorizationKeeper
                                 .setEnabled(requireContext(), false);
                         requireActivity().runOnUiThread(() ->
@@ -658,6 +614,14 @@ public class SettingsSystemFragment extends Fragment {
             layoutNotificationPermission.setOnClickListener(v -> openNotificationListenerSettings());
         }
 
+        if (textAdbStatus != null) {
+            textAdbStatus.setOnClickListener(v -> {
+                if (isAdded() && AdbAuthorizationKeeper.isEnabled(requireContext()) && !isAdbAuthorized()) {
+                    AdbAuthorizationKeeper.restoreSavedServices(requireContext());
+                    Toast.makeText(requireContext(), "正在检查已记录的权限", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
         if (switchAdbAuthorized != null) {
             switchAdbAuthorized.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 if (bindingPermissionSwitches || getContext() == null) return;
@@ -1017,8 +981,10 @@ public class SettingsSystemFragment extends Fragment {
         if (getContext() == null) return;
 
         String packageName = requireContext().getPackageName();
+        Context app = requireContext().getApplicationContext();
         Log.i("SettingsSystemFragment", "开始静默ADB授权");
         AdbProtocolClient adbClient = new AdbProtocolClient(requireContext(), "127.0.0.1", 5555);
+        switchAdbAuthorized.setEnabled(false);
         adbClient.connectAndGrantPermission(packageName, new AdbProtocolClient.AdbCallback() {
             @Override
             public void onConnectionSuccess() {
@@ -1028,36 +994,28 @@ public class SettingsSystemFragment extends Fragment {
             @Override
             public void onConnectionFailed(String error) {
                 Log.e("SettingsSystemFragment", "ADB授权连接失败: " + error);
-                if (getActivity() == null) return;
-                requireActivity().runOnUiThread(() -> refreshPermissionSwitches());
+                finishGrant(false);
             }
 
             @Override
             public void onCommandExecuted(boolean success, String output) {
-                Log.i("SettingsSystemFragment", "ADB授权结果 success=" + success + "\n" + output);
-                if (getActivity() == null) return;
-                if (!success) {
-                    requireActivity().runOnUiThread(() -> refreshPermissionSwitches());
-                }
+                if (!success) finishGrant(false);
             }
 
             @Override
             public void onPermissionGranted() {
-                Log.i("SettingsSystemFragment", "ADB授权完成");
-                if (getActivity() == null) return;
-                requireActivity().runOnUiThread(() -> {
-                    // 保存ADB授权标记，用于重启后自动恢复 ADB / 通知监听 / 无障碍
-                    saveAdbNotificationAuthorized(requireContext(), true);
-                    saveAdbAccessibilityAuthorized(requireContext(), true);
-                    cn.youth996.ui.adb.AdbAuthorizationKeeper
-                            .setEnabled(requireContext(), true);
+                AdbAuthorizationKeeper.setEnabled(app, true);
+                finishGrant(true);
+            }
 
+            private void finishGrant(boolean verified) {
+                adbClient.shutdown();
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (!isAdded() || getView() == null) return;
+                    switchAdbAuthorized.setEnabled(true);
                     refreshPermissionSwitches();
-
-                    android.os.Handler mainHandler = new android.os.Handler(requireContext().getMainLooper());
-                    mainHandler.postDelayed(() -> {
-                        restartMusicListening();
-                    }, 2000);
+                    if (verified) restartMusicListening();
+                    else Toast.makeText(app, "授权未完成，请检查本机 ADB 和各项权限状态", Toast.LENGTH_LONG).show();
                 });
             }
         });
@@ -1930,35 +1888,5 @@ public class SettingsSystemFragment extends Fragment {
                             @Override
                             public void onPermissionGranted() {}
                         });
-    }
-    
-    /**
-     * 保存ADB通知监听器授权标记
-     * 用于应用重启后恢复通知监听器权限
-     */
-    private void saveAdbNotificationAuthorized(Context context, boolean authorized) {
-        if (context == null) return;
-        try {
-            SharedPreferences prefs = context.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE);
-            prefs.edit().putBoolean("adb_notification_authorized", authorized).apply();
-            android.util.Log.i("SettingsSystemFragment", "已保存ADB授权标记: " + authorized);
-        } catch (Exception e) {
-            android.util.Log.e("SettingsSystemFragment", "保存ADB授权标记失败: " + e.getMessage());
-        }
-    }
-    
-    /**
-     * 保存ADB无障碍服务授权标记
-     * 用于应用重启后恢复无障碍服务权限
-     */
-    private void saveAdbAccessibilityAuthorized(Context context, boolean authorized) {
-        if (context == null) return;
-        try {
-            SharedPreferences prefs = context.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE);
-            prefs.edit().putBoolean("adb_accessibility_authorized", authorized).apply();
-            android.util.Log.i("SettingsSystemFragment", "已保存无障碍服务ADB授权标记: " + authorized);
-        } catch (Exception e) {
-            android.util.Log.e("SettingsSystemFragment", "保存无障碍服务授权标记失败: " + e.getMessage());
-        }
     }
 }

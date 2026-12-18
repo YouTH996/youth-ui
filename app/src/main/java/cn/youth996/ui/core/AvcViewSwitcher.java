@@ -72,6 +72,10 @@ public final class AvcViewSwitcher {
         switchTo(context, what);
     }
 
+    void cancelPendingShow() {
+        if (pendingWhat == MSG_SHOW) pendingWhat = -1;
+    }
+
     private void switchTo(Context context, int what) {
         pendingWhat = what;
         if (messenger != null) {
@@ -101,6 +105,7 @@ public final class AvcViewSwitcher {
         try {
             Message message = Message.obtain(null, what);
             messenger.send(message);
+            pendingWhat = -1;
             Log.i(TAG, "切换视角 what=" + what);
         } catch (Exception e) {
             Log.w(TAG, "切换视角失败: " + e.getMessage());

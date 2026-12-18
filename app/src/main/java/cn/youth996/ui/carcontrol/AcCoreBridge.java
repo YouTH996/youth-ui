@@ -363,7 +363,7 @@ public final class AcCoreBridge {
             String response = null;
             try {
                 ensureStartedSync(appContext);
-                response = requestWithRetry("CAMERA_START " + width + " " + height);
+                response = request("CAMERA_START " + width + " " + height);
             } catch (Exception e) {
                 Log.e(TAG, "启动摄像头失败: " + e.getMessage());
             }
@@ -379,7 +379,7 @@ public final class AcCoreBridge {
         io.execute(() -> {
             String response = null;
             try {
-                response = requestWithRetry("CAMERA_STOP");
+                response = request("CAMERA_STOP");
             } catch (Exception e) {
                 Log.e(TAG, "停止摄像头失败: " + e.getMessage());
             }

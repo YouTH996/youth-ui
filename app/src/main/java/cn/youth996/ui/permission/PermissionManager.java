@@ -1,8 +1,8 @@
 package cn.youth996.ui.permission;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.content.Context;
+import cn.youth996.ui.adb.AdbAuthorizationKeeper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -10,9 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
-import android.view.accessibility.AccessibilityManager;
 
-import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import cn.youth996.ui.core.MainActivity;
@@ -38,26 +36,13 @@ public class PermissionManager {
 
     public static class AccessibilityHelper {
         public static boolean isServiceRunning(Context context, Class<?> serviceClass) {
-            AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
-            if (am == null) return false;
-
-            List<AccessibilityServiceInfo> enabledServices = am.getEnabledAccessibilityServiceList(
-                AccessibilityServiceInfo.FEEDBACK_GENERIC
-            );
-
-            String serviceName = serviceClass.getName();
-
-            for (AccessibilityServiceInfo service : enabledServices) {
-                if (service.getId() != null && service.getId().contains(serviceName)) {
-                    return true;
-                }
-            }
-            return false;
+            return serviceClass == YouthAccessibilityService.class && YouthAccessibilityService.getInstance() != null;
         }
 
         public static boolean isServiceEnabled(Context context, Class<?> serviceClass) {
-            AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
-            return am != null && am.isEnabled();
+            return isServiceRunning(context, serviceClass) ||
+                    (AdbAuthorizationKeeper.isAccessibilityEnabled(context)
+                            && AdbAuthorizationKeeper.isAccessibilityFlagOn(context));
         }
 
         public static boolean isAccessibilityEnabled(Context context, String serviceId) {
@@ -69,7 +54,7 @@ public class PermissionManager {
 
                 if (enabledServices == null) return false;
 
-                return enabledServices.contains(serviceId);
+                return AdbAuthorizationKeeper.containsComponent(enabledServices, serviceId);
             } catch (Exception e) {
                 Log.e(TAG, "检查无障碍服务状态失败: " + e.getMessage());
                 return false;
@@ -80,17 +65,7 @@ public class PermissionManager {
             try {
                 String serviceId = packageName + "/" + serviceClass.getName();
 
-                Settings.Secure.putString(
-                    context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                    serviceId
-                );
-
-                Settings.Secure.putInt(
-                    context.getContentResolver(),
-                    Settings.Secure.ACCESSIBILITY_ENABLED,
-                    1
-                );
+                AdbAuthorizationKeeper.ensureAccessibility(context);
 
                 Log.d(TAG, "无障碍服务已启用: " + serviceId);
             } catch (Exception e) {
@@ -100,18 +75,7 @@ public class PermissionManager {
 
         public static void disableAccessibilityService(Context context, String packageName) {
             try {
-                Settings.Secure.putInt(
-                    context.getContentResolver(),
-                    Settings.Secure.ACCESSIBILITY_ENABLED,
-                    0
-                );
-
-                Settings.Secure.putString(
-                    context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                    ""
-                );
-
+                AdbAuthorizationKeeper.disableOwnAccessibility(context);
                 Log.d(TAG, "无障碍服务已禁用");
             } catch (Exception e) {
                 Log.e(TAG, "禁用无障碍服务失败: " + e.getMessage());
@@ -284,113 +248,20 @@ public class PermissionManager {
     }
 
     public void initializeAccessibilityService(PermissionCallback callback) {
-        new Thread(() -> {
-            try {
-                String packageName = context.getPackageName();
-                String serviceClassName = YouthAccessibilityService.class.getName();
-                String serviceId = packageName + "/" + serviceClassName;
-
-                Log.d(TAG, "初始化无障碍服务: " + serviceId);
-
-                if (AccessibilityHelper.isServiceRunning(context, YouthAccessibilityService.class)) {
-                    Log.d(TAG, "无障碍服务正在运行");
-                    handler.post(() -> {
-                        if (callback != null) {
-                            callback.onAccessibilityServiceReady(true);
-                        }
-                    });
-                    return;
+        AdbAuthorizationKeeper.onAccessibilityChanged(context);
+        if (callback == null) return;
+        // 仅等待状态回调，不在此另起一套写设置重试。
+        handler.post(new Runnable() {
+            int remaining = 24;
+            @Override public void run() {
+                boolean ready = AdbAuthorizationKeeper.isAccessibilityServiceRunning();
+                if (ready || remaining-- == 0 || !AdbAuthorizationKeeper.isAccessibilityEnabled(context)) {
+                    callback.onAccessibilityServiceReady(ready);
+                } else {
+                    handler.postDelayed(this, 250L);
                 }
-
-                enableAccessibilityWithRetry(serviceId, 3, callback);
-
-            } catch (Exception e) {
-                Log.e(TAG, "初始化无障碍服务失败: " + e.getMessage());
-                e.printStackTrace();
-
-                handler.post(() -> {
-                    if (callback != null) {
-                        callback.onAccessibilityServiceReady(false);
-                    }
-                });
             }
-        }, "AccessibilityInit").start();
-    }
-
-    private void enableAccessibilityWithRetry(String serviceId, int maxRetries, PermissionCallback callback) {
-        int retryCount = 0;
-
-        while (retryCount < maxRetries) {
-            try {
-                Log.d(TAG, "尝试启用无障碍服务 (第 " + (retryCount + 1) + " 次)...");
-
-                Settings.Secure.putString(
-                    context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                    serviceId
-                );
-
-                Settings.Secure.putInt(
-                    context.getContentResolver(),
-                    Settings.Secure.ACCESSIBILITY_ENABLED,
-                    1
-                );
-
-                Thread.sleep(500);
-
-                if (AccessibilityHelper.isServiceRunning(context, YouthAccessibilityService.class)) {
-                    Log.d(TAG, "无障碍服务启用成功");
-                    handler.post(() -> {
-                        if (callback != null) {
-                            callback.onAccessibilityServiceReady(true);
-                        }
-                    });
-                    return;
-                }
-
-                retryCount++;
-
-            } catch (Exception e) {
-                Log.e(TAG, "启用无障碍服务时发生错误: " + e.getMessage());
-                retryCount++;
-            }
-        }
-
-        Log.w(TAG, "无障碍服务启用失败，进行重置操作...");
-
-        try {
-            Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-            Thread.sleep(300);
-            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, serviceId);
-            Thread.sleep(300);
-            Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-
-            Thread.sleep(500);
-
-            if (AccessibilityHelper.isServiceRunning(context, YouthAccessibilityService.class)) {
-                Log.d(TAG, "重置后无障碍服务启用成功");
-                handler.post(() -> {
-                    if (callback != null) {
-                        callback.onAccessibilityServiceReady(true);
-                    }
-                });
-            } else {
-                Log.e(TAG, "重置后无障碍服务仍然未启用");
-                handler.post(() -> {
-                    if (callback != null) {
-                        callback.onAccessibilityServiceReady(false);
-                    }
-                });
-            }
-
-        } catch (Exception e) {
-            Log.e(TAG, "重置无障碍服务失败: " + e.getMessage());
-            handler.post(() -> {
-                if (callback != null) {
-                    callback.onAccessibilityServiceReady(false);
-                }
-            });
-        }
+        });
     }
 
     public void restartDesktop() {
@@ -410,43 +281,7 @@ public class PermissionManager {
     }
 
     public void forceRestartAccessibilityService() {
-        new Thread(() -> {
-            try {
-                Log.d(TAG, "强制重启无障碍服务...");
-
-                String packageName = context.getPackageName();
-                String serviceClassName = YouthAccessibilityService.class.getName();
-                String serviceId = packageName + "/" + serviceClassName;
-
-                for (int round = 0; round < 3; round++) {
-                    Log.d(TAG, "无障碍服务重启尝试 (第 " + (round + 1) + " 轮)...");
-
-                    Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-                    Thread.sleep(500);
-
-                    Settings.Secure.putString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, serviceId);
-                    Thread.sleep(300);
-
-                    Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-
-                    for (int i = 0; i < 8; i++) {
-                        if (AccessibilityHelper.isServiceRunning(context, YouthAccessibilityService.class)) {
-                            Log.d(TAG, "无障碍服务重启成功");
-                            return;
-                        }
-                        Thread.sleep(500);
-                    }
-
-                    Log.w(TAG, "第 " + (round + 1) + " 轮重启失败，尝试下一轮...");
-                }
-
-                Log.e(TAG, "无障碍服务重启失败次数过多，可能需要手动检查");
-
-            } catch (Exception e) {
-                Log.e(TAG, "重启无障碍服务时发生错误: " + e.getMessage());
-                e.printStackTrace();
-            }
-        }, "AccessibilityRestart").start();
+        AdbAuthorizationKeeper.onAccessibilityChanged(context);
     }
 
     public boolean hasAllRequiredPermissions() {
@@ -456,37 +291,8 @@ public class PermissionManager {
     }
 
     public void monitorAccessibilityService() {
-        new Thread(() -> {
-            while (true) {
-                try {
-                    if (!AccessibilityHelper.isServiceRunning(context, YouthAccessibilityService.class)) {
-                        Log.w(TAG, "检测到无障碍服务已停止，正在尝试重启...");
-
-                        String packageName = context.getPackageName();
-                        String serviceId = packageName + "/" + YouthAccessibilityService.class.getName();
-
-                        AccessibilityHelper.enableAccessibilityService(context, YouthAccessibilityService.class, packageName);
-
-                        Thread.sleep(1000);
-
-                        if (!AccessibilityHelper.isServiceRunning(context, YouthAccessibilityService.class)) {
-                            forceRestartAccessibilityService();
-                        }
-                    }
-
-                    Thread.sleep(5000);
-
-                } catch (Exception e) {
-                    Log.e(TAG, "监控无障碍服务时发生错误: " + e.getMessage());
-                    try {
-                        Thread.sleep(5000);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
-        }, "AccessibilityMonitor").start();
+        AdbAuthorizationKeeper.startWatch(context);
+        AdbAuthorizationKeeper.onAccessibilityChanged(context);
     }
 
     public void setupBootCompleted() {

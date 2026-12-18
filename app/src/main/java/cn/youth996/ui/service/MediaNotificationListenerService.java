@@ -31,7 +31,7 @@ import kotlin.Suppress;
 
 public class MediaNotificationListenerService extends NotificationListenerService {
     private static final String TAG = "MediaNotificationService";
-    private static MediaNotificationListenerService instance = null;
+    private static volatile MediaNotificationListenerService instance = null;
     private static final int POLL_INTERVAL = 500;
     /** LRC 时间标签：[mm:ss]、[mm:ss.xx]、[mm:ss.xxx] */
     private static final Pattern LRC_TAG_PATTERN =
@@ -59,7 +59,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
     private LyricsFetcher lyricsFetcher;
     private ExecutorService lyricExecutor;
     /** 在线歌词请求序号，切歌后丢弃过期结果 */
-    private int lyricRequestSeq = 0;
+    private volatile int lyricRequestSeq = 0;
     /** 当前已处理歌词的歌曲标识（播放器|歌名|歌手） */
     private String currentLyricSongKey = null;
     
@@ -73,7 +73,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
     
     private static OnMediaInfoListener listener;
     private static OnLyricsUpdateListener lyricsListener;
-    private int currentLyricIndex = 0;
+    private int currentLyricIndex = -1;
     
     public static class LyricLine {
         public long time;
@@ -89,16 +89,21 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         listener = l;
     }
     
-    public static void clearListener() {
-        listener = null;
+    public static void clearListener(OnMediaInfoListener owner) {
+        if (listener == owner) listener = null;
     }
     
     public static void setLyricsListener(OnLyricsUpdateListener l) {
         lyricsListener = l;
+        if (instance != null && !instance.currentLyrics.isEmpty()) {
+            instance.currentLyricIndex = -1;
+            instance.currentPosition = -1;
+            instance.startLyricsSync();
+        }
     }
     
-    public static void clearLyricsListener() {
-        lyricsListener = null;
+    public static void clearLyricsListener(OnLyricsUpdateListener owner) {
+        if (lyricsListener == owner) lyricsListener = null;
     }
     
     public static MediaNotificationListenerService getInstance() {
@@ -108,7 +113,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
     @Override
     public void onCreate() {
         super.onCreate();
-        instance = this;
+        handler = new Handler(Looper.getMainLooper());
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
         Log.i(TAG, "【MediaNotificationListenerService】服务已创建");
 
@@ -121,8 +126,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
             if (mediaSessionManager != null) {
                 Log.i(TAG, "【MediaNotificationListenerService】MediaSessionManager 初始化成功");
                 setupMediaCallback();
-                startPolling();
-                Log.i(TAG, "【MediaNotificationListenerService】开始轮询音乐应用");
+
             } else {
                 Log.e(TAG, "【MediaNotificationListenerService】MediaSessionManager 为空");
             }
@@ -133,11 +137,67 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         Log.i(TAG, "═══════════════════════════════════════════════════════════");
     }
     
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionListener =
+            sessions -> scheduleRefresh();
+    private boolean observingSessions;
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        if (instance == this) return;
+        instance = this;
+        cn.youth996.ui.adb.AdbAuthorizationKeeper.ensureNotificationListenerBound(this);
+        try {
+            if (mediaSessionManager == null) return;
+            mediaSessionManager.addOnActiveSessionsChangedListener(sessionListener,
+                    new ComponentName(this, MediaNotificationListenerService.class), handler);
+            observingSessions = true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "系统不支持会话监听，使用轮询", e);
+        } finally {
+            startPolling();
+        }
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        disconnectMedia();
+        super.onListenerDisconnected();
+    }
+
+    private void disconnectMedia() {
+        if (instance == this) {
+            instance = null;
+            cn.youth996.ui.adb.AdbAuthorizationKeeper.ensureNotificationListenerBound(this);
+        }
+        if (observingSessions) {
+            try {
+                mediaSessionManager.removeOnActiveSessionsChangedListener(sessionListener);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "移除会话监听失败", e);
+            }
+            observingSessions = false;
+        }
+        handler.removeCallbacksAndMessages(null);
+        pollRunnable = null;
+        if (mediaController != null) {
+            mediaController.unregisterCallback(mediaCallback);
+            mediaController = null;
+        }
+        lyricRequestSeq++;
+        currentLyricSongKey = null;
+        currentPackage = "";
+        isPlaying = false;
+        if (instance == null) {
+            clearLyricsAndNotify();
+            if (listener != null) listener.onMediaInfoChanged("", "", "", null, false);
+        }
+    }
+
     @Override
     public void onDestroy() {
+        disconnectMedia();
         super.onDestroy();
-        instance = null;
-        stopPolling();
         if (lyricExecutor != null) {
             lyricExecutor.shutdownNow();
             lyricExecutor = null;
@@ -150,7 +210,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         String packageName = sbn.getPackageName();
         
         if (isMusicApp(packageName)) {
-            refreshMediaSessions();
+            scheduleRefresh();
         }
     }
     
@@ -185,7 +245,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
             @Override
             public void onPlaybackStateChanged(PlaybackState state) {
                 if (state != null) {
-                    isPlaying = (state.getState() == PlaybackState.STATE_PLAYING);
+                    updatePlayback(state);
                     notifyUpdate();
                 }
             }
@@ -197,33 +257,34 @@ public class MediaNotificationListenerService extends NotificationListenerServic
                     mediaController = null;
                 }
                 currentPackage = "";
+                isPlaying = false;
+                lyricRequestSeq++;
+                currentLyricSongKey = null;
                 clearLyricsAndNotify();
-                notifyUpdate();
+                scheduleRefresh();
             }
         };
     }
     
+    private void scheduleRefresh() {
+        if (instance != this || pollRunnable == null) return;
+        handler.removeCallbacks(pollRunnable);
+        handler.post(pollRunnable);
+    }
+
     private void startPolling() {
-        if (handler == null) {
-            handler = new Handler(Looper.getMainLooper());
-        }
-        
         pollRunnable = new Runnable() {
             @Override
             public void run() {
+                if (instance != MediaNotificationListenerService.this || pollRunnable != this) return;
                 refreshMediaSessions();
-                handler.postDelayed(pollRunnable, POLL_INTERVAL);
+                // 会话变化和播放状态回调优先，低频轮询兼容漏报的车机。
+                handler.postDelayed(this, observingSessions ? 2000L : POLL_INTERVAL);
             }
         };
-        handler.post(pollRunnable);
+        scheduleRefresh();
     }
-    
-    private void stopPolling() {
-        if (handler != null && pollRunnable != null) {
-            handler.removeCallbacks(pollRunnable);
-        }
-    }
-    
+
     private void refreshMediaSessions() {
         if (mediaSessionManager == null) {
             Log.w(TAG, "【媒体会话】MediaSessionManager 为空，使用通知方式");
@@ -270,9 +331,11 @@ public class MediaNotificationListenerService extends NotificationListenerServic
             if (newController != null && !sameSession) {
                 if (mediaController != null) {
                     mediaController.unregisterCallback(mediaCallback);
+                    mediaController = null;
                 }
                 
                 String previousPackage = currentPackage;
+                newController.registerCallback(mediaCallback, handler);
                 mediaController = newController;
                 currentPackage = mediaController.getPackageName();
                 Log.i(TAG, "【媒体会话】切换到播放器: " + currentPackage);
@@ -281,12 +344,20 @@ public class MediaNotificationListenerService extends NotificationListenerServic
                     clearLyricsAndNotify();
                 }
 
-                mediaController.registerCallback(mediaCallback);
                 
                 updateFromMediaController();
             } else if (newController != null && mediaController != null) {
                 updateFromMediaController();
             } else if (newController == null) {
+                if (mediaController != null) {
+                    mediaController.unregisterCallback(mediaCallback);
+                    mediaController = null;
+                    currentPackage = "";
+                    isPlaying = false;
+                    lyricRequestSeq++;
+                    currentLyricSongKey = null;
+                    clearLyricsAndNotify();
+                }
 //                Log.d(TAG, "【媒体会话】未检测到音乐应用，尝试从通知获取");
                 updateFromNotification();
             }
@@ -312,7 +383,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
             
             PlaybackState state = mediaController.getPlaybackState();
             if (state != null) {
-                isPlaying = (state.getState() == PlaybackState.STATE_PLAYING);
+                updatePlayback(state);
                 notifyUpdate();
             }
             
@@ -502,6 +573,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         
         lastParsedLyric = lyrics;
         if (!currentLyrics.isEmpty()) {
+            currentLyricIndex = -1;
             currentPosition = -1;
             startLyricsSync();
         }
@@ -553,7 +625,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
             }
             final String result = lrc;
             handler.post(() -> {
-                if (!DesktopCardSettings.isOnlineLyricsEnabled(
+                if (instance != this || !DesktopCardSettings.isOnlineLyricsEnabled(
                         MediaNotificationListenerService.this)) {
                     return; // 用户已关闭联网歌词
                 }
@@ -718,6 +790,13 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         }
     }
     
+    private void updatePlayback(PlaybackState state) {
+        boolean playing = state.getState() == PlaybackState.STATE_PLAYING;
+        if (playing == isPlaying) return;
+        isPlaying = playing;
+        if (!currentLyrics.isEmpty()) startLyricsSync();
+    }
+
     private void startLyricsSync() {
         handler.removeCallbacks(lyricsSyncRunnable);
         handler.post(lyricsSyncRunnable);
@@ -727,7 +806,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         @Override
         public void run() {
             updateLyricsPosition();
-            handler.postDelayed(this, 300);
+            if (isPlaying && lyricsListener != null && !currentLyrics.isEmpty()) handler.postDelayed(this, 300);
         }
     };
     
@@ -748,7 +827,8 @@ public class MediaNotificationListenerService extends NotificationListenerServic
                 currentPosition = position;
                 
                 int index = findCurrentLyricIndex(position);
-                if (index >= 0 && lyricsListener != null) {
+                if (index >= 0 && index != currentLyricIndex && lyricsListener != null) {
+                    currentLyricIndex = index;
                     // 传递完整歌词列表，由 UI 层根据可用空间决定显示多少行
                     List<String> texts = new ArrayList<>(currentLyrics.size());
                     for (LyricLine line : currentLyrics) {
@@ -881,7 +961,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
     }
     
     private void notifyUpdate() {
-        if (listener != null && !currentPackage.isEmpty()) {
+        if (instance == this && listener != null && !currentPackage.isEmpty()) {
             listener.onMediaInfoChanged(currentPackage, currentTitle, currentArtist, 
                                       currentAlbumArt, isPlaying);
         }

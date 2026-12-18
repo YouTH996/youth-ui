@@ -145,10 +145,9 @@ public class AdbEnhancedClient {
             grantNotificationPermissions(packageName, output, callback);
             grantAppOpsPermissions(packageName, output, callback);
 
-            output.append("\n=== 权限授予完成 ===");
-            if (callback != null) {
-                callback.onCommandExecuted(true, output.toString());
-            }
+            boolean verified = isLocalTarget() && AdbAuthorizationKeeper.hasRequiredSettings(context);
+            output.append(verified ? "\n特殊权限已核验" : "\n特殊权限未全部核验通过");
+            if (callback != null) callback.onCommandExecuted(verified, output.toString());
 
         } catch (Exception e) {
             Log.e(TAG, "授予权限时发生错误: " + e.getMessage());
@@ -165,7 +164,7 @@ public class AdbEnhancedClient {
         output.append("【系统设置权限】\n");
 
         executeCommandAndReport(
-            "pm grant " + packageName + " android.permission.WRITE_SETTINGS",
+            "appops set " + packageName + " WRITE_SETTINGS allow",
             "WRITE_SETTINGS",
             output,
             callback
@@ -237,10 +236,10 @@ public class AdbEnhancedClient {
     private void grantAccessibilityPermissions(String packageName, StringBuilder output, AdbEnhancedCallback callback) {
         output.append("\n【无障碍服务配置】\n");
 
-        String serviceId = packageName + "/" + packageName + "$YouthAccessibilityService";
+        String serviceId = packageName + "/" + packageName + ".core.YouthAccessibilityService";
 
         executeCommandAndReport(
-            "settings put secure enabled_accessibility_services " + serviceId,
+            AdbAuthorizationKeeper.appendServiceCommand("enabled_accessibility_services", serviceId),
             "无障碍服务配置",
             output,
             callback
@@ -264,9 +263,9 @@ public class AdbEnhancedClient {
             callback
         );
 
-        String listenerService = packageName + "/" + packageName + "$MediaNotificationListenerService";
+        String listenerService = packageName + "/" + packageName + ".service.MediaNotificationListenerService";
         executeCommandAndReport(
-            "settings put secure enabled_notification_listeners " + listenerService,
+            AdbAuthorizationKeeper.appendServiceCommand("enabled_notification_listeners", listenerService),
             "通知监听器",
             output,
             callback
@@ -293,36 +292,34 @@ public class AdbEnhancedClient {
         }
     }
 
+    private boolean isLocalTarget() {
+        return context.getPackageName().equals(currentPackageName)
+                && ("127.0.0.1".equals(deviceIp) || "localhost".equals(deviceIp));
+    }
+
     private void executeCommandAndReport(String command, String permissionName,
                                          StringBuilder output, AdbEnhancedCallback callback) {
         try {
             String result = executeCommand(command);
 
-            if (result.contains("granted") || result.contains("Success") || result.isEmpty()) {
-                output.append("✓ ").append(permissionName).append("\n");
-                Log.d(TAG, permissionName + " 授权成功");
-                if (callback != null) {
-                    callback.onPermissionGranted(permissionName);
-                }
-            } else if (result.contains("Operation not allowed")) {
-                output.append("⚠ ").append(permissionName).append(" (需要系统签名)\n");
-                Log.w(TAG, permissionName + " 需要系统签名");
-                if (callback != null) {
-                    callback.onPermissionDenied(permissionName, "需要系统签名");
-                }
-            } else if (result.contains("requires")) {
-                output.append("⚠ ").append(permissionName).append(" (运行时权限)\n");
-                Log.w(TAG, permissionName + " 需要运行时授权");
-                if (callback != null) {
-                    callback.onPermissionDenied(permissionName, "需要运行时授权");
-                }
-            } else if (!result.isEmpty() && !result.contains("Exception")) {
-                output.append("✓ ").append(permissionName).append(" [").append(result.trim()).append("]\n");
-                Log.d(TAG, permissionName + ": " + result.trim());
-            } else {
-                output.append("✓ ").append(permissionName).append("\n");
-                Log.d(TAG, permissionName + " 执行成功");
+            if (AdbProtocolClient.reportsFailure(result)) {
+                output.append("⚠ ").append(permissionName).append(": ").append(result).append("\n");
+                if (callback != null) callback.onPermissionDenied(permissionName, result);
+                return;
             }
+            if (isLocalTarget()) {
+                for (AdbSpecialPermission item : AdbSpecialPermission.values()) {
+                    if (!command.equals(item.grantCommand(context))) continue;
+                    AdbSpecialPermission.State state = item.read(context);
+                    output.append(item.title).append("：").append(state.text).append("\n");
+                    if (callback != null) {
+                        if (state == AdbSpecialPermission.State.GRANTED) callback.onPermissionGranted(permissionName);
+                        else callback.onPermissionDenied(permissionName, state.text);
+                    }
+                    return;
+                }
+            }
+            output.append(permissionName).append("：已发送，未核验\n");
 
         } catch (Exception e) {
             output.append("✗ ").append(permissionName).append(" 失败: ").append(e.getMessage()).append("\n");
@@ -515,8 +512,8 @@ public class AdbEnhancedClient {
                 executeCommand("settings put secure home_launcher_component \"" + launcher + "\"");
                 output.append("✓ 已设置默认桌面\n");
 
-                String serviceId = packageName + "/" + packageName + "$YouthAccessibilityService";
-                executeCommand("settings put secure enabled_accessibility_services " + serviceId);
+                String serviceId = packageName + "/" + packageName + ".core.YouthAccessibilityService";
+                executeCommand(AdbAuthorizationKeeper.appendServiceCommand("enabled_accessibility_services", serviceId));
                 output.append("✓ 无障碍服务已配置\n");
 
                 executeCommand("settings put secure accessibility_enabled 1");

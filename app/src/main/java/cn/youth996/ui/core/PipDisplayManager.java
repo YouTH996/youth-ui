@@ -510,6 +510,16 @@ public final class PipDisplayManager {
         });
     }
 
+    void releaseLaterIfSame(String packageName, long delay, Runnable done) {
+        Session expected = sessions.get(packageName);
+        main.postDelayed(() -> {
+            if (expected != null && sessions.get(packageName) == expected) {
+                releaseKeepTask(packageName);
+            }
+            main.post(done);
+        }, delay);
+    }
+
     /**
      * 只回收虚拟屏与卡片，保留屏内应用任务。
      *
