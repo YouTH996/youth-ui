@@ -228,8 +228,6 @@ public class AdbProtocolClient {
 
                 executeCommandAndReport("appops set " + packageName + " SYSTEM_ALERT_WINDOW default",
                         "撤销悬浮窗权限", output);
-                executeCommandAndReport("appops set " + packageName + " GET_USAGE_STATS default",
-                        "撤销用量统计权限", output);
                 executeCommandAndReport("appops set " + packageName + " WRITE_SETTINGS default",
                         "撤销写设置权限", output);
                 executeCommandAndReport("pm revoke " + packageName
@@ -426,11 +424,6 @@ public class AdbProtocolClient {
                 output
             );
 
-            executeCommandAndReport(
-                "appops set " + packageName + " GET_USAGE_STATS allow",
-                "GET_USAGE_STATS",
-                output
-            );
 
             output.append("\n【运行时权限】\n");
             // 运行时 / development 级权限：只有这些能通过 adb pm grant 授予。

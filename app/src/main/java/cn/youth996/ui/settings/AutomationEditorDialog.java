@@ -303,17 +303,27 @@ public class AutomationEditorDialog extends DialogFragment {
                 return;
             }
             AutomationEngine.get(context).evaluate(task, matched ->
-                    Toast.makeText(context,
-                            matched ? "当前条件已满足" : "当前条件未满足",
-                            Toast.LENGTH_SHORT).show());
+                    showTestResult(true, matched ? "当前条件已满足" : "当前条件未满足"));
         } else {
             if (task.actions.isEmpty()) {
                 Toast.makeText(context, "请先添加动作", Toast.LENGTH_SHORT).show();
                 return;
             }
-            AutomationEngine.get(context).runActions(task, () ->
-                    Toast.makeText(context, "动作组执行完成", Toast.LENGTH_SHORT).show());
+            AutomationEngine.get(context).runActions(task, () -> showTestResult(false, "动作组执行完成"));
         }
+    }
+
+    private void showTestResult(boolean conditions, String result) {
+        TextView subtitle = textSubtitle;
+        subtitle.post(() -> {
+            if (!subtitle.isAttachedToWindow() || conditions != showingConditions) return;
+            subtitle.setText(result);
+            subtitle.postDelayed(() -> {
+                if (subtitle.isAttachedToWindow() && result.contentEquals(subtitle.getText())) {
+                    updateHeader();
+                }
+            }, 2500L);
+        });
     }
 
     private void saveTask() {

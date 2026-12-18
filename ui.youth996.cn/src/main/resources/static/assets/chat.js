@@ -115,6 +115,8 @@
         originX: 0,
         originY: 0
       },
+      roomNotice: "",
+      roomNoticeTimer: null,
       toast: { message: '' },
       toastTimer: null,
       nowTick: Date.now(),
@@ -178,6 +180,14 @@
           return error.response.data.message;
         }
         return fallback;
+      },
+      showRoomNotice: function (message) {
+        var vm = this;
+        this.roomNotice = message;
+        clearTimeout(this.roomNoticeTimer);
+        this.roomNoticeTimer = setTimeout(function () {
+          vm.roomNotice = '';
+        }, 3500);
       },
       showToast: function (message) {
         this.toast = { message: message };
@@ -567,6 +577,7 @@
         this.messages = [];
         this.onlineMembers = [];
         this.hasMore = false;
+        this.roomNotice = "";
         this.newMessageHint = 0;
         this.typingLabel = '';
         this.mentionSuggestions = [];
@@ -991,7 +1002,7 @@
           return;
         }
         if (!this.isOnline) {
-          this.showToast('连接已断开，正在自动重连…');
+          this.showToast('连接已断开，请重连后重试');
           return;
         }
         this.sendWs({ type: 'NUDGE', roomId: this.activeRoomId, targetUserId: message.userId });
@@ -1041,7 +1052,7 @@
         } else {
           text = data.fromNickname + ' 拍了拍 ' + data.toNickname;
         }
-        this.showToast(text);
+        this.showRoomNotice(text);
       },
       sendText: function () {
         var text = this.draft.trim();
@@ -1049,7 +1060,7 @@
           return;
         }
         if (!this.isOnline) {
-          this.showToast('连接已断开，正在自动重连…');
+          this.showToast('连接已断开，请重连后重试');
           return;
         }
         this.sending = true;
@@ -1102,7 +1113,7 @@
           return;
         }
         if (!this.isOnline) {
-          this.showToast('连接已断开，正在自动重连…');
+          this.showToast('连接已断开，请重连后重试');
           return;
         }
         this.uploading = true;
@@ -1133,7 +1144,7 @@
           return;
         }
         if (!this.isOnline) {
-          this.showToast('连接已断开，正在自动重连…');
+          this.showToast('连接已断开，请重连后重试');
           return;
         }
         this.uploadingFile = true;
@@ -1253,7 +1264,6 @@
             });
           }
           this.closeNicknameModal();
-          this.showToast('资料已更新');
         } catch (error) {
           this.nicknameModal.error = this.messageFrom(error, '资料保存失败');
         } finally {
@@ -1402,7 +1412,6 @@
           this.me = response.data;
           this.nicknameModal.avatarUrl = '';
           this.resetCrop();
-          this.showToast('头像已更新');
         } catch (error) {
           this.nicknameModal.error = this.messageFrom(error, '网络头像获取失败');
         } finally {
@@ -1419,7 +1428,6 @@
           var response = await http.post('/avatar/random', null, { timeout: 90000 });
           this.me = response.data;
           this.resetCrop();
-          this.showToast('已生成随机头像');
         } catch (error) {
           this.nicknameModal.error = this.messageFrom(error, '随机头像生成失败');
         } finally {
@@ -1432,7 +1440,6 @@
         try {
           await http.delete('/avatar');
           this.me = Object.assign({}, this.me, { avatarUrl: '' });
-          this.showToast('已恢复默认头像');
         } catch (error) {
           this.nicknameModal.error = this.messageFrom(error, '头像重置失败');
         } finally {
@@ -1480,7 +1487,6 @@
             return item.id === created.id;
           })[0] || created;
           this.switchRoom(room);
-          this.showToast('群组已创建');
         } catch (error) {
           this.roomModal.error = this.messageFrom(error, '群组创建失败');
         } finally {
@@ -1562,7 +1568,7 @@
           return true;
         }
         if (!silent) {
-          this.showToast('连接已断开，正在自动重连…');
+          this.showToast('连接已断开，请重连后重试');
         }
         return false;
       },
@@ -1597,7 +1603,7 @@
               vm.scrollToBottom(false);
             });
           } else {
-            this.showToast('已同步 ' + added.length + ' 条断线期间的新消息');
+            this.newMessageHint += added.length;
           }
         } catch (error) {
           // 断线同步失败时保留现有消息，等待下一次重连
@@ -1681,7 +1687,7 @@
           this.newMessageHint += 1;
         }
         if (this.mentionsMe(message)) {
-          this.showToast(message.nickname + ' 在群聊中 @ 了你');
+          this.showRoomNotice(message.nickname + ' 在群聊中 @ 了你');
         }
       },
       handleUserUpdated: function (user) {
@@ -1713,7 +1719,6 @@
             message.content = '';
           }
         });
-        this.showToast((data.nickname || '有人') + ' 撤回了一条消息');
       },
       handleMessageDeleted: function (data) {
         if (!data) {
@@ -1835,19 +1840,9 @@
     mounted: function () {
       window.addEventListener('resize', this.handleResize);
       this.init();
-      var vm = this;
-      // 手机端首次进入提示一次长按菜单
-      if (window.matchMedia('(max-width: 900px)').matches
-          && localStorage.getItem('youth-ui-chat-menu-hint') !== '1') {
-        setTimeout(function () {
-          if (vm.me && vm.activeRoomId) {
-            vm.showToast('长按消息可 @、回复、拍一拍');
-            localStorage.setItem('youth-ui-chat-menu-hint', '1');
-          }
-        }, 2600);
-      }
     },
     beforeDestroy: function () {
+      clearTimeout(this.roomNoticeTimer);
       window.removeEventListener('resize', this.handleResize);
       this.manualClose = true;
       clearTimeout(this.reconnectTimer);

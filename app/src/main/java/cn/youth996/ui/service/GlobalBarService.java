@@ -1092,32 +1092,24 @@ public class GlobalBarService extends Service {
         bindButton(root.findViewById(R.id.btn_ac_minus), () -> {
             if (!isAcOn) {
                 toast("请先开启空调");
-            } else if (currentTemp <= MIN_TEMP) {
-                toast("已达到最低温度");
-            } else {
+            } else if (currentTemp > MIN_TEMP) {
                 sendAcCommand("temp", currentTemp - 1);
             }
         });
         bindButton(root.findViewById(R.id.btn_ac_plus), () -> {
             if (!isAcOn) {
                 toast("请先开启空调");
-            } else if (currentTemp >= MAX_TEMP) {
-                toast("已达到最高温度");
-            } else {
+            } else if (currentTemp < MAX_TEMP) {
                 sendAcCommand("temp", currentTemp + 1);
             }
         });
         bindButton(root.findViewById(R.id.btn_wind_minus), () -> {
-            if (windLevel <= 0) {
-                toast("风速已关闭");
-            } else {
+            if (windLevel > 0) {
                 sendAcCommand("wind", windLevel - 1);
             }
         });
         bindButton(root.findViewById(R.id.btn_wind_plus), () -> {
-            if (windLevel >= 7) {
-                toast("已达到最高风速");
-            } else {
+            if (windLevel < 7) {
                 sendAcCommand("wind", windLevel + 1);
             }
         });
@@ -1257,7 +1249,6 @@ public class GlobalBarService extends Service {
             try {
                 if (FloatingWindowManager.isAmapFloatShowing()) {
                     FloatingWindowManager.hideAmapFloatMap(this);
-                    toast("悬浮地图已关闭");
                 } else {
                     // 桌面未创建时不允许开启，避免悬浮地图出现在其它应用之上
                     toast("请回到桌面后再开启悬浮地图");

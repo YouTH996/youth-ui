@@ -106,7 +106,7 @@ public final class AdbAuthorizationKeeper {
      * 是否还能直接写 Settings.Secure。
      *
      * 补写通知监听 / 无障碍设置项只需要 WRITE_SECURE_SETTINGS，
-     * 不应因为悬浮窗、用量统计等 appop 被系统重置而放弃补写。
+     * 不应因为悬浮窗等 appop 被系统重置而放弃补写。
      */
     public static boolean canWriteSecureSettings(Context context) {
         try {

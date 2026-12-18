@@ -188,12 +188,6 @@ public class AdbEnhancedClient {
             callback
         );
 
-        executeCommandAndReport(
-            "appops set " + packageName + " GET_USAGE_STATS allow",
-            "GET_USAGE_STATS",
-            output,
-            callback
-        );
     }
 
     private void grantRuntimePermissions(String packageName, StringBuilder output, AdbEnhancedCallback callback) {

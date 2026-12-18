@@ -8,12 +8,11 @@ import android.os.Process;
 import android.provider.Settings;
 import android.util.Log;
 
-/** 检查与恢复使用相同的四项白名单。不能从其他授权推断本项状态。 */
+/** 检查与恢复使用相同的权限白名单。不能从其他授权推断本项状态。 */
 enum AdbSpecialPermission {
     SECURE("写安全设置", null, null),
     SYSTEM("修改系统设置", AppOpsManager.OPSTR_WRITE_SETTINGS, "WRITE_SETTINGS"),
-    OVERLAY("悬浮窗", AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, "SYSTEM_ALERT_WINDOW"),
-    USAGE("使用情况访问", AppOpsManager.OPSTR_GET_USAGE_STATS, "GET_USAGE_STATS");
+    OVERLAY("悬浮窗", AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, "SYSTEM_ALERT_WINDOW");
 
     enum State {
         GRANTED("已授权"), RESET("缺失"), DENIED("已拒绝"), UNKNOWN("无法读取");
@@ -51,8 +50,7 @@ enum AdbSpecialPermission {
                 return State.UNKNOWN;
             }
             boolean granted = this == SYSTEM ? Settings.System.canWrite(context)
-                    : this == OVERLAY ? Settings.canDrawOverlays(context)
-                    : mode == AppOpsManager.MODE_ALLOWED;
+                    : Settings.canDrawOverlays(context);
             if (granted) return State.GRANTED;
             return mode == AppOpsManager.MODE_DEFAULT ? State.RESET : State.UNKNOWN;
         } catch (RuntimeException e) {

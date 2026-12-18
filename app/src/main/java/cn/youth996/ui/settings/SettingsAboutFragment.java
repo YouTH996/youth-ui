@@ -111,11 +111,7 @@ public class SettingsAboutFragment extends Fragment {
         }
 
         if (btnFeedback != null) {
-            btnFeedback.setOnClickListener(v -> {
-                if (getContext() != null) {
-                    Toast.makeText(requireContext(), "感谢您的反馈！", Toast.LENGTH_SHORT).show();
-                }
-            });
+            btnFeedback.setOnClickListener(v -> btnFeedback.setText("意见反馈暂不可用"));
         }
 
         if (btnRate != null) {
@@ -133,11 +129,7 @@ public class SettingsAboutFragment extends Fragment {
         }
 
         if (btnPrivacy != null) {
-            btnPrivacy.setOnClickListener(v -> {
-                if (getContext() != null) {
-                    Toast.makeText(requireContext(), "隐私政策", Toast.LENGTH_SHORT).show();
-                }
-            });
+            btnPrivacy.setOnClickListener(v -> btnPrivacy.setText("隐私政策暂不可用"));
         }
     }
 
@@ -176,7 +168,6 @@ public class SettingsAboutFragment extends Fragment {
         }
         if (error != null || latest == null) {
             setUpdateStatus("检查失败，请检查网络后重试");
-            Toast.makeText(requireContext(), "检查更新失败，请检查网络后重试", Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -186,7 +177,6 @@ public class SettingsAboutFragment extends Fragment {
             showUpdateDialog(latest, localVersion);
         } else {
             setUpdateStatus("已是最新版本");
-            Toast.makeText(requireContext(), "当前已是最新版本", Toast.LENGTH_SHORT).show();
         }
     }
 

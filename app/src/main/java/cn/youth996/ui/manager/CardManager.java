@@ -299,7 +299,6 @@ public class CardManager {
             intent.setPackage(pkg);
             intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
             activity.sendBroadcast(intent);
-            Toast.makeText(activity, "开始导航回家", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(activity, "发送导航指令失败", Toast.LENGTH_SHORT).show();
         }
@@ -313,7 +312,6 @@ public class CardManager {
             intent.setPackage(pkg);
             intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
             activity.sendBroadcast(intent);
-            Toast.makeText(activity, "开始导航去公司", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(activity, "发送导航指令失败", Toast.LENGTH_SHORT).show();
         }
@@ -784,7 +782,6 @@ public class CardManager {
         frequentApps.add(app);
         saveFrequentApps();
         updateFrequentAppsDisplay();
-        Toast.makeText(activity, "已添加 " + app.label + " 到常用应用", Toast.LENGTH_SHORT).show();
     }
     
     private void launchApp(AppInfo app) {
@@ -795,11 +792,9 @@ public class CardManager {
     
     private void removeFrequentApp(int index) {
         if (index >= 0 && index < frequentApps.size()) {
-            AppInfo app = frequentApps.get(index);
             frequentApps.remove(index);
             saveFrequentApps();
             updateFrequentAppsDisplay();
-            Toast.makeText(activity, "已从常用应用移除 " + app.label, Toast.LENGTH_SHORT).show();
         }
     }
     

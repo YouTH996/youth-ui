@@ -372,7 +372,6 @@ public class SettingsThemeFragment extends Fragment {
                 getThemeManager().setThemeMode(mode);
                 // 通知全局状态栏/导航栏按新昼夜模式重建，避免与桌面样式不一致
                 ThemeManager.notifyThemeChanged(requireContext());
-                Toast.makeText(requireContext(), "主题模式已切换", Toast.LENGTH_SHORT).show();
                 // setThemeMode 内部已调用 AppCompatDelegate.setDefaultNightMode，
                 // recreate 之后 Activity 会从 values / values-night 里拿到对应配色
                 if (getActivity() != null) {
@@ -444,7 +443,6 @@ public class SettingsThemeFragment extends Fragment {
                 getThemeManager().clearWallpaperUri();
                 getThemeManager().setWallpaperIndex(0);
                 ThemeManager.notifyWallpaperChanged(requireContext());
-                Toast.makeText(requireContext(), "已恢复默认壁纸", Toast.LENGTH_SHORT).show();
             });
         }
 
@@ -584,7 +582,6 @@ public class SettingsThemeFragment extends Fragment {
         final Context appContext = requireContext().getApplicationContext();
         final android.os.Handler mainHandler =
                 new android.os.Handler(android.os.Looper.getMainLooper());
-        Toast.makeText(requireContext(), "正在获取 Bing 壁纸…", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
             final Uri local = downloadBingWallpaper(appContext);
@@ -606,7 +603,6 @@ public class SettingsThemeFragment extends Fragment {
                     adapter.notifyDataSetChanged();
                 }
                 updateWallpaperPreview();
-                Toast.makeText(requireContext(), "Bing 壁纸已应用", Toast.LENGTH_SHORT).show();
             });
         }, "bing-wallpaper").start();
     }
@@ -711,7 +707,6 @@ public class SettingsThemeFragment extends Fragment {
             return;
         }
 
-        Toast.makeText(requireContext(), "正在导入动态壁纸…", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
             ThemeManager.DynamicImportResult result;
@@ -744,7 +739,6 @@ public class SettingsThemeFragment extends Fragment {
                 }
                 ThemeManager.notifyWallpaperChanged(requireContext());
                 updateWallpaperPreview();
-                Toast.makeText(requireContext(), "动态壁纸已应用", Toast.LENGTH_SHORT).show();
             });
         }, "dynamic-wallpaper").start();
     }
@@ -760,7 +754,7 @@ public class SettingsThemeFragment extends Fragment {
             return;
         }
         // 添加到壁纸列表并立即应用
-        boolean added = getThemeManager().addCustomWallpaper(localUri);
+        getThemeManager().addCustomWallpaper(localUri);
         customWallpapers = getThemeManager().getCustomWallpapers();
         getThemeManager().clearDynamicWallpaper();
         getThemeManager().setWallpaper(localUri);
@@ -769,8 +763,6 @@ public class SettingsThemeFragment extends Fragment {
             adapter.notifyDataSetChanged();
         }
         updateWallpaperPreview();
-        Toast.makeText(requireContext(), added ? "已添加到壁纸列表" : "壁纸已应用",
-                Toast.LENGTH_SHORT).show();
     }
 
     private void selectBuiltInWallpaper(int index) {
@@ -779,7 +771,6 @@ public class SettingsThemeFragment extends Fragment {
         getThemeManager().setWallpaperIndex(index);
         ThemeManager.notifyWallpaperChanged(requireContext());
         updateWallpaperPreview();
-        Toast.makeText(requireContext(), "壁纸已切换", Toast.LENGTH_SHORT).show();
     }
 
     /** 长按本地壁纸：确认后从列表和本地目录中删除 */
@@ -797,7 +788,6 @@ public class SettingsThemeFragment extends Fragment {
                         adapter.notifyDataSetChanged();
                     }
                     updateWallpaperPreview();
-                    Toast.makeText(requireContext(), "壁纸已删除", Toast.LENGTH_SHORT).show();
                 })
                 .show();
     }
@@ -810,7 +800,6 @@ public class SettingsThemeFragment extends Fragment {
             adapter.notifyDataSetChanged();
         }
         updateWallpaperPreview();
-        Toast.makeText(requireContext(), "动态壁纸已切换", Toast.LENGTH_SHORT).show();
     }
 
     /** 长按动态壁纸：确认后从列表和本地目录中删除 */
@@ -828,7 +817,6 @@ public class SettingsThemeFragment extends Fragment {
                         adapter.notifyDataSetChanged();
                     }
                     updateWallpaperPreview();
-                    Toast.makeText(requireContext(), "动态壁纸已删除", Toast.LENGTH_SHORT).show();
                 })
                 .show();
     }
@@ -842,7 +830,6 @@ public class SettingsThemeFragment extends Fragment {
             adapter.notifyDataSetChanged();
         }
         updateWallpaperPreview();
-        Toast.makeText(requireContext(), "壁纸已切换", Toast.LENGTH_SHORT).show();
     }
 
     private void updateWallpaperPreview() {

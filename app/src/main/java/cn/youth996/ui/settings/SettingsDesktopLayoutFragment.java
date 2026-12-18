@@ -239,21 +239,17 @@ public class SettingsDesktopLayoutFragment extends Fragment {
         reset.setOnClickListener(v -> {
             resetDraft();
             refreshAll();
-            toast("已恢复默认布局，点「保存」后生效");
         });
         cancel.setOnClickListener(v -> {
             if (!dirty) {
-                toast("没有未保存的修改");
                 return;
             }
             initDraft();
             refreshAll();
-            toast("已取消未保存的修改");
         });
         save.setOnClickListener(v -> {
             persistDraft();
             refreshAll();
-            toast("已保存并应用");
         });
     }
 

@@ -280,12 +280,6 @@ public class MainActivity extends AppCompatActivity {
     /** 天气缓存有效期：30 分钟 */
     private static final long WEATHER_REFRESH_INTERVAL_MS = 30 * 60 * 1000L;
     private BatteryView batteryView;
-    
-    // 高德地图悬浮窗检测（主包名在系统设置-地图设置中可配置）
-    private static final String AMAP_STANDALONE_PACKAGE = "com.autonavi.map";
-    private boolean isAutoNaviFloating = false;
-    private Runnable navMonitorRunnable;
-
     // ==================== 空调状态 ====================
     private boolean isAcOn = false;
     private int currentTemp = 26;
@@ -477,8 +471,6 @@ public class MainActivity extends AppCompatActivity {
 
         // 初始化导航监控
 //        initNavigationMonitor();
-        // 检查并请求权限
-//        checkAndRequestPermissions();
 
         // 动态计算外层主布局的底部安全区，避免中间卡片与底部小卡片/taskbar 重叠
         adjustMainLayoutBottomSafeArea();
@@ -1782,11 +1774,6 @@ public class MainActivity extends AppCompatActivity {
 
         homeButton = findViewById(R.id.btn_home);
         acTempText = findViewById(R.id.ac_temp_text);
-
-        // 图标网格已移除
-        // iconGrid.setColumnCount(DESKTOP_COLUMNS);
-        // iconGrid.setRowCount(DESKTOP_ROWS);
-        
         // 初始化中间区域组件
         initCenterArea();
         
@@ -2079,276 +2066,12 @@ public class MainActivity extends AppCompatActivity {
             }
         }
     }
-    
-    /**
-     * 检查并请求必要的权限
-     */
-    private void checkAndRequestPermissions() {
-        if (!hasUsageStatsPermission()) {
-            Log.w(TAG, "需要使用统计权限");
-            requestUsageStatsPermission();
-        }
-        
-        if (!isNotificationListenerEnabled()) {
-            Log.w(TAG, "需要通知监听器权限");
-            requestNotificationListenerPermission();
-        }
-    }
-    
-    /**
-     * 检查使用统计权限
-     */
-    private boolean hasUsageStatsPermission() {
-        try {
-            android.app.AppOpsManager appOps = (android.app.AppOpsManager) 
-                getSystemService(Context.APP_OPS_SERVICE);
-            
-            if (appOps != null) {
-                int mode = appOps.checkOpNoThrow(
-                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    android.os.Process.myUid(),
-                    getPackageName()
-                );
-                
-                return mode == android.app.AppOpsManager.MODE_ALLOWED;
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "检查使用统计权限时出错: " + e.getMessage());
-        }
-        
-        return false;
-    }
-    
-    /**
-     * 请求使用统计权限
-     */
-    private void requestUsageStatsPermission() {
-        Toast.makeText(this, "需要授权使用统计权限以检测导航应用", Toast.LENGTH_LONG).show();
-        
-        new android.os.Handler().postDelayed(() -> {
-            try {
-                Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(intent);
-            } catch (Exception e) {
-                Log.e(TAG, "无法打开使用统计设置: " + e.getMessage());
-                try {
-                    Intent intent = new Intent(Settings.ACTION_SETTINGS);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(intent);
-                    Toast.makeText(this, "请在设置中开启'使用与应用访问权限'", Toast.LENGTH_LONG).show();
-                } catch (Exception e2) {
-                    Toast.makeText(this, "请手动在设置中授权使用统计权限", Toast.LENGTH_LONG).show();
-                }
-            }
-        }, 1000);
-    }
-    
-    /**
-     * 检查通知监听器是否已启用
-     */
-    private boolean isNotificationListenerEnabled() {
-        return MediaNotificationListenerService.getInstance() != null
-                || cn.youth996.ui.adb.AdbAuthorizationKeeper.isNotificationListenerEnabled(this);
-    }
-
-    /**
-     * 请求通知监听器权限
-     */
-    private void requestNotificationListenerPermission() {
-        Toast.makeText(this, "需要授权通知监听权限以读取通知信息", Toast.LENGTH_LONG).show();
-        
-        new android.os.Handler().postDelayed(() -> {
-            try {
-                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(intent);
-            } catch (Exception e) {
-                Log.e(TAG, "无法打开通知监听器设置: " + e.getMessage());
-                Toast.makeText(this, "请手动在设置中开启'通知访问权限'", Toast.LENGTH_LONG).show();
-            }
-        }, 1000);
-    }
-    
-    /**
-     * 初始化导航监测
-     */
-    private void initNavigationMonitor() {
-        registerAccessibilityListener();
-        
-        navMonitorRunnable = new Runnable() {
-            @Override
-            public void run() {
-                checkAutoNaviFloating();
-                if (handler != null) {
-                    handler.postDelayed(this, 2000);
-                }
-            }
-        };
-        
-        startNavMonitor();
-    }
-    
-    /**
-     * 注册无障碍服务监听器
-     */
-    private void registerAccessibilityListener() {
-        if (YouthAccessibilityService.isServiceEnabled()) {
-            YouthAccessibilityService accessibilityService = YouthAccessibilityService.getInstance();
-            if (accessibilityService != null) {
-                accessibilityService.setOnAppChangeListener(new YouthAccessibilityService.OnAppChangeListener() {
-                    @Override
-                    public void onAppChanged(String packageName, String className) {
-                        Log.d(TAG, "检测到应用切换: " + packageName);
-                        
-                        if (packageName.equals(getMapPackage()) || packageName.equals(AMAP_STANDALONE_PACKAGE)) {
-                            Log.d(TAG, "高德地图已切换到前台");
-                            isAutoNaviFloating = true;
-                        } else {
-                            if (isAutoNaviFloating) {
-                                Log.d(TAG, "高德地图已切换到后台");
-                                isAutoNaviFloating = false;
-                            }
-                        }
-                    }
-                });
-                Log.d(TAG, "无障碍服务监听器已注册");
-            }
-        } else {
-            Log.w(TAG, "无障碍服务未启用");
-        }
-    }
-    
-    /**
-     * 启动导航监测
-     */
-    private void startNavMonitor() {
-        if (handler != null && navMonitorRunnable != null) {
-            handler.post(navMonitorRunnable);
-        }
-    }
-    
-    /**
-     * 停止导航监测
-     */
-    private void stopNavMonitor() {
-        if (handler != null && navMonitorRunnable != null) {
-            handler.removeCallbacks(navMonitorRunnable);
-        }
-    }
-    
-    /**
-     * 检测高德地图是否以悬浮窗模式运行
-     */
-    private void checkAutoNaviFloating() {
-        String topPackage = getTopPackageName();
-
-        boolean isAmapRunning = topPackage != null &&
-            (topPackage.equals(getMapPackage()) || topPackage.equals(AMAP_STANDALONE_PACKAGE));
-
-        isAutoNaviFloating = isAmapRunning;
-    }
 
     /**
      * 获取用户配置的悬浮地图包名（系统设置-地图设置中选择）
      */
     private String getMapPackage() {
         return cn.youth996.ui.core.FloatingWindowManager.getMapPackage(this);
-    }
-
-    /**
-     * 获取前台应用的包名
-     */
-    private String getTopPackageName() {
-        // 直接检查配置的地图包名是否在运行
-        String mapPackage = getMapPackage();
-        if (isPackageRunning(mapPackage)) {
-            Log.d(TAG, "地图应用正在运行: " + mapPackage);
-            return mapPackage;
-        }
-        
-        if (isPackageRunning(AMAP_STANDALONE_PACKAGE)) {
-            Log.d(TAG, "高德地图独立版正在运行: " + AMAP_STANDALONE_PACKAGE);
-            return AMAP_STANDALONE_PACKAGE;
-        }
-        
-        // 如果高德地图不在运行，返回null
-        return null;
-    }
-    
-    /**
-     * 检查指定包名的应用是否正在运行
-     */
-    private boolean isPackageRunning(String packageName) {
-        try {
-            ActivityManager activityManager = 
-                (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-            
-            if (activityManager == null) {
-                Log.w(TAG, "ActivityManager服务不可用");
-                return false;
-            }
-            
-            // 方法1: 获取所有运行中的进程
-            List<ActivityManager.RunningAppProcessInfo> runningProcesses = 
-                activityManager.getRunningAppProcesses();
-            
-            if (runningProcesses != null) {
-                for (ActivityManager.RunningAppProcessInfo processInfo : runningProcesses) {
-                    if (processInfo.processName != null && 
-                        processInfo.processName.equals(packageName)) {
-                        Log.d(TAG, "从进程列表找到应用: " + packageName);
-                        return true;
-                    }
-                }
-            }
-            
-            // 方法2: 获取运行中的任务（前台任务）
-            try {
-                List<ActivityManager.RunningTaskInfo> runningTasks = 
-                    activityManager.getRunningTasks(100);
-                
-                if (runningTasks != null) {
-                    for (ActivityManager.RunningTaskInfo taskInfo : runningTasks) {
-                        if (taskInfo.topActivity != null && 
-                            taskInfo.topActivity.getPackageName() != null &&
-                            taskInfo.topActivity.getPackageName().equals(packageName)) {
-                            Log.d(TAG, "从前台任务找到应用: " + packageName);
-                            return true;
-                        }
-                        
-                        if (taskInfo.baseActivity != null && 
-                            taskInfo.baseActivity.getPackageName() != null &&
-                            taskInfo.baseActivity.getPackageName().equals(packageName)) {
-                            Log.d(TAG, "从基础Activity找到应用: " + packageName);
-                            return true;
-                        }
-                    }
-                }
-            } catch (SecurityException e) {
-                Log.w(TAG, "无法获取任务列表: " + e.getMessage());
-            }
-            
-            // 方法3: 使用PackageManager检查应用是否已安装（不能检测运行状态，但可以确认应用存在）
-            try {
-                PackageManager pm = getPackageManager();
-                pm.getPackageInfo(packageName, 0);
-                Log.d(TAG, "应用已安装: " + packageName);
-            } catch (PackageManager.NameNotFoundException e) {
-                Log.d(TAG, "应用未安装: " + packageName);
-                return false;
-            }
-            
-            Log.d(TAG, "应用未运行: " + packageName);
-            return false;
-            
-        } catch (SecurityException e) {
-            Log.w(TAG, "权限不足: " + e.getMessage());
-            return false;
-        } catch (Exception e) {
-            Log.e(TAG, "检测应用状态失败: " + e.getMessage());
-            return false;
-        }
     }
     
     /**
@@ -2842,7 +2565,6 @@ public class MainActivity extends AppCompatActivity {
      */
     private void nextWallpaper() {
         if (stepWallpaper(true)) {
-            Toast.makeText(this, "下一个壁纸", Toast.LENGTH_SHORT).show();
         }
     }
     
@@ -2851,7 +2573,6 @@ public class MainActivity extends AppCompatActivity {
      */
     private void previousWallpaper() {
         if (stepWallpaper(false)) {
-            Toast.makeText(this, "上一个壁纸", Toast.LENGTH_SHORT).show();
         }
     }
     
@@ -3443,9 +3164,7 @@ public class MainActivity extends AppCompatActivity {
             btnAcMinus.setOnClickListener(v -> {
                 if (!isAcOn) {
                     Toast.makeText(this, "请先开启空调", Toast.LENGTH_SHORT).show();
-                } else if (currentTemp <= MIN_TEMP) {
-                    Toast.makeText(this, "已达到最低温度", Toast.LENGTH_SHORT).show();
-                } else {
+                } else if (currentTemp > MIN_TEMP) {
                     sendAcCommand("temp", currentTemp - 1);
                 }
             });
@@ -3457,9 +3176,7 @@ public class MainActivity extends AppCompatActivity {
             btnAcPlus.setOnClickListener(v -> {
                 if (!isAcOn) {
                     Toast.makeText(this, "请先开启空调", Toast.LENGTH_SHORT).show();
-                } else if (currentTemp >= MAX_TEMP) {
-                    Toast.makeText(this, "已达到最高温度", Toast.LENGTH_SHORT).show();
-                } else {
+                } else if (currentTemp < MAX_TEMP) {
                     sendAcCommand("temp", currentTemp + 1);
                 }
             });
@@ -3513,9 +3230,7 @@ public class MainActivity extends AppCompatActivity {
         View btnWindMinus = findViewById(R.id.btn_wind_minus);
         if (btnWindMinus != null) {
             btnWindMinus.setOnClickListener(v -> {
-                if (windLevel <= 0) {
-                    Toast.makeText(this, "风速已关闭", Toast.LENGTH_SHORT).show();
-                } else {
+                if (windLevel > 0) {
                     sendAcCommand("wind", windLevel - 1);
                 }
             });
@@ -3524,9 +3239,7 @@ public class MainActivity extends AppCompatActivity {
         View btnWindPlus = findViewById(R.id.btn_wind_plus);
         if (btnWindPlus != null) {
             btnWindPlus.setOnClickListener(v -> {
-                if (windLevel >= 7) {
-                    Toast.makeText(this, "已达到最高风速", Toast.LENGTH_SHORT).show();
-                } else {
+                if (windLevel < 7) {
                     sendAcCommand("wind", windLevel + 1);
                 }
             });
@@ -3615,13 +3328,11 @@ public class MainActivity extends AppCompatActivity {
             if (PipDisplayManager.get().isShowing(musicPackage)) {
                 PipDisplayManager.get().hide(musicPackage);
                 appliedMusicPipPackage = null;
-                Toast.makeText(this, "音乐画中画已关闭", Toast.LENGTH_SHORT).show();
             } else {
                 int[] rect = getMusicPipRect();
                 if (PipDisplayManager.get().show(this, musicPackage,
                         rect[0], rect[1], rect[2], rect[3])) {
                     appliedMusicPipPackage = musicPackage;
-                    Toast.makeText(this, "音乐画中画已显示", Toast.LENGTH_SHORT).show();
                 } else {
                     Toast.makeText(this, "音乐应用打开失败，请检查应用是否可用",
                             Toast.LENGTH_SHORT).show();
@@ -3667,7 +3378,6 @@ public class MainActivity extends AppCompatActivity {
         if (cast.isShowing()) {
             cast.hide();
             castCardHidden = true;
-            Toast.makeText(this, "投屏已隐藏", Toast.LENGTH_SHORT).show();
         } else {
             int[] rect = getPipRect(THIRD_PIP_RECT);
             cast.attach(this, desktopContainer, () -> {
@@ -3678,7 +3388,6 @@ public class MainActivity extends AppCompatActivity {
             });
             cast.show(rect[0], rect[1], rect[2], rect[3]);
             castCardHidden = false;
-            Toast.makeText(this, "投屏已显示", Toast.LENGTH_SHORT).show();
         }
         refreshCastButtonIcon();
     }
@@ -3790,7 +3499,6 @@ public class MainActivity extends AppCompatActivity {
             Log.i(TAG, "【画中画】点击关闭");
             PipDisplayManager.get().hide(mapPackage);
             appliedMapPipPackage = null;
-            Toast.makeText(this, "画中画地图已关闭", Toast.LENGTH_SHORT).show();
             refreshFloatingMapButtonIcon();
             return;
         }
@@ -3809,7 +3517,6 @@ public class MainActivity extends AppCompatActivity {
                 : PipDisplayManager.get().show(this, mapPackage);
         if (shown) {
             appliedMapPipPackage = mapPackage;
-            Toast.makeText(this, "画中画地图已显示", Toast.LENGTH_SHORT).show();
         }
         refreshFloatingMapButtonIcon();
     }
@@ -3871,9 +3578,6 @@ public class MainActivity extends AppCompatActivity {
             if (!exitedDetail) {
                 Log.i(TAG, "【悬浮地图】点击关闭悬浮");
                 cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
-                Toast.makeText(this, "悬浮地图已关闭", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
             }
         } else if (exitedDetail || canShowFloatMap()) {
             Log.i(TAG, "【悬浮地图】点击开启悬浮");
@@ -3896,8 +3600,6 @@ public class MainActivity extends AppCompatActivity {
      */
     private void verifyFloatMapShown() {
         if (cn.youth996.ui.core.YouthAccessibilityService.getInstance() == null) {
-            // 无障碍未就绪时无法确认，保持原提示
-            Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
             return;
         }
         if (handler == null) {
@@ -3905,9 +3607,7 @@ public class MainActivity extends AppCompatActivity {
         }
         handler.postDelayed(() -> {
             String mapPackage = getMapPackage();
-            if (cn.youth996.ui.core.YouthAccessibilityService.hasVisibleWindow(mapPackage)) {
-                Toast.makeText(this, "悬浮地图已显示", Toast.LENGTH_SHORT).show();
-            } else {
+            if (!cn.youth996.ui.core.YouthAccessibilityService.hasVisibleWindow(mapPackage)) {
                 Log.w(TAG, "【悬浮地图】未检测到高德窗口，撤销开启状态");
                 cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
                 Toast.makeText(this, "请先打开高德地图，再开启悬浮地图",
@@ -4436,7 +4136,6 @@ public class MainActivity extends AppCompatActivity {
             wallpaperVideoView.start();
         }
         startVehicleStatePolling();
-        startNavMonitor();
         scheduleWallpaperRotation();
         if (weatherManager != null) {
             weatherManager.fetchIfStale(WEATHER_REFRESH_INTERVAL_MS, this::applyWeatherInfo);
@@ -4503,7 +4202,6 @@ public class MainActivity extends AppCompatActivity {
         // 悬浮地图是系统级悬浮窗，只有桌面窗口真正拥有焦点时才允许显示。
         // 这样在切换主题 recreate、设置弹窗、系统下拉面板等场景下不会浮在非桌面内容之上。
         desktopWindowFocused = hasFocus;
-        Log.d(TAG, "【焦点】desktopWindowFocused=" + hasFocus);
         if (hasFocus) {
             // 弹窗 / 应用列表 / 输入法等窗口关闭后，重新把内容铺回系统栏后面
             layoutUnderSystemBars();
@@ -4582,20 +4280,14 @@ public class MainActivity extends AppCompatActivity {
      */
     private void checkNotificationPermissionOnResume() {
         if (musicPlayerManager != null) {
-            android.util.Log.i(TAG, "【权限恢复检查】正在检查通知监听器权限状态...");
-            
             NotificationMonitor monitor = getNotificationMonitor();
             if (monitor != null) {
                 boolean hasPermission = monitor.checkNotificationListenerPermission();
                 
                 if (hasPermission) {
-                    android.util.Log.i(TAG, "【权限恢复检查】✓ 权限已授予");
                     if (!monitor.isListeningForNotifications()) {
-                        android.util.Log.i(TAG, "【权限恢复检查】正在重新启动监听...");
                         monitor.restartMonitoring();
                     }
-                } else {
-                    android.util.Log.w(TAG, "【权限恢复检查】✗ 权限未授予，需要通过 ADB 授权");
                 }
             }
         }
@@ -4616,13 +4308,9 @@ public class MainActivity extends AppCompatActivity {
      * ADB 权限授予后由 SettingsSystemFragment 调用
      */
     public void restartMusicMonitoring() {
-        android.util.Log.i(TAG, "【音乐监听重启】开始重启音乐监听...");
-        
+
         if (musicPlayerManager != null) {
             musicPlayerManager.restartListening();
-            android.util.Log.i(TAG, "【音乐监听重启】✓ 音乐监听已重新启动");
-        } else {
-            android.util.Log.w(TAG, "【音乐监听重启】✗ MusicPlayerManager 未初始化");
         }
     }
 
@@ -4662,7 +4350,6 @@ public class MainActivity extends AppCompatActivity {
         if (handler != null && timeUpdateRunnable != null) {
             handler.removeCallbacks(timeUpdateRunnable);
         }
-        stopNavMonitor();
         // 只有仍是当前宿主时才清空，避免主题切换 recreate 时旧实例误清新实例
         if (instance == this) {
             instance = null;

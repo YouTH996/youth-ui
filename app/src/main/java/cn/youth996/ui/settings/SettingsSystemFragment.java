@@ -344,7 +344,7 @@ public class SettingsSystemFragment extends Fragment {
     }
 
     /**
-     * ADB 授权是否完整生效（写设置、悬浮窗、用量统计、通知监听、无障碍）
+     * ADB 授权是否完整生效（写设置、悬浮窗、通知监听、无障碍）
      */
     private boolean isAdbAuthorized() {
         return getContext() != null && AdbAuthorizationKeeper.hasRequiredSettings(requireContext());
@@ -461,7 +461,6 @@ public class SettingsSystemFragment extends Fragment {
     private void wakeAdbPage() {
         if (getContext() == null) return;
         final Context context = requireContext();
-        Toast.makeText(context, "正在打开 ADB 开关页…", Toast.LENGTH_SHORT).show();
 
         writeDevToolsVerifyFlag(context);
 
@@ -618,7 +617,6 @@ public class SettingsSystemFragment extends Fragment {
             textAdbStatus.setOnClickListener(v -> {
                 if (isAdded() && AdbAuthorizationKeeper.isEnabled(requireContext()) && !isAdbAuthorized()) {
                     AdbAuthorizationKeeper.restoreSavedServices(requireContext());
-                    Toast.makeText(requireContext(), "正在检查已记录的权限", Toast.LENGTH_SHORT).show();
                 }
             });
         }
@@ -847,8 +845,6 @@ public class SettingsSystemFragment extends Fragment {
                     refreshFloatMapApp();
                     // 地图画中画开启时立即切换到新应用
                     applyCardPipSettings();
-                    Toast.makeText(requireContext(), "已设置默认地图: " + packageName,
-                            Toast.LENGTH_SHORT).show();
                 });
     }
 
@@ -863,8 +859,6 @@ public class SettingsSystemFragment extends Fragment {
                     refreshMusicApp();
                     // 音乐画中画开启时立即切换到新应用
                     applyCardPipSettings();
-                    Toast.makeText(requireContext(), "已设置默认音乐: " + packageName,
-                            Toast.LENGTH_SHORT).show();
                 });
     }
 

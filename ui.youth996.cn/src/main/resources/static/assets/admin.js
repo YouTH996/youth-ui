@@ -248,7 +248,6 @@
         try {
           var response = await http.put('/settings', this.settings);
           this.settings = response.data;
-          this.showToast('站点设置已保存');
         } catch (error) {
           this.showToast(this.messageFrom(error, '保存失败'), 'error');
         } finally {
@@ -294,7 +293,6 @@
             return item.key === updated.key ? updated : item;
           });
           this.closeContent();
-          this.showToast('页面内容已保存');
         } catch (error) {
           this.showToast(this.messageFrom(error, '保存失败'), 'error');
         } finally {
@@ -354,7 +352,6 @@
           var response = await http.get('/versions');
           this.versions = response.data;
           this.closeVersion();
-          this.showToast(modal.id ? '版本已更新' : '版本已发布');
         } catch (error) {
           this.showToast(this.messageFrom(error, '保存失败'), 'error');
         } finally {
@@ -370,7 +367,6 @@
           this.versions = this.versions.filter(function (item) {
             return item.id !== version.id;
           });
-          this.showToast('版本已删除');
         } catch (error) {
           this.showToast(this.messageFrom(error, '删除失败'), 'error');
         }
@@ -423,7 +419,6 @@
         }
         try {
           await http.delete('/chat/messages/' + message.id);
-          this.showToast('消息已删除');
           if (this.chatMessages.length === 1 && this.chatPage > 0) {
             this.chatPage -= 1;
           }
@@ -512,7 +507,6 @@
           var response = await http.post('/chat/banned-words', { word: word });
           this.bannedWords.unshift(response.data);
           this.bannedWordInput = '';
-          this.showToast('已添加违禁词：' + response.data.word, 'success');
         } catch (error) {
           this.showToast(this.messageFrom(error, '添加失败'), 'error');
         } finally {
@@ -528,7 +522,6 @@
           this.bannedWords = this.bannedWords.filter(function (item) {
             return item.id !== word.id;
           });
-          this.showToast('已删除', 'success');
         } catch (error) {
           this.showToast(this.messageFrom(error, '删除失败'), 'error');
         }
@@ -576,7 +569,6 @@
         }
         try {
           await http.post('/chat/users/' + user.id + '/tag', { tag: input });
-          this.showToast(input.trim() ? '标签已更新' : '标签已清除');
           await this.loadChatUsers();
         } catch (error) {
           this.showToast(this.messageFrom(error, '标签设置失败'), 'error');
@@ -588,7 +580,6 @@
         }
         try {
           await http.post('/chat/users/' + user.id + '/ban', { reason: '管理员封禁' });
-          this.showToast('用户已封禁');
           await this.loadChatUsers();
         } catch (error) {
           this.showToast(this.messageFrom(error, '封禁失败'), 'error');
@@ -600,7 +591,6 @@
         }
         try {
           await http.post('/chat/users/' + user.id + '/unban');
-          this.showToast('用户已解封');
           await this.loadChatUsers();
         } catch (error) {
           this.showToast(this.messageFrom(error, '解封失败'), 'error');

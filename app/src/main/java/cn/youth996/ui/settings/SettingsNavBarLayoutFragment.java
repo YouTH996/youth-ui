@@ -166,7 +166,6 @@ public class SettingsNavBarLayoutFragment extends Fragment {
         });
         view.findViewById(R.id.btn_nav_cancel).setOnClickListener(v -> {
             if (!dirty) {
-                toast("没有未保存的修改");
                 return;
             }
             initDraft();
@@ -175,7 +174,6 @@ public class SettingsNavBarLayoutFragment extends Fragment {
         view.findViewById(R.id.btn_nav_save).setOnClickListener(v -> {
             persistDraft();
             refreshAll();
-            toast("已保存");
         });
     }
 

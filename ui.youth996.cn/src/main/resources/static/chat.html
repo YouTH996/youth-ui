@@ -96,7 +96,7 @@
             <span class="room-avatar lg">{{ initial(activeRoom.name) }}</span>
             <div>
               <h2>{{ activeRoom.name }}</h2>
-              <p>{{ activeRoom.description || '欢迎交流' }}</p>
+              <p aria-live="polite">{{ roomNotice || activeRoom.description || '欢迎交流' }}</p>
             </div>
           </div>
           <div class="chat-head-side">
@@ -498,6 +498,6 @@
 
 <script src="/vendor/vue.min.js"></script>
 <script src="/vendor/axios.min.js"></script>
-<script src="/assets/chat.js?v=20261213-7"></script>
+<script src="/assets/chat.js?v=20261218-1"></script>
 </body>
 </html>
