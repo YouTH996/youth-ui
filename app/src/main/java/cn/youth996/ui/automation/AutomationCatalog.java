@@ -1,5 +1,7 @@
 package cn.youth996.ui.automation;
 
+import android.content.pm.PackageManager;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -12,6 +14,8 @@ import java.util.List;
  */
 public final class AutomationCatalog {
 
+    public static final String ACTION_DESKTOP = "desktop";
+    public static final String SOURCE_BOOT = "boot";
     public static final String SOURCE_FEATURE = "feature";
     public static final String SOURCE_VEHICLE = "vehicle";
     /** ADAS 状态（LCC/智能领航），来自 accore 的 ADAS 指令 */
@@ -111,6 +115,7 @@ public final class AutomationCatalog {
 
     static {
         List<Feature> conditions = new ArrayList<>();
+        conditions.add(new Feature(SOURCE_BOOT, "boot_completed", "开机启动", null, null));
         // 空调 / 灯光 / 充电
         conditions.add(feature("AC_POWER_STATE", "空调开关", ON_OFF, ON_OFF_VALUES));
         conditions.add(feature("AC_DEFROST_FRONT_STATE", "前除霜", ON_OFF, ON_OFF_VALUES));
@@ -192,6 +197,7 @@ public final class AutomationCatalog {
         List<ActionDef> actions = new ArrayList<>();
         // 通用动作
         actions.add(new ActionDef("app", "", "操作APP", null, null, "选择应用"));
+        actions.add(new ActionDef(ACTION_DESKTOP, "", "返回桌面", null, null, null));
         actions.add(new ActionDef("delay", "", "延迟执行", null, null, "延迟毫秒"));
         actions.add(new ActionDef("tts", "", "语音播报", null, null, "播报内容"));
         actions.add(new ActionDef("music", "", "音乐控制",
@@ -337,6 +343,7 @@ public final class AutomationCatalog {
     }
 
     public static String describeCondition(AutomationTask.Condition condition) {
+        if (SOURCE_BOOT.equals(condition.source)) return "车机开机完成";
         Feature feature = feature(condition.source, condition.key);
         String label = feature != null ? feature.label : condition.key;
         String valueText = feature != null ? optionLabel(feature, condition.value)
@@ -344,14 +351,27 @@ public final class AutomationCatalog {
         return label + " " + opLabel(condition.op) + " " + valueText;
     }
 
-    public static String describeAction(AutomationTask.Action action) {
+    public static String resolveAppLabel(PackageManager pm, String packageName) {
+        if (packageName == null || packageName.isEmpty()) return "选择应用";
+        try {
+            CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0));
+            if (label != null && label.length() > 0) return label.toString();
+        } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
+            // 应用已卸载或不可见时，保留包名便于识别原任务。
+        }
+        return packageName;
+    }
+
+    private static String describeAction(PackageManager pm, AutomationTask.Action action) {
         switch (action.type) {
+            case ACTION_DESKTOP:
+                return "返回桌面";
             case "delay":
                 return "延迟 " + action.delayMs + "ms";
             case "tts":
                 return "播报「" + action.text + "」";
             case "app":
-                return action.packageName.isEmpty() ? "打开应用" : "打开 " + action.packageName;
+                return action.packageName.isEmpty() ? "打开应用" : "打开 " + resolveAppLabel(pm, action.packageName);
             case "volume":
                 return "音量 " + action.value;
             case "trunk":
@@ -373,7 +393,7 @@ public final class AutomationCatalog {
     }
 
     /** 生成任务列表里的一行摘要 */
-    public static String describeTask(AutomationTask task) {
+    public static String describeTask(PackageManager pm, AutomationTask task) {
         if (task.conditions.isEmpty()) {
             return "未设置触发条件";
         }
@@ -391,7 +411,7 @@ public final class AutomationCatalog {
                 if (i > 0) {
                     builder.append("、");
                 }
-                builder.append(describeAction(task.actions.get(i)));
+                builder.append(describeAction(pm, task.actions.get(i)));
             }
         }
         return builder.toString();

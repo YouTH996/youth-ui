@@ -222,11 +222,12 @@ public class AutomationEditorDialog extends DialogFragment {
             }
         } else {
             List<AutomationCatalog.ActionDef> defs = AutomationCatalog.actions();
-            for (int i = 0; i < defs.size(); i++) {
-                if (i == 5) {
+            boolean vehicleGroup = false;
+            for (AutomationCatalog.ActionDef def : defs) {
+                if (!vehicleGroup && "feature".equals(def.type)) {
+                    vehicleGroup = true;
                     addChipSpacer();
                 }
-                final AutomationCatalog.ActionDef def = defs.get(i);
                 addChip(def.label, v -> addAction(def));
             }
         }
@@ -367,7 +368,7 @@ public class AutomationEditorDialog extends DialogFragment {
             AutomationCatalog.Feature feature = features.get(position);
             condition.source = feature.source;
             condition.key = feature.key;
-            bindConditionValue(condition, spValue, editValue);
+            bindConditionValue(condition, spOp, spValue, editValue);
         });
 
         int opIndex = 0;
@@ -379,7 +380,7 @@ public class AutomationEditorDialog extends DialogFragment {
         setupSpinner(spOp, AutomationCatalog.OP_LABELS, opIndex, position ->
                 condition.op = AutomationCatalog.OP_CODES[position]);
 
-        bindConditionValue(condition, spValue, editValue);
+        bindConditionValue(condition, spOp, spValue, editValue);
 
         row.findViewById(R.id.btn_condition_delete).setOnClickListener(v -> {
             task.conditions.remove(condition);
@@ -388,8 +389,15 @@ public class AutomationEditorDialog extends DialogFragment {
         conditionContainer.addView(row);
     }
 
-    private void bindConditionValue(final AutomationTask.Condition condition, Spinner spValue,
+    private void bindConditionValue(final AutomationTask.Condition condition, Spinner spOp, Spinner spValue,
                                     EditText editValue) {
+        boolean boot = AutomationCatalog.SOURCE_BOOT.equals(condition.source);
+        spOp.setVisibility(boot ? View.GONE : View.VISIBLE);
+        if (boot) {
+            spValue.setVisibility(View.GONE);
+            editValue.setVisibility(View.GONE);
+            return;
+        }
         AutomationCatalog.Feature feature =
                 AutomationCatalog.feature(condition.source, condition.key);
         if (feature != null && feature.hasOptions()) {
@@ -460,9 +468,10 @@ public class AutomationEditorDialog extends DialogFragment {
                     action.value = def.optionValues[position]);
         } else if ("app".equals(action.type)) {
             textApp.setVisibility(View.VISIBLE);
-            textApp.setText(resolveAppLabel(action.packageName));
+            textApp.setText(AutomationCatalog.resolveAppLabel(
+                    requireContext().getPackageManager(), action.packageName));
             textApp.setOnClickListener(v -> showAppPicker(action, textApp));
-        } else {
+        } else if (!AutomationCatalog.ACTION_DESKTOP.equals(action.type)) {
             editParam.setVisibility(View.VISIBLE);
             configureActionInput(action, editParam);
         }
@@ -574,18 +583,6 @@ public class AutomationEditorDialog extends DialogFragment {
                 .setNegativeButton("取消", null)
                 .create();
         dialog.show();
-    }
-
-    private String resolveAppLabel(String packageName) {
-        if (packageName == null || packageName.isEmpty()) {
-            return "选择应用";
-        }
-        try {
-            PackageManager pm = requireContext().getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString();
-        } catch (Exception e) {
-            return packageName;
-        }
     }
 
     // ==================== 工具 ====================

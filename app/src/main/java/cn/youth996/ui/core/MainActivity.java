@@ -1116,6 +1116,7 @@ public class MainActivity extends AppCompatActivity {
         }
         recyclerCarCards.setLayoutManager(new GridLayoutManager(this, 3));
         recyclerCarCards.setClipChildren(false);
+        recyclerCarCards.setItemAnimator(null);
         carCardAdapter = new CarCardGridAdapter(this, this::onCarCardClicked);
         recyclerCarCards.setAdapter(carCardAdapter);
         reloadCarCards();
@@ -1200,24 +1201,27 @@ public class MainActivity extends AppCompatActivity {
                 "BODYWORK_LEFT_REAR_WINDOW", "BODYWORK_RIGHT_REAR_WINDOW"
         };
         int max = -1;
+        boolean complete = true;
         for (String window : windows) {
             Integer value = values.get(window);
-            if (value != null && value > max) {
-                max = value;
+            if (value == null || value < 0 || value > 100) {
+                complete = false;
+            } else {
+                max = Math.max(max, value);
             }
         }
-        return max;
+        // 任一窗开启即可确认，只有四扇窗都已确认关闭时才显示全关。
+        return complete || max > 0 ? max : -1;
     }
 
     /** 控车卡片图标随开关状态切换（打开后显示关闭类操作图标） */
     private void refreshCarCardUi() {
         if (carCardAdapter != null) {
-            carCardAdapter.notifyDataSetChanged();
+            carCardAdapter.refreshStates();
         }
         if (cardManager != null) {
-            cardManager.refreshQuickControls(vehicleDetailVisible);
+            cardManager.refreshQuickControlStates();
         }
-        applyCarCardLayout();
     }
 
     /** 批量回读卡片状态（限频），失败时保持当前图标 */
@@ -1267,15 +1271,12 @@ public class MainActivity extends AppCompatActivity {
                     }
                     int before = CarCardState.version();
                     for (CarCard card : cards) {
-                        Integer value = values.get(card.stateFeature);
+                        // 全车窗只应用一次汇总结果，避免先写左前窗再写全车状态。
+                        Integer value = card.action == CarCard.Action.TOGGLE_ALL_WINDOWS
+                                ? Integer.valueOf(maxWindowValue(values)) : values.get(card.stateFeature);
                         if (value != null) {
                             CarCardState.applyFeatureValue(card, value);
                         }
-                    }
-                    // 全车窗任意一扇打开即显示“关闭车窗”
-                    int anyWindow = maxWindowValue(values);
-                    if (anyWindow >= 0) {
-                        CarCardState.setActive("window_all", anyWindow > 0);
                     }
                     if (CarCardState.version() != before) {
                         refreshCarCardUi();

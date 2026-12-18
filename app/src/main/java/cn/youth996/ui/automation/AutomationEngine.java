@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
 import cn.youth996.ui.carcontrol.CarCard;
 import cn.youth996.ui.carcontrol.CarCardState;
@@ -108,11 +109,53 @@ public final class AutomationEngine {
         executing.clear();
     }
 
+    // 只从受系统保护的 BOOT_COMPLETED 广播进入，进程重建和刷新任务不算开机。
+    private boolean bootHandled;
+
+    public void onBootCompleted() {
+        if (bootHandled) return;
+        bootHandled = true;
+        int count = android.provider.Settings.Global.getInt(context.getContentResolver(),
+                android.provider.Settings.Global.BOOT_COUNT, -1);
+        android.content.SharedPreferences prefs = context.getSharedPreferences(
+                AutomationStore.PREFS_NAME, Context.MODE_PRIVATE);
+        if (count >= 0) {
+            if (prefs.getInt("last_handled_boot", -1) == count) return;
+            prefs.edit().putInt("last_handled_boot", count).apply();
+        }
+        for (AutomationTask task : AutomationStore.all(context)) {
+            if (!task.enabled || !hasBootCondition(task)) continue;
+            AutomationTask check = task.copy();
+            check.conditions.removeIf(c -> AutomationCatalog.SOURCE_BOOT.equals(c.source));
+            if (check.conditions.isEmpty() || AutomationTask.LOGIC_OR.equals(task.logic)) {
+                trigger(task);
+            } else {
+                evaluateTask(check, (matched, known) -> {
+                    if (known && matched) trigger(task);
+                });
+            }
+        }
+    }
+
+    private static boolean hasBootCondition(AutomationTask task) {
+        for (AutomationTask.Condition c : task.conditions) {
+            if (AutomationCatalog.SOURCE_BOOT.equals(c.source)) return true;
+        }
+        return false;
+    }
+
+    private void trigger(AutomationTask task) {
+        if (executing.add(task.id)) runActions(task, () -> executing.remove(task.id));
+    }
+
     private void tickAll(Runnable done) {
         List<AutomationTask> tasks = AutomationStore.all(context);
         List<AutomationTask> enabled = new ArrayList<>();
         for (AutomationTask task : tasks) {
             if (task.enabled && !task.conditions.isEmpty()) {
+                // 开机事件在普通轮询时恒为假。仅“或”组合还需要监听其余条件。
+                if (hasBootCondition(task) && (task.conditions.size() == 1
+                        || !AutomationTask.LOGIC_OR.equals(task.logic))) continue;
                 enabled.add(task);
             }
         }
@@ -137,10 +180,7 @@ public final class AutomationEngine {
                 } else {
                     boolean previous = Boolean.TRUE.equals(lastMatched.get(task.id));
                     lastMatched.put(task.id, matched);
-                    if (matched && !previous && !executing.contains(task.id)) {
-                        executing.add(task.id);
-                        runActions(task, () -> executing.remove(task.id));
-                    }
+                    if (matched && !previous) trigger(task);
                 }
             }
             evaluateTaskAt(tasks, index + 1, done);
@@ -207,6 +247,11 @@ public final class AutomationEngine {
             return;
         }
         AutomationTask.Condition condition = task.conditions.get(index);
+        if (AutomationCatalog.SOURCE_BOOT.equals(condition.source)) {
+            results.add(false);
+            evaluateAt(task, index + 1, results, state, adas, eval, callback);
+            return;
+        }
         if (AutomationCatalog.SOURCE_VEHICLE.equals(condition.source)) {
             int actual = vehicleValue(state, condition.key);
             results.add(actual >= 0 && compare(actual, condition.op, condition.value));
@@ -373,6 +418,14 @@ public final class AutomationEngine {
                 return;
             case "tts":
                 speak(action.text);
+                break;
+            case AutomationCatalog.ACTION_DESKTOP:
+                try {
+                    context.startActivity(new Intent(context, MainActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (RuntimeException e) {
+                    android.util.Log.e("AutomationEngine", "返回桌面失败", e);
+                }
                 break;
             case "app":
                 launchApp(action.packageName);

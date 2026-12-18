@@ -9,6 +9,7 @@ import android.util.Log;
 
 
 import cn.youth996.ui.adb.AdbAuthorizationKeeper;
+import cn.youth996.ui.automation.AutomationEngine;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.service.GlobalBarService;
 
@@ -30,6 +31,7 @@ public class BootReceiver extends BroadcastReceiver {
         if ("android.intent.action.BOOT_COMPLETED".equals(action)) {
             Log.d(TAG, "接收到启动完成广播");
             handleBootCompleted(context);
+            AutomationEngine.get(context).onBootCompleted();
         } else if ("android.intent.action.QUICKBOOT_POWERON".equals(action)) {
             Log.d(TAG, "接收到快速开机广播");
             handleBootCompleted(context);

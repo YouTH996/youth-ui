@@ -55,7 +55,8 @@ public class AutomationTaskAdapter extends RecyclerView.Adapter<AutomationTaskAd
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         AutomationTask task = items.get(position);
         holder.textName.setText(task.name);
-        holder.textSummary.setText(AutomationCatalog.describeTask(task));
+        holder.textSummary.setText(AutomationCatalog.describeTask(
+                holder.itemView.getContext().getPackageManager(), task));
         holder.switchEnabled.setOnCheckedChangeListener(null);
         holder.switchEnabled.setChecked(task.enabled);
         holder.switchEnabled.setOnCheckedChangeListener((buttonView, isChecked) -> {

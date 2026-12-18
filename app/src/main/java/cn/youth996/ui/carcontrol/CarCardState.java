@@ -59,7 +59,7 @@ public final class CarCardState {
     public static synchronized void setLevel(String id, int level) {
         int value = Math.max(0, Math.min(level, 2));
         Integer old = LEVEL.get(id);
-        if (old != null && old == value) {
+        if ((old == null ? 0 : old) == value) {
             return;
         }
         if (value == 0) {

@@ -433,26 +433,8 @@ public class CardManager {
             TextView label = item.findViewById(R.id.text_quick_control_label);
             label.setText(card.label);
             label.setTextColor(labelColor);
-            try {
-                InputStream is = activity.getAssets().open("webui/img/widget/" + CarCardState.iconFor(card));
-                Bitmap bitmap = BitmapFactory.decodeStream(is);
-                icon.setImageBitmap(bitmap);
-                // 已开启的卡片用主题色高亮，弥补开/关图标差异不明显的问题
-                if (CarCardState.isActive(card)) {
-                    icon.setColorFilter(activity.getResources().getColor(R.color.dark_tech_accent),
-                            PorterDuff.Mode.SRC_IN);
-                } else {
-                    applyMonochromeTint(icon);
-                }
-                icon.setScaleX(0.7f);
-                icon.setScaleY(0.7f);
-                icon.setAlpha(0.35f);
-                icon.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                        .setDuration(200).start();
-                is.close();
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
+            item.setTag(R.id.container_quick_controls, card);
+            updateQuickIcon(icon, card);
             item.setOnClickListener(v -> {
                 if (quickControlClickListener != null) {
                     quickControlClickListener.onQuickControlClick(card);
@@ -463,6 +445,40 @@ public class CardManager {
         }
     }
     
+    /** 轮询只更新已变化的图标，保留现有按钮、触摸反馈和布局。 */
+    public void refreshQuickControlStates() {
+        if (vehicleControlCard == null) return;
+        LinearLayout container = vehicleControlCard.findViewById(R.id.container_quick_controls);
+        if (container == null) return;
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View item = container.getChildAt(i);
+            Object card = item.getTag(R.id.container_quick_controls);
+            if (card instanceof CarCard) {
+                updateQuickIcon(item.findViewById(R.id.img_quick_control_icon), (CarCard) card);
+            }
+        }
+    }
+
+    private void updateQuickIcon(ImageView icon, CarCard card) {
+        boolean active = CarCardState.isActive(card);
+        if (Boolean.valueOf(active).equals(icon.getTag(R.id.img_quick_control_icon))) return;
+        String name = active ? card.iconOn : card.icon;
+        try (InputStream stream = activity.getAssets().open("webui/img/widget/" + name)) {
+            Bitmap bitmap = BitmapFactory.decodeStream(stream);
+            if (bitmap == null) return;
+            icon.setImageBitmap(bitmap);
+            if (active) {
+                icon.setColorFilter(activity.getResources().getColor(R.color.dark_tech_accent),
+                        PorterDuff.Mode.SRC_IN);
+            } else {
+                applyMonochromeTint(icon);
+            }
+            icon.setTag(R.id.img_quick_control_icon, active);
+        } catch (IOException e) {
+            android.util.Log.w("CardManager", "加载快捷控制图标失败 " + name, e);
+        }
+    }
+
     private void setupTirePressureCard() {
         ImageView imgCarTy = tirePressureCard.findViewById(R.id.img_car_ty);
         

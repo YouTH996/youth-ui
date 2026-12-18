@@ -50,9 +50,27 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
         this.activeTint = ContextCompat.getColor(context, R.color.dark_tech_accent);
     }
 
+    private int[] displayedStates = new int[0];
+
+    private int displayState(CarCard card) {
+        return (CarCardState.isActive(card) ? 4 : 0) + CarCardState.levelOf(card);
+    }
+
+    public void refreshStates() {
+        for (int i = 0; i < items.size(); i++) {
+            int state = displayState(items.get(i));
+            if (displayedStates[i] != state) {
+                displayedStates[i] = state;
+                notifyItemChanged(i);
+            }
+        }
+    }
+
     public void submit(List<CarCard> cards) {
         items.clear();
         items.addAll(cards);
+        displayedStates = new int[items.size()];
+        for (int i = 0; i < items.size(); i++) displayedStates[i] = displayState(items.get(i));
         notifyDataSetChanged();
     }
 
@@ -67,6 +85,7 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         CarCard card = items.get(position);
+        displayedStates[position] = displayState(card);
         holder.textLabel.setText(card.label);
         String iconName = CarCardState.iconFor(card);
         Bitmap icon = loadIcon(iconName);
@@ -90,16 +109,6 @@ public class CarCardGridAdapter extends RecyclerView.Adapter<CarCardGridAdapter.
             holder.textLevel.setVisibility(View.VISIBLE);
         } else {
             holder.textLevel.setVisibility(View.GONE);
-        }
-        // 图标切换（打开/关闭）时做一次弹出动画，让状态变化可见
-        Object lastIcon = holder.imgIcon.getTag(R.id.img_car_card_icon);
-        if (!iconName.equals(lastIcon)) {
-            holder.imgIcon.setTag(R.id.img_car_card_icon, iconName);
-            holder.imgIcon.setScaleX(0.7f);
-            holder.imgIcon.setScaleY(0.7f);
-            holder.imgIcon.setAlpha(0.35f);
-            holder.imgIcon.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                    .setDuration(200).start();
         }
         applyCardStyle(holder.itemView);
         holder.itemView.setOnClickListener(v -> {
