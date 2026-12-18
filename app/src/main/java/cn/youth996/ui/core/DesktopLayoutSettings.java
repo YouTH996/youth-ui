@@ -144,6 +144,10 @@ public final class DesktopLayoutSettings {
     private DesktopLayoutSettings() {
     }
 
+    public static java.util.Set<String> defaultHiddenStatus() {
+        return DEFAULT_HIDDEN_STATUS;
+    }
+
     /** 全部区域（顺序即设置页里的下拉顺序） */
     public static List<String> sections() {
         return SECTIONS;
