@@ -116,7 +116,10 @@ public final class TurnCameraWindow {
      *   1. 并线时灯短暂熄灭不应导致窗口反复开关；
      *   2. 实际行驶中转向灯回正时车辆往往还没完成转向，留几秒继续看侧后方。
      */
-    private static final long CLOSE_DELAY_MS = 4000L;
+    private static final String KEY_CLOSE_SECONDS = "turn_camera_close_seconds";
+    public static final int MIN_CLOSE_SECONDS = 1;
+    public static final int MAX_CLOSE_SECONDS = 10;
+    private static final int DEFAULT_CLOSE_SECONDS = 4;
     /** 窗口最短显示时长：轻拨变道灯只闪几下，避免窗口一闪而过 */
     private static final long MIN_SHOW_MS = 3000L;
     /** 直连取流启动后等待第一帧画面的时间，超时视为没有视频信号 */
@@ -143,7 +146,7 @@ public final class TurnCameraWindow {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    /** 视角切换与延时关窗跑在后台线程：桌面主线程会被无障碍事件占用，定时器不可靠 */
+    /** 视角切换使用后台线程 */
     private final ExecutorService io = Executors.newCachedThreadPool();
 
     private Activity host;
@@ -222,6 +225,20 @@ public final class TurnCameraWindow {
     public static boolean isEnabled(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(KEY_ENABLED, false);
+    }
+
+    private static int clampCloseSeconds(int seconds) {
+        return Math.max(MIN_CLOSE_SECONDS, Math.min(MAX_CLOSE_SECONDS, seconds));
+    }
+
+    public static int getCloseSeconds(Context context) {
+        return clampCloseSeconds(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_CLOSE_SECONDS, DEFAULT_CLOSE_SECONDS));
+    }
+
+    public static void setCloseSeconds(Context context, int seconds) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_CLOSE_SECONDS, clampCloseSeconds(seconds)).apply();
     }
 
     /** 保存转向小窗影像开关 */
@@ -807,43 +824,35 @@ public final class TurnCameraWindow {
             pendingDirection = 0;
             return;
         }
-        final int token = ++closeToken;
-        io.execute(() -> {
-            SystemClock.sleep(CLOSE_DELAY_MS);
-            main.post(() -> {
-                if (token == closeToken) {
-                    closeWindow();
-                }
-            });
-        });
+        // 从熄灯时开始计时，不叠加手动关闭的最短展示时间。
+        postClose(getCloseSeconds(host) * 1000L);
     }
 
-    private void closeWindow() {
-        closeWindowInternal(false);
+    private void postClose(long delayMs) {
+        final int token = ++closeToken;
+        main.postDelayed(() -> {
+            if (token == closeToken && !reverseGear) finishClose(false);
+        }, delayMs);
     }
 
     private void closeWindowInternal(boolean immediate) {
+        if (!immediate && windowShowing) {
+            long remain = MIN_SHOW_MS - (SystemClock.elapsedRealtime() - windowShownAt);
+            if (remain > 0) {
+                postClose(remain);
+                return;
+            }
+        }
+        finishClose(immediate);
+    }
+
+    private void finishClose(boolean immediate) {
+        closeToken++;
         clickToken++;
         appliedButtonId = null;
         if (!windowShowing) {
             pendingDirection = 0;
             return;
-        }
-        if (!immediate) {
-            // 轻拨变道灯会让窗口一闪而过，保证至少显示一段时间
-            long remain = MIN_SHOW_MS - (SystemClock.elapsedRealtime() - windowShownAt);
-            if (remain > 0) {
-                final int token = ++closeToken;
-                io.execute(() -> {
-                    SystemClock.sleep(remain);
-                    main.post(() -> {
-                        if (token == closeToken) {
-                            closeWindow();
-                        }
-                    });
-                });
-                return;
-            }
         }
         windowShowing = false;
         if (directMode) {

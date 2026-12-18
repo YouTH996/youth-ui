@@ -26,6 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -139,6 +140,7 @@ public class SettingsSystemFragment extends Fragment {
         switchMusicPipMode = view.findViewById(R.id.switch_music_pip_mode);
         switchOnlineLyrics = view.findViewById(R.id.switch_online_lyrics);
         switchTurnCamera = view.findViewById(R.id.switch_turn_camera);
+        bindTurnCameraDelay(view);
 
         radioGroupLayoutMode = view.findViewById(R.id.radio_group_layout_mode);
         radioLayoutTwo = view.findViewById(R.id.radio_layout_two);
@@ -1882,5 +1884,25 @@ public class SettingsSystemFragment extends Fragment {
                             @Override
                             public void onPermissionGranted() {}
                         });
+    }
+
+    private void bindTurnCameraDelay(View view) {
+        SeekBar delay = view.findViewById(R.id.turn_camera_delay);
+        TextView value = view.findViewById(R.id.turn_camera_delay_value);
+        int seconds = TurnCameraWindow.getCloseSeconds(requireContext());
+        delay.setMax(TurnCameraWindow.MAX_CLOSE_SECONDS - TurnCameraWindow.MIN_CLOSE_SECONDS);
+        delay.setProgress(seconds - TurnCameraWindow.MIN_CLOSE_SECONDS);
+        value.setText(seconds + " 秒");
+        delay.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int selected = progress + TurnCameraWindow.MIN_CLOSE_SECONDS;
+                value.setText(selected + " 秒");
+                TurnCameraWindow.setCloseSeconds(bar.getContext(), selected);
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
     }
 }
