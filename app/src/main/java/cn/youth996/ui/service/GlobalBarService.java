@@ -159,20 +159,17 @@ public class GlobalBarService extends Service {
     // ==================== 状态栏灵动岛（桌面在前台时显示） ====================
     private View islandContainer;
     private ImageView islandWave;
-    private TextView islandTitle;
     private TextView islandLyric;
     private Bitmap islandWaveIdle;
     private Bitmap[] islandWaveFrames;
     private int islandWaveIndex;
     private Runnable islandWaveTask;
-    private String islandTitleText = "";
     private String islandLyricText = "";
     private boolean islandPlaying;
     /** 桌面里的播放器把歌曲 / 歌词状态同步过来，全局栏直接复用 */
     private final MusicPlayerManager.IslandStateListener islandListener =
-            (title, lyric, playing) -> {
-                islandTitleText = title == null ? "" : title;
-                islandLyricText = lyric == null ? "" : lyric;
+            (text, playing) -> {
+                islandLyricText = text;
                 islandPlaying = playing;
                 applyIslandState();
             };
@@ -538,7 +535,6 @@ public class GlobalBarService extends Service {
         batteryView = null;
         islandContainer = null;
         islandWave = null;
-        islandTitle = null;
         islandLyric = null;
         islandWaveIdle = null;
         islandWaveFrames = null;
@@ -817,7 +813,6 @@ public class GlobalBarService extends Service {
         // 灵动岛歌词区：桌面在前台时显示当前歌曲与歌词，与桌面状态栏一致
         islandContainer = root.findViewById(R.id.island_lyric_container);
         islandWave = root.findViewById(R.id.img_island_wave);
-        islandTitle = root.findViewById(R.id.text_island_title);
         islandLyric = root.findViewById(R.id.text_island_lyric);
         if (islandLyric != null) {
             islandLyric.setSelected(true); // 触发跑马灯滚动
@@ -827,9 +822,6 @@ public class GlobalBarService extends Service {
         int textColor = statusBarTextColor();
         if (textTime != null) {
             textTime.setTextColor(textColor);
-        }
-        if (islandTitle != null) {
-            islandTitle.setTextColor(textColor);
         }
         if (islandLyric != null) {
             islandLyric.setTextColor(textColor);
@@ -878,9 +870,8 @@ public class GlobalBarService extends Service {
         boolean visible = desktopForeground
                 && DesktopLayoutSettings.isVisible(this,
                         DesktopLayoutSettings.SECTION_STATUS, "lyric")
-                && !(islandTitleText.isEmpty() && islandLyricText.isEmpty());
+                && !islandLyricText.isEmpty();
         islandContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
-        setIslandText(islandTitle, islandTitleText);
         setIslandText(islandLyric, islandLyricText);
         if (visible && islandPlaying) {
             startIslandWave();

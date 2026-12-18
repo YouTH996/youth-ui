@@ -1858,7 +1858,6 @@ public class MainActivity extends AppCompatActivity {
         // 状态栏灵动岛歌词
         View islandContainer = findViewById(R.id.island_lyric_container);
         ImageView imgIslandWave = findViewById(R.id.img_island_wave);
-        TextView textIslandTitle = findViewById(R.id.text_island_title);
         TextView textIslandLyric = findViewById(R.id.text_island_lyric);
 
         Log.d("MainActivity", "Creating MusicPlayerManager...");
@@ -1867,7 +1866,7 @@ public class MainActivity extends AppCompatActivity {
         musicPlayerManager.bindViews(imgAlbumCoverCenter, imgMusicSource, textMusicSource,
                                      textSongTitle, textSongArtist, btnPlayPauseCenter);
         musicPlayerManager.bindLyricsViews(layoutLyrics);
-        musicPlayerManager.bindIslandViews(islandContainer, imgIslandWave, textIslandTitle, textIslandLyric);
+        musicPlayerManager.bindIslandViews(islandContainer, imgIslandWave, textIslandLyric);
         // 封面模糊氛围背景
         musicPlayerManager.bindBlurBackground(imgMusicBlurBg);
         // 圆角裁剪卡片内容（模糊背景不溢出圆角）

@@ -84,7 +84,7 @@
             android:layout_width="wrap_content"
             android:layout_height="28dp" />
 
-        <!-- 灵动岛：固定歌名 + 波形动画 + 当前歌词（有音乐时显示），宽度由「状态栏 → 自定义」里的歌词宽度决定 -->
+        <!-- 灵动岛：波形动画 + 当前歌词或歌名（有音乐时显示），宽度由「状态栏 → 自定义」里的歌词宽度决定 -->
         <LinearLayout
             android:id="@+id/island_lyric_container"
             android:layout_width="320dp"
@@ -101,23 +101,11 @@
                 android:scaleType="fitCenter" />
 
             <TextView
-                android:id="@+id/text_island_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:maxWidth="140dp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:textSize="12sp"
-                android:textColor="@color/statusbar_text"
-                android:fontFamily="sans-serif-medium" />
-
-            <TextView
                 android:id="@+id/text_island_lyric"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:singleLine="true"
                 android:ellipsize="marquee"
                 android:marqueeRepeatLimit="marquee_forever"

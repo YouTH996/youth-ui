@@ -70,7 +70,6 @@ public class MusicPlayerManager {
     // 状态栏灵动岛歌词
     private View islandContainer;
     private ImageView islandWave;
-    private TextView islandTitle;
     private TextView islandLyric;
     private Bitmap waveIdleFrame;
     private Bitmap[] waveFrames;
@@ -91,12 +90,11 @@ public class MusicPlayerManager {
 
     /** 全局状态栏等没有界面的一方，通过该回调复用桌面状态栏的灵动岛内容 */
     public interface IslandStateListener {
-        void onIslandState(String title, String lyric, boolean playing);
+        void onIslandState(String text, boolean playing);
     }
 
     private static final List<IslandStateListener> ISLAND_LISTENERS = new ArrayList<>();
-    private static String sharedIslandTitle = "";
-    private static String sharedIslandLyric = "";
+    private static String sharedIslandText = "";
     private static boolean sharedIslandPlaying;
 
     /** 注册灵动岛状态回调，注册时立即回调一次当前状态 */
@@ -105,7 +103,7 @@ public class MusicPlayerManager {
             return;
         }
         ISLAND_LISTENERS.add(l);
-        l.onIslandState(sharedIslandTitle, sharedIslandLyric, sharedIslandPlaying);
+        l.onIslandState(sharedIslandText, sharedIslandPlaying);
     }
 
     public static void removeIslandStateListener(IslandStateListener l) {
@@ -204,12 +202,11 @@ public class MusicPlayerManager {
     }
     
     /**
-     * 绑定状态栏灵动岛视图：波形动画图标 + 固定歌名 + 当前歌词
+     * 绑定状态栏灵动岛视图：波形动画图标 + 当前歌词（无歌词时显示歌名）
      */
-    public void bindIslandViews(View container, ImageView wave, TextView title, TextView lyric) {
+    public void bindIslandViews(View container, ImageView wave, TextView lyric) {
         this.islandContainer = container;
         this.islandWave = wave;
-        this.islandTitle = title;
         this.islandLyric = lyric;
         if (lyric != null) {
             lyric.setSelected(true); // 触发跑马灯滚动
@@ -234,19 +231,22 @@ public class MusicPlayerManager {
         }
     }
 
-    private void updateIslandLyric(String text) {
-        setTextIfChanged(islandLyric, text == null ? "" : text);
-        updateIslandVisibility();
-        publishIslandState();
+    private static String islandText(String title, List<String> lyrics, int index) {
+        String line = index >= 0 && index < lyrics.size() ? lyrics.get(index) : null;
+        if (line != null && !line.trim().isEmpty()) return line.trim();
+        return title == null ? "" : title.trim();
     }
 
-    /** 把歌名 / 当前歌词 / 播放状态同步给界面外的一方（全局状态栏复用同一份灵动岛内容） */
+    /** 桌面和全局状态栏共用一行文字，不依赖音乐卡片是否显示。 */
     private void publishIslandState() {
-        sharedIslandTitle = currentTitle == null ? "" : currentTitle;
-        sharedIslandLyric = islandLyric == null ? "" : islandLyric.getText().toString();
+        String text = islandText(currentTitle, lyricTexts, currentLyricIndex);
+        setTextIfChanged(islandLyric, text);
+        updateIslandVisibility(!text.isEmpty());
+        if (sharedIslandText.equals(text) && sharedIslandPlaying == isPlaying) return;
+        sharedIslandText = text;
         sharedIslandPlaying = isPlaying;
         for (IslandStateListener l : new ArrayList<>(ISLAND_LISTENERS)) {
-            l.onIslandState(sharedIslandTitle, sharedIslandLyric, sharedIslandPlaying);
+            l.onIslandState(sharedIslandText, sharedIslandPlaying);
         }
     }
 
@@ -262,17 +262,11 @@ public class MusicPlayerManager {
         }
     }
 
-    private void updateIslandVisibility() {
+    private void updateIslandVisibility(boolean hasText) {
         if (islandContainer == null) return;
-        // 用户在「状态栏 → 自定义」里关掉了歌词组件
-        if (!DesktopLayoutSettings.isVisible(activity,
-                DesktopLayoutSettings.SECTION_STATUS, "lyric")) {
-            islandContainer.setVisibility(View.GONE);
-            return;
-        }
-        boolean hasTitle = currentTitle != null && !currentTitle.isEmpty();
-        boolean hasLyric = islandLyric != null && islandLyric.getText().length() > 0;
-        islandContainer.setVisibility(hasTitle || hasLyric ? View.VISIBLE : View.GONE);
+        boolean visible = hasText && DesktopLayoutSettings.isVisible(activity,
+                DesktopLayoutSettings.SECTION_STATUS, "lyric");
+        islandContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
     private void startWaveAnimation() {
@@ -350,8 +344,6 @@ public class MusicPlayerManager {
         boolean hasArtist = currentArtist != null && !currentArtist.isEmpty();
 
         setTextIfChanged(textSongTitle, currentTitle);
-        setTextIfChanged(islandTitle, currentTitle);
-        updateIslandVisibility();
 
         setTextIfChanged(textSongArtist, currentArtist);
         // 未读取到有效歌曲信息时，不展示歌手占位
@@ -417,6 +409,7 @@ public class MusicPlayerManager {
     }
     
     private void updateLyricsDisplay() {
+        publishIslandState();
         if (lyricsContainer == null) return;
 
         if (lyricTexts.isEmpty()) {
@@ -424,15 +417,12 @@ public class MusicPlayerManager {
             lastRenderedIndex = -1;
             lastRenderedLyrics = null;
             lastRenderedLineCount = -1;
-            updateIslandLyric(null);
             return;
         }
 
         if (currentLyricIndex < 0 || currentLyricIndex >= lyricTexts.size()) {
             return;
         }
-
-        updateIslandLyric(lyricTexts.get(currentLyricIndex));
 
         // 歌词更换或卡片尺寸变化（可用高度变化）时重新渲染
         int lineCount = computeLyricLineCount();

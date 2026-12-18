@@ -240,7 +240,7 @@ public final class DesktopLayoutSettings {
         prefs(context).edit().putInt(KEY_STATUS_GAP, Math.max(0, gapDp)).apply();
     }
 
-    /** 歌词组件宽度（dp）：固定宽度后歌词与歌名按比例分配，超长部分跑马灯滚动 */
+    /** 歌词组件宽度（dp）：歌词和歌名共用一行，超长部分跑马灯滚动 */
     public static int getLyricWidth(Context context) {
         return prefs(context).getInt(KEY_LYRIC_WIDTH, DEFAULT_LYRIC_WIDTH);
     }

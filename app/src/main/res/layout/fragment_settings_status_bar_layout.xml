@@ -264,7 +264,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="歌词组件占多宽，歌名与歌词按 1:2 分配，超出部分滚动"
+                        android:text="优先显示当前歌词，无歌词时显示歌名，超出宽度自动滚动"
                         android:textColor="@color/dark_tech_text_secondary"
                         android:textSize="11sp" />
                 </LinearLayout>

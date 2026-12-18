@@ -70,7 +70,7 @@ public final class DesktopLayoutApplier {
                 if (!visible) {
                     view.setVisibility(View.GONE);
                 }
-                // 固定宽度，歌名与歌词按比例分配，避免占位忽宽忽窄把后面的组件顶来顶去
+                // 固定宽度，避免切换歌词和歌名时挤动其他组件
                 int lyricWidth = dp(context, DesktopLayoutSettings.getLyricWidth(context));
                 ViewGroup.LayoutParams params = view.getLayoutParams();
                 if (params != null && params.width != lyricWidth) {
