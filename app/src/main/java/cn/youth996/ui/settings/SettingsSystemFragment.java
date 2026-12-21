@@ -1,8 +1,11 @@
 package cn.youth996.ui.settings;
 
+import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -18,6 +21,8 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -468,7 +473,7 @@ public class SettingsSystemFragment extends Fragment {
         writeDevToolsVerifyFlag(context);
 
         new Thread(() -> {
-            killDevToolsProcessIfAdbReady(context);
+            killDevToolsProcess(context);
             try {
                 Thread.sleep(300);
             } catch (InterruptedException ignored) {
@@ -493,20 +498,73 @@ public class SettingsSystemFragment extends Fragment {
         }
     }
 
-    /** 本机 ADB 可用时结束开发工具旧进程，否则它缓存了旧的 SharedPreferences，页面会被判定为未校验 */
-    private void killDevToolsProcessIfAdbReady(Context context) {
-        boolean reachable = false;
+    /**
+     * 结束开发工具进程，否则它内存里仍缓存着 IS_VERIFY=0，LOG 页一进去就会退出。
+     * 本机 ADB 可用时直接 force-stop；无线 ADB 关闭时没有 ADB 通道，
+     * 只能先把桌面窗口临时改成不透明，让被它挡住的开发工具退到后台再交给 ActivityManager 回收。
+     */
+    private void killDevToolsProcess(Context context) {
+        if (killDevToolsByAdb(context)) return;
+
+        final Activity activity = getActivity();
+        if (activity == null) {
+            killDevToolsInBackground(context);
+            return;
+        }
+        final java.util.concurrent.atomic.AtomicReference<WindowManager.LayoutParams> original =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        activity.runOnUiThread(() -> {
+            Window window = activity.getWindow();
+            WindowManager.LayoutParams saved = new WindowManager.LayoutParams();
+            saved.copyFrom(window.getAttributes());
+            original.set(saved);
+            setWindowOpaque(window);
+        });
+        // 等窗口管理器把桌面重新判定为不透明窗口，开发工具才会退出可见状态
+        try {
+            Thread.sleep(600);
+        } catch (InterruptedException ignored) {
+        }
+        killDevToolsInBackground(context);
+        activity.runOnUiThread(() -> {
+            WindowManager.LayoutParams params = original.get();
+            if (params != null) activity.getWindow().setAttributes(params);
+        });
+    }
+
+    /** 桌面窗口带状态栏透明标志，会一直把开发工具算作可见进程；临时去掉后才能被后台回收 */
+    private static void setWindowOpaque(Window window) {
+        WindowManager.LayoutParams params = window.getAttributes();
+        params.flags &= ~(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        params.format = PixelFormat.OPAQUE;
+        window.setAttributes(params);
+    }
+
+    private static void killDevToolsInBackground(Context context) {
+        try {
+            ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager != null) manager.killBackgroundProcesses("com.byd.byddevelopmenttools");
+        } catch (RuntimeException e) {
+            Log.w("SettingsSystemFragment", "结束开发工具进程失败: " + e.getMessage());
+        }
+    }
+
+    /** 本机 ADB 已授权时直接 force-stop，返回是否已经结束进程 */
+    private boolean killDevToolsByAdb(Context context) {
         try (java.net.Socket probe = new java.net.Socket()) {
             probe.connect(new java.net.InetSocketAddress("127.0.0.1", 5555), 400);
-            reachable = true;
         } catch (Exception ignored) {
+            return false;
         }
-        if (!reachable) return;
 
+        final java.util.concurrent.atomic.AtomicBoolean killed =
+                new java.util.concurrent.atomic.AtomicBoolean();
         final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
         try {
             new AdbProtocolClient(context, "127.0.0.1", 5555).executeShellCommands(
-                    new String[]{"am kill com.byd.byddevelopmenttools"},
+                    new String[]{"am force-stop com.byd.byddevelopmenttools"},
                     new AdbProtocolClient.AdbCallback() {
                         @Override
                         public void onConnectionSuccess() {
@@ -519,6 +577,7 @@ public class SettingsSystemFragment extends Fragment {
 
                         @Override
                         public void onCommandExecuted(boolean success, String output) {
+                            killed.set(success);
                             latch.countDown();
                         }
 
@@ -526,10 +585,11 @@ public class SettingsSystemFragment extends Fragment {
                         public void onPermissionGranted() {
                         }
                     });
-            latch.await(1200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             Log.w("SettingsSystemFragment", "结束开发工具进程失败: " + e.getMessage());
         }
+        return killed.get();
     }
 
     private void openDevToolsAndGuide(Context context) {
