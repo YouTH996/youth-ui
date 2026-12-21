@@ -28,11 +28,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.automation.AutomationEngine;
 import cn.youth996.ui.automation.TtsSettings;
 import cn.youth996.ui.carcontrol.KeyActionManager;
 import cn.youth996.ui.carcontrol.SteeringKeyAssistant;
@@ -53,7 +53,7 @@ public class SettingsKeyAssistantFragment extends Fragment {
     private TextView textTtsEngine;
     private TextView textTtsRate;
     private TextView textTtsPitch;
-    private TextToSpeech previewTts;
+    private TextView textTtsChannel;
 
     @Nullable
     @Override
@@ -76,8 +76,10 @@ public class SettingsKeyAssistantFragment extends Fragment {
         textTtsEngine = view.findViewById(R.id.text_tts_engine);
         textTtsRate = view.findViewById(R.id.text_tts_rate);
         textTtsPitch = view.findViewById(R.id.text_tts_pitch);
+        textTtsChannel = view.findViewById(R.id.text_tts_channel);
 
         view.findViewById(R.id.row_tts_engine).setOnClickListener(v -> showEnginePicker());
+        view.findViewById(R.id.row_tts_channel).setOnClickListener(v -> showChannelPicker());
         view.findViewById(R.id.btn_tts_rate_minus).setOnClickListener(v -> changeLevel(true, -1));
         view.findViewById(R.id.btn_tts_rate_plus).setOnClickListener(v -> changeLevel(true, 1));
         view.findViewById(R.id.btn_tts_pitch_minus).setOnClickListener(v -> changeLevel(false, -1));
@@ -96,12 +98,6 @@ public class SettingsKeyAssistantFragment extends Fragment {
         renderKeyRows();
     }
 
-    @Override
-    public void onDestroyView() {
-        stopPreview();
-        super.onDestroyView();
-    }
-
     private void updateTtsViews() {
         if (getContext() == null) {
             return;
@@ -110,6 +106,12 @@ public class SettingsKeyAssistantFragment extends Fragment {
         textTtsEngine.setText(getEngineLabel(context, TtsSettings.getEngine(context)));
         textTtsRate.setText(String.valueOf(TtsSettings.getRateLevel(context)));
         textTtsPitch.setText(String.valueOf(TtsSettings.getPitchLevel(context)));
+        textTtsChannel.setText(getChannelLabel(context));
+    }
+
+    private String getChannelLabel(Context context) {
+        int channel = TtsSettings.getChannel(context);
+        return channel < TtsSettings.CHANNEL_MIN ? "跟随系统" : String.valueOf(channel);
     }
 
     private String getEngineLabel(Context context, String engine) {
@@ -176,52 +178,42 @@ public class SettingsKeyAssistantFragment extends Fragment {
         dialog.show();
     }
 
+    private void showChannelPicker() {
+        if (getContext() == null) {
+            return;
+        }
+        Context context = requireContext();
+        final int current = TtsSettings.getChannel(context);
+
+        Dialog dialog = createPickerDialog("选择播报声道");
+        LinearLayout container = dialog.findViewById(R.id.action_list_container);
+        for (int channel = TtsSettings.CHANNEL_FOLLOW_SYSTEM;
+             channel <= TtsSettings.CHANNEL_MAX; channel++) {
+            final int value = channel;
+            String display = channel < TtsSettings.CHANNEL_MIN
+                    ? "跟随系统" : String.valueOf(channel);
+            if (channel == current) {
+                display += "（当前）";
+            }
+            addOptionRow(container, display, () -> {
+                dialog.dismiss();
+                if (getContext() == null) {
+                    return;
+                }
+                TtsSettings.setChannel(requireContext(), value);
+                updateTtsViews();
+            });
+        }
+        dialog.show();
+    }
+
     private void previewSpeech() {
         if (getContext() == null) {
             return;
         }
-        stopPreview();
-        startPreview(TtsSettings.getEngine(requireContext()), true);
-    }
-
-    private void startPreview(String engine, boolean allowFallback) {
-        if (getContext() == null) {
-            return;
-        }
-        final Context context = requireContext().getApplicationContext();
-        final int rate = TtsSettings.getRateLevel(context);
-        final int pitch = TtsSettings.getPitchLevel(context);
-        TextToSpeech.OnInitListener listener = status -> {
-            if (status == TextToSpeech.SUCCESS && previewTts != null) {
-                previewTts.setLanguage(Locale.SIMPLIFIED_CHINESE);
-                previewTts.setSpeechRate(TtsSettings.toFloat(rate));
-                previewTts.setPitch(TtsSettings.toFloat(pitch));
-                previewTts.speak("你好，我是轻语桌面，这是当前的语音播报效果",
-                        TextToSpeech.QUEUE_FLUSH, null, "tts_preview");
-            } else if (allowFallback && !engine.isEmpty()) {
-                // 指定引擎不可用时回退系统默认引擎
-                stopPreview();
-                startPreview("", false);
-            }
-        };
-        try {
-            previewTts = engine.isEmpty()
-                    ? new TextToSpeech(context, listener)
-                    : new TextToSpeech(context, listener, engine);
-        } catch (Exception e) {
-            previewTts = null;
-        }
-    }
-
-    private void stopPreview() {
-        if (previewTts != null) {
-            try {
-                previewTts.stop();
-                previewTts.shutdown();
-            } catch (Exception ignored) {
-            }
-            previewTts = null;
-        }
+        // 复用自动化播报链路，试听到的就是任务触发时的实际效果（含播报声道）
+        AutomationEngine.get(requireContext())
+                .preview("你好，我是轻语桌面，这是当前的语音播报效果");
     }
 
     private void renderKeyRows() {

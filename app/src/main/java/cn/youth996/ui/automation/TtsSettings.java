@@ -4,8 +4,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 语音播报设置：语音引擎、语速、语调。
+ * 语音播报设置：语音引擎、语速、语调、播报声道。
  * 供自动化任务的「语音提醒」使用，设置值以 5~20 的档位保存，10 表示 1.0 倍。
+ *
+ * 播报声道与高德「声音调试 - 音频通道」一致：声道号即播放时的
+ * legacy streamType，需要由播放端（AudioAttributes.setLegacyStreamType）指定，
+ * 因此指定声道时要先合成到文件再自行播放。
  */
 public final class TtsSettings {
 
@@ -13,10 +17,17 @@ public final class TtsSettings {
     private static final String KEY_ENGINE = "engine";
     private static final String KEY_RATE = "rate";
     private static final String KEY_PITCH = "pitch";
+    private static final String KEY_CHANNEL = "audio_channel";
 
     public static final int MIN_LEVEL = 5;
     public static final int MAX_LEVEL = 20;
     public static final int DEFAULT_LEVEL = 10;
+
+    /** 播报声道：跟随系统，不修改车机音频通道。 */
+    public static final int CHANNEL_FOLLOW_SYSTEM = -1;
+    /** 车机音频通道可选范围，与高德「声音调试 - 音频通道」一致。 */
+    public static final int CHANNEL_MIN = 0;
+    public static final int CHANNEL_MAX = 20;
 
     private TtsSettings() {
     }
@@ -54,6 +65,17 @@ public final class TtsSettings {
 
     public static float toFloat(int level) {
         return clamp(level) / 10f;
+    }
+
+    /** 播报声道，{@link #CHANNEL_FOLLOW_SYSTEM} 表示跟随系统。 */
+    public static int getChannel(Context context) {
+        return prefs(context).getInt(KEY_CHANNEL, CHANNEL_FOLLOW_SYSTEM);
+    }
+
+    public static void setChannel(Context context, int channel) {
+        int value = channel < CHANNEL_MIN ? CHANNEL_FOLLOW_SYSTEM
+                : Math.min(CHANNEL_MAX, channel);
+        prefs(context).edit().putInt(KEY_CHANNEL, value).apply();
     }
 
     private static int clamp(int level) {

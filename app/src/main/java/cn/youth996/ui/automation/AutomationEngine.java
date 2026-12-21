@@ -2,12 +2,17 @@ package cn.youth996.ui.automation;
 
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.KeyEvent;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -15,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
@@ -56,6 +62,21 @@ public final class AutomationEngine {
     private int appliedRate = TtsSettings.DEFAULT_LEVEL;
     private int appliedPitch = TtsSettings.DEFAULT_LEVEL;
     private boolean fallbackTried;
+    /** 指定声道播报时合成出的临时音频，按 utteranceId 索引（合成回调在子线程） */
+    private final Map<String, SpeechFile> speechFiles = new ConcurrentHashMap<>();
+    private int speechSeq;
+    private MediaPlayer player;
+
+    /** 一次「合成到文件」的产物：语音文件与要使用的播报声道 */
+    private static final class SpeechFile {
+        final File file;
+        final int channel;
+
+        SpeechFile(File file, int channel) {
+            this.file = file;
+            this.channel = channel;
+        }
+    }
 
     public interface ResultCallback {
         void onResult(boolean matched);
@@ -442,6 +463,11 @@ public final class AutomationEngine {
         executeAction(task, index + 1, done);
     }
 
+    /** 设置页「试听」：按当前语音设置与播报声道直接播报一段示例语音 */
+    public void preview(String text) {
+        speak(text);
+    }
+
     private void speak(String text) {
         if (text == null || text.isEmpty()) {
             return;
@@ -468,8 +494,99 @@ public final class AutomationEngine {
         }
         String pending = pendingSpeech;
         pendingSpeech = null;
-        tts.speak(pending, TextToSpeech.QUEUE_ADD, null, "automation");
+        playSpeech(pending);
     }
+
+    /**
+     * 按「播报声道」播放。
+     *
+     * 跟随系统：直接交给语音引擎朗读。
+     * 指定声道：先合成到临时文件，再用该声道号作为 legacy streamType 播放，
+     * 与高德「声音调试 - 音频通道」的效果一致（声道号即 AudioTrack 的 streamType）。
+     */
+    private void playSpeech(String text) {
+        int channel = TtsSettings.getChannel(context);
+        if (channel < TtsSettings.CHANNEL_MIN) {
+            tts.speak(text, TextToSpeech.QUEUE_ADD, null, "automation");
+            return;
+        }
+        String utteranceId = "channel_" + (speechSeq++);
+        File file = new File(context.getCacheDir(), utteranceId + ".wav");
+        speechFiles.put(utteranceId, new SpeechFile(file, channel));
+        if (tts.synthesizeToFile(text, new Bundle(), file, utteranceId)
+                != TextToSpeech.SUCCESS) {
+            // 引擎不支持合成到文件时退回普通播报
+            speechFiles.remove(utteranceId);
+            tts.speak(text, TextToSpeech.QUEUE_ADD, null, "automation");
+        }
+    }
+
+    /** 合成完成后把临时音频按指定声道播出 */
+    private void playSpeechFile(SpeechFile speech) {
+        releasePlayer();
+        MediaPlayer mp = new MediaPlayer();
+        try {
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setLegacyStreamType(speech.channel)
+                    .build());
+            mp.setDataSource(speech.file.getAbsolutePath());
+            mp.setOnCompletionListener(p -> {
+                p.release();
+                if (player == p) {
+                    player = null;
+                }
+                speech.file.delete();
+            });
+            mp.setOnErrorListener((p, what, extra) -> {
+                p.release();
+                if (player == p) {
+                    player = null;
+                }
+                speech.file.delete();
+                return true;
+            });
+            mp.prepare();
+            mp.start();
+            player = mp;
+        } catch (Exception e) {
+            mp.release();
+            speech.file.delete();
+            android.util.Log.w("AutomationEngine", "按声道 " + speech.channel + " 播报失败", e);
+        }
+    }
+
+    private void releasePlayer() {
+        if (player != null) {
+            try {
+                player.release();
+            } catch (Exception ignored) {
+            }
+            player = null;
+        }
+    }
+
+    private final UtteranceProgressListener progressListener = new UtteranceProgressListener() {
+        @Override
+        public void onStart(String utteranceId) {
+        }
+
+        @Override
+        public void onDone(String utteranceId) {
+            // 合成结果在子线程回调，播放交给主线程
+            SpeechFile speech = speechFiles.remove(utteranceId);
+            if (speech != null) {
+                handler.post(() -> playSpeechFile(speech));
+            }
+        }
+
+        @Override
+        public void onError(String utteranceId) {
+            SpeechFile speech = speechFiles.remove(utteranceId);
+            if (speech != null) {
+                speech.file.delete();
+            }
+        }
+    };
 
     private void createTts(String engine) {
         TextToSpeech.OnInitListener listener = status -> {
@@ -477,11 +594,12 @@ public final class AutomationEngine {
                 tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
                 tts.setSpeechRate(TtsSettings.toFloat(appliedRate));
                 tts.setPitch(TtsSettings.toFloat(appliedPitch));
+                tts.setOnUtteranceProgressListener(progressListener);
                 ttsReady = true;
                 String pending = pendingSpeech;
                 pendingSpeech = null;
                 if (pending != null) {
-                    tts.speak(pending, TextToSpeech.QUEUE_ADD, null, "automation");
+                    playSpeech(pending);
                 }
                 return;
             }
@@ -504,6 +622,10 @@ public final class AutomationEngine {
 
     private void resetTts() {
         ttsReady = false;
+        for (SpeechFile speech : speechFiles.values()) {
+            speech.file.delete();
+        }
+        speechFiles.clear();
         if (tts != null) {
             try {
                 tts.shutdown();

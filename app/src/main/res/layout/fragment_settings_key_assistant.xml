@@ -173,7 +173,7 @@
                 android:background="@drawable/settings_card_row_bg"
                 android:paddingStart="22dp"
                 android:paddingEnd="22dp"
-                android:layout_marginBottom="32dp">
+                android:layout_marginBottom="14dp">
 
                 <TextView
                     android:layout_width="0dp"
@@ -224,6 +224,47 @@
                         android:clickable="true"
                         android:focusable="true" />
                 </LinearLayout>
+            </LinearLayout>
+
+            <!-- 播报声道 -->
+            <LinearLayout
+                android:id="@+id/row_tts_channel"
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/settings_card_row_bg"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:layout_marginBottom="32dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="播报声道"
+                    android:textSize="16sp"
+                    android:textColor="@color/dark_tech_text" />
+
+                <TextView
+                    android:id="@+id/text_tts_channel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxWidth="300dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:textSize="15sp"
+                    android:textColor="@color/dark_tech_accent"
+                    android:layout_marginEnd="10dp" />
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_arrow_right"
+                    android:contentDescription="@null" />
             </LinearLayout>
 
             <TextView
