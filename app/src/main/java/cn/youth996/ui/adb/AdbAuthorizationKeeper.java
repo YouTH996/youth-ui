@@ -388,7 +388,6 @@ public final class AdbAuthorizationKeeper {
     }
 
     public static void onPowerHint() {
-        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.Q) return;
         Worker.handler.post(() -> {
             if (accPower != null) accPower.onPowerHint();
         });
@@ -616,20 +615,24 @@ public final class AdbAuthorizationKeeper {
     public static void startWatch(Context context) {
         if (!watcherRegistered.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-            Worker.handler.post(() -> {
-                if (accPower != null) return;
+        Worker.handler.post(() -> {
+            if (accPower != null) return;
+            boolean manageAcc = false;
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
                 try {
                     app.getPackageManager().getPackageInfo("com.byd.avc", 0);
-                    accPower = new AccPowerMonitor(app, Worker.handler);
-                    accPower.start();
-                } catch (PackageManager.NameNotFoundException ignored) {
-                    // 非目标车机沿用普通开机恢复流程。
-                } catch (RuntimeException e) {
-                    Log.w(TAG, "ACC 电源监听不可用", e);
+                    manageAcc = true;
+                } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
+                    // 其他车机只监听屏幕唤醒，不主动释放无障碍。
                 }
-            });
-        }
+            }
+            try {
+                accPower = new AccPowerMonitor(app, Worker.handler, manageAcc);
+                accPower.start();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "电源监听不可用", e);
+            }
+        });
         ContentObserver observer = new ContentObserver(Worker.handler) {
             @Override public void onChange(boolean selfChange) {
                 checkBindings(app);

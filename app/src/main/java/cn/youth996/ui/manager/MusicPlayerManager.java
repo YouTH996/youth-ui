@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.youth996.ui.R;
+import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.DesktopLayoutSettings;
 
 public class MusicPlayerManager {
@@ -607,7 +608,7 @@ public class MusicPlayerManager {
         }
         
         try {
-            MediaController controller = notificationMonitor.getMediaController();
+            MediaController controller = currentController();
             if (controller != null) {
                 android.media.session.PlaybackState state = controller.getPlaybackState();
                 if (state != null) {
@@ -715,7 +716,7 @@ public class MusicPlayerManager {
     }
     
     public void playPause() {
-        MediaController controller = notificationMonitor.getMediaController();
+        MediaController controller = currentController();
         if (controller != null) {
             try {
                 if (isPlaying) {
@@ -729,11 +730,12 @@ public class MusicPlayerManager {
             }
         }
         
-        Toast.makeText(activity, "无法控制播放，请在音乐应用中操作", Toast.LENGTH_SHORT).show();
+        // ACC 下电可能已结束播放器进程。只在用户点击时打开应用，不自动播放。
+        openMusicApp();
     }
     
     public void nextTrack() {
-        MediaController controller = notificationMonitor.getMediaController();
+        MediaController controller = currentController();
         if (controller != null) {
             try {
                 controller.getTransportControls().skipToNext();
@@ -747,7 +749,7 @@ public class MusicPlayerManager {
     }
     
     public void previousTrack() {
-        MediaController controller = notificationMonitor.getMediaController();
+        MediaController controller = currentController();
         if (controller != null) {
             try {
                 controller.getTransportControls().skipToPrevious();
@@ -761,19 +763,32 @@ public class MusicPlayerManager {
     }
     
     public void openMusicApp() {
-        if (currentPackageName != null && !currentPackageName.isEmpty() && !currentPackageName.equals("music.broadcast")) {
-            try {
-                Intent launchIntent = activity.getPackageManager().getLaunchIntentForPackage(currentPackageName);
-                if (launchIntent != null) {
-                    activity.startActivity(launchIntent);
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error opening music app: " + e.getMessage());
-                Toast.makeText(activity, "无法打开音乐应用", Toast.LENGTH_SHORT).show();
-            }
+        String preferred = DesktopCardSettings.getMusicPackage(activity);
+        // 有活跃会话时仍优先打开当前播放源；已断开时先尝试用户配置的应用。
+        MediaController active = currentController();
+        if (active != null && launchPlayer(active.getPackageName())) return;
+        if (launchPlayer(preferred) || launchPlayer(currentPackageName)) return;
+        Toast.makeText(activity, "无法打开音乐应用，请检查默认音乐设置", Toast.LENGTH_SHORT).show();
+    }
+
+    private MediaController currentController() {
+        return notificationMonitor == null ? null : notificationMonitor.getMediaController();
+    }
+
+    private boolean launchPlayer(String pkg) {
+        if (TextUtils.isEmpty(pkg) || "music.broadcast".equals(pkg)
+                || activity.getPackageName().equals(pkg)) return false;
+        try {
+            Intent launch = activity.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null) return false;
+            activity.startActivity(launch);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "无法打开音乐应用 " + pkg, e);
+            return false;
         }
     }
-    
+
     public boolean hasActiveMusic() {
         return currentPackageName != null && !currentPackageName.isEmpty();
     }

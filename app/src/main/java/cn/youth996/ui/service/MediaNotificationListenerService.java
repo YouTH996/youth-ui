@@ -266,6 +266,11 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         };
     }
     
+    /** 保留已经注册的回调，立即重新查询当前仍存活的媒体会话。 */
+    public void refreshAfterWake() {
+        scheduleRefresh();
+    }
+
     private void scheduleRefresh() {
         if (instance != this || pollRunnable == null) return;
         handler.removeCallbacks(pollRunnable);

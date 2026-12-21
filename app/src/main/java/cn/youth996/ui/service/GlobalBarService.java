@@ -27,6 +27,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.telephony.TelephonyManager;
 import android.util.DisplayMetrics;
@@ -331,6 +332,23 @@ public class GlobalBarService extends Service {
             Log.i(TAG, "无障碍已就绪，重建悬浮栏");
             service.reloadBars();
         });
+    }
+
+    /** 部分车机休眠后旧窗口仍显示为 attached，但已收不到触摸。重新注册任务栏窗口。 */
+    public static void onScreenWake(Context context) {
+        GlobalBarService service = instance;
+        if (service == null) {
+            sync(context);
+            return;
+        }
+        if (service.navBarAdded && Settings.canDrawOverlays(service)) {
+            service.removeNavBar();
+            // 系统拒绝移除时保留原窗口，避免新旧两层同时拦截点击。
+            if (service.navBarView != null && !service.navBarView.isAttachedToWindow()) {
+                service.navBarView = null;
+            }
+        }
+        service.ensureBarsAttached();
     }
 
     /** 记录窗口类型：降级成 APPLICATION_OVERLAY 时标记一下，等无障碍就绪再重建 */
@@ -1171,7 +1189,7 @@ public class GlobalBarService extends Service {
     }
 
     private void handleHome() {
-        openDesktop();
+        MainActivity.returnToDesktop(this);
     }
 
     private void handleRecents() {
@@ -1331,7 +1349,7 @@ public class GlobalBarService extends Service {
             if (!success || state == null) {
                 return;
             }
-            if (System.currentTimeMillis() < acCooldownUntil) {
+            if (SystemClock.elapsedRealtime() < acCooldownUntil) {
                 return;
             }
             handler.post(() -> {
@@ -1345,7 +1363,7 @@ public class GlobalBarService extends Service {
 
     /** 下发空调命令到车机，成功后按回读状态刷新界面 */
     private void sendAcCommand(String key, int value) {
-        acCooldownUntil = System.currentTimeMillis() + 2500L;
+        acCooldownUntil = SystemClock.elapsedRealtime() + 2500L;
         if ("power".equals(key)) {
             isAcOn = value != 0;
             updateAcTempDisplay(navBarView);

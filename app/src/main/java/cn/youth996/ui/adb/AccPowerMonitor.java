@@ -7,6 +7,7 @@ import android.content.IntentFilter;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.concurrent.TimeUnit;
 
+import cn.youth996.ui.YouthApp;
 import cn.youth996.ui.core.YouthAccessibilityService;
 
 /**
@@ -26,12 +28,18 @@ final class AccPowerMonitor implements DisplayManager.DisplayListener {
     private final Context app;
     private final Handler worker;
     private final PowerManager power;
+    private final boolean manageAcc;
+    private boolean wakePending;
+    private boolean resumeScheduled;
+    private long lastSleepMs = sleepMs();
     private boolean suspended;
     private int checks;
+    private int resumeChecks;
     private final Runnable verifyOff = () -> sample(false);
     private final Runnable resume = this::resumeIfReady;
 
-    AccPowerMonitor(Context app, Handler worker) {
+    AccPowerMonitor(Context app, Handler worker, boolean manageAcc) {
+        this.manageAcc = manageAcc;
         this.app = app;
         this.worker = worker;
         power = app.getSystemService(PowerManager.class);
@@ -45,6 +53,9 @@ final class AccPowerMonitor implements DisplayManager.DisplayListener {
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         app.registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
+                // 个别车机在休眠期间冻结进程，可能只收到 ON，或收到 OFF 时屏幕已经点亮。
+                wakePending = true;
+                resumeChecks = 0;
                 onPowerHint();
             }
         }, filter, null, worker);
@@ -71,18 +82,31 @@ final class AccPowerMonitor implements DisplayManager.DisplayListener {
         sample(false);
     }
 
+    private static long sleepMs() {
+        return SystemClock.elapsedRealtime() - SystemClock.uptimeMillis();
+    }
+
+    private void scheduleResume(long delay) {
+        if (resumeScheduled) return;
+        resumeScheduled = true;
+        worker.postDelayed(resume, delay);
+    }
+
     private void sample(boolean starting) {
+        // 部分 ROM 丢失两条屏幕广播，利用深度睡眠时长变化补一次，不把普通切应用当作唤醒。
+        long sleep = sleepMs();
+        if (sleep - lastSleepMs >= 1500L) wakePending = true;
+        lastSleepMs = sleep;
         if (power.isInteractive()) {
-            if (suspended) {
-                if (!worker.hasCallbacks(resume)) worker.postDelayed(resume, 1500L);
-            } else if (starting && isAccOff()) {
-                suspended = true;
-                worker.postDelayed(resume, 1500L);
-            }
+            if (starting && manageAcc && isAccOff()) suspended = true;
+            if (wakePending || suspended) scheduleResume(1500L);
             return;
         }
+        wakePending = true;
+        resumeChecks = 0;
         worker.removeCallbacks(resume);
-        if (suspended) return;
+        resumeScheduled = false;
+        if (!manageAcc || suspended) return;
         // 普通息屏、打开其他应用、ACC 属性不可读时均不主动断开。
         if (!isAccOff()) {
             if (++checks < 3) worker.postDelayed(verifyOff, 100L);
@@ -95,15 +119,36 @@ final class AccPowerMonitor implements DisplayManager.DisplayListener {
     }
 
     private void resumeIfReady() {
-        if (!suspended || !power.isInteractive()) return;
-        if (isAccOff()) {
-            if (++checks < 5) worker.postDelayed(resume, 2000L);
+        resumeScheduled = false;
+        if (!power.isInteractive() || (!wakePending && !suspended)) return;
+        if (suspended && isAccOff()) {
+            // 部分车型 ACC 属性晚于屏幕恢复。保持授权保护，不能让过期属性一直挡住桌面。
+            if (++resumeChecks < 5) {
+                scheduleResume(2000L);
+                return;
+            }
+            if (wakePending) refreshDesktop();
+            if (resumeChecks < 8) scheduleResume(15000L);
             return;
         }
-        suspended = false;
-        Log.i(TAG, "ACC 上电后屏幕已稳定，复查服务绑定");
-        AdbAuthorizationKeeper.onPowerOn(app);
-        AdbAuthorizationKeeper.ensureNotificationListenerBound(app);
+        if (suspended) {
+            suspended = false;
+            AdbAuthorizationKeeper.onPowerOn(app);
+            AdbAuthorizationKeeper.ensureNotificationListenerBound(app);
+        } else {
+            AdbAuthorizationKeeper.checkServices(app);
+        }
+        // 在屏幕点亮时启动的进程已走过冷启动初始化，不额外重建窗口。
+        if (wakePending) refreshDesktop();
+    }
+
+    private void refreshDesktop() {
+        wakePending = false;
+        lastSleepMs = sleepMs();
+        Log.i(TAG, "主屏已唤醒，复查桌面连接");
+        new Handler(app.getMainLooper()).post(() -> {
+            if (power.isInteractive()) YouthApp.onScreenWake(app);
+        });
     }
 
     // 只在进程启动及屏幕电源切换时读取单个车机属性，不常驻轮询。

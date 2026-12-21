@@ -12,9 +12,13 @@ import androidx.annotation.NonNull;
 
 import cn.youth996.ui.adb.AdbAuthorizationKeeper;
 import cn.youth996.ui.automation.AutomationEngine;
+import cn.youth996.ui.carcontrol.AcCoreBridge;
+import cn.youth996.ui.carcontrol.CarFeatureBridge;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.manager.ThemeManager;
+import cn.youth996.ui.service.GlobalBarService;
+import cn.youth996.ui.service.MediaNotificationListenerService;
 
 /**
  * 应用级初始化。
@@ -92,6 +96,19 @@ public class YouthApp extends Application {
         @Override public void onActivitySaveInstanceState(@NonNull Activity a, @NonNull Bundle b) {}
         @Override public void onActivityDestroyed(@NonNull Activity a) {}
     };
+
+    /** 息屏后进程可能还在，系统服务和显示窗口却已经换过。主线程只发起刷新，不抢前台。 */
+    public static void onScreenWake(Context app) {
+        AcCoreBridge.get().onScreenWake();
+        CarFeatureBridge.get().refreshConnection(app);
+        MediaNotificationListenerService music = MediaNotificationListenerService.getInstance();
+        if (music != null) music.refreshAfterWake();
+        GlobalBarService.onScreenWake(app);
+        MainActivity desktop = MainActivity.getInstance();
+        if (desktop != null && !desktop.isDestroyed() && !desktop.isFinishing()) {
+            desktop.onScreenWake();
+        }
+    }
 
     @Override
     public void onCreate() {

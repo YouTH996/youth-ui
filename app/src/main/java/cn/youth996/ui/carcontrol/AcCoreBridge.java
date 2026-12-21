@@ -3,6 +3,7 @@ package cn.youth996.ui.carcontrol;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Log;
 
@@ -287,8 +288,9 @@ public final class AcCoreBridge {
     private volatile boolean serviceReady;
     /** 最近一次已知状态；语音兜底没有回读能力，用它做乐观更新 */
     private volatile AcState lastState;
-    /** ADB/特权通道已确认不可用，后续直接走语音兜底，避免反复等待连接超时 */
-    private volatile boolean transportUnavailable;
+    /** 上电时本机服务可能晚于桌面启动。只在后续请求时重查连接，不重放操作指令。 */
+    private static final long[] CONNECT_BACKOFF_MS = {15_000L, 30_000L, 60_000L};
+    private int connectFailures;
     /** 服务进程异常时的冷却时间，期间直接走语音兜底 */
     private volatile long transportCooldownUntil;
     private static final long TRANSPORT_COOLDOWN_MS = 15_000L;
@@ -342,7 +344,7 @@ public final class AcCoreBridge {
                     Log.e(TAG, "一键车窗失败: " + e.getMessage());
                 }
                 transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+                        ? SystemClock.elapsedRealtime() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final String result = response;
             final boolean success = result != null && result.startsWith("OK");
@@ -484,7 +486,7 @@ public final class AcCoreBridge {
                     Log.e(TAG, "下发车辆特性失败: " + e.getMessage());
                 }
                 transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+                        ? SystemClock.elapsedRealtime() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final String result = response;
             final boolean success = result != null && result.startsWith("OK");
@@ -515,7 +517,7 @@ public final class AcCoreBridge {
                     Log.e(TAG, "切换车辆特性失败: " + e.getMessage());
                 }
                 transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+                        ? SystemClock.elapsedRealtime() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final String result = response;
             final boolean success = result != null && result.startsWith("OK");
@@ -633,7 +635,7 @@ public final class AcCoreBridge {
                     Log.e(TAG, "后备箱控制失败: " + e.getMessage());
                 }
                 transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+                        ? SystemClock.elapsedRealtime() + TRANSPORT_COOLDOWN_MS : 0;
             }
             final boolean success = response != null && response.startsWith("OK");
             final String message = success ? null
@@ -664,7 +666,7 @@ public final class AcCoreBridge {
                     Log.e(TAG, "下发空调命令失败: " + e.getMessage());
                 }
                 transportCooldownUntil = response == null
-                        ? System.currentTimeMillis() + TRANSPORT_COOLDOWN_MS : 0;
+                        ? SystemClock.elapsedRealtime() + TRANSPORT_COOLDOWN_MS : 0;
             }
 
             boolean success = response != null && response.startsWith("OK");
@@ -776,8 +778,26 @@ public final class AcCoreBridge {
 
     // ==================== 服务部署 ====================
 
+    /** 与读写操作在同一队列串行处理，避免覆盖正在进行的连接检查。 */
+    public void onScreenWake() {
+        io.execute(() -> {
+            connectFailures = 0;
+            transportCooldownUntil = 0;
+            lastDeployAttemptAt = 0;
+        });
+    }
+
     private boolean transportSkipped() {
-        return transportUnavailable || System.currentTimeMillis() < transportCooldownUntil;
+        return connectFailures > CONNECT_BACKOFF_MS.length
+                || SystemClock.elapsedRealtime() < transportCooldownUntil;
+    }
+
+    private void deferConnection() {
+        serviceReady = false;
+        if (++connectFailures <= CONNECT_BACKOFF_MS.length) {
+            transportCooldownUntil = SystemClock.elapsedRealtime() + CONNECT_BACKOFF_MS[connectFailures - 1];
+        }
+        Log.w(TAG, "车控连接暂不可用，失败次数=" + connectFailures);
     }
 
     private void ensureStartedSync(Context context) throws Exception {
@@ -785,8 +805,8 @@ public final class AcCoreBridge {
             return;
         }
         // 状态轮询会频繁进入这里，限制重新部署的频率，避免反复推送 jar
-        long now = System.currentTimeMillis();
-        if (now - lastDeployAttemptAt < DEPLOY_RETRY_INTERVAL_MS) {
+        long now = SystemClock.elapsedRealtime();
+        if (lastDeployAttemptAt != 0 && now - lastDeployAttemptAt < DEPLOY_RETRY_INTERVAL_MS) {
             return;
         }
         lastDeployAttemptAt = now;
@@ -794,9 +814,7 @@ public final class AcCoreBridge {
         // 先探测 ADB 通道；不可用就直接走语音兜底，避免长时间等待连接超时
         String running = runShellSync(context, "pgrep -f '" + PROCESS_TAG + "'; echo END");
         if (running == null) {
-            transportUnavailable = true;
-            serviceReady = true;
-            Log.w(TAG, "ADB 通道不可用，空调将走语音兜底");
+            deferConnection();
             return;
         }
         boolean runningAlready = hasPid(running);
@@ -806,11 +824,10 @@ public final class AcCoreBridge {
         String expectedMd5 = md5Hex(jarBytes);
         String remoteMd5 = runShellSync(context, "md5sum " + REMOTE_JAR + " 2>/dev/null; echo END");
         if (remoteMd5 == null) {
-            transportUnavailable = true;
-            serviceReady = true;
-            Log.w(TAG, "ADB 通道校验失败，空调将走语音兜底");
+            deferConnection();
             return;
         }
+        connectFailures = 0;
         boolean jarReady = remoteMd5.trim().startsWith(expectedMd5);
         if (runningAlready && jarReady) {
             Log.i(TAG, "空调核心服务已在运行");
@@ -876,6 +893,9 @@ public final class AcCoreBridge {
                 return null;
             }
         }
+        // 连接建立后也可能读超时。让排队中的轮询快速失败，避免积压拖住用户点击。
+        serviceReady = false;
+        transportCooldownUntil = Math.max(transportCooldownUntil, SystemClock.elapsedRealtime() + 2000L);
         return null;
     }
 
@@ -890,7 +910,16 @@ public final class AcCoreBridge {
             out.flush();
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(socket.getInputStream(), "UTF-8"));
-            return reader.readLine();
+            String reply = reader.readLine();
+            if (reply == null) {
+                serviceReady = false;
+            } else if (connectFailures > 0) {
+                // 已有服务仍可用时无需等待部署通道恢复。
+                connectFailures = 0;
+                transportCooldownUntil = 0;
+                serviceReady = true;
+            }
+            return reply;
         } catch (Exception e) {
             Log.w(TAG, "Socket 请求失败(" + command + "): " + e.getMessage());
             // 端口无人监听说明服务进程已退出（崩溃或 jar 损坏），下次请求重新检查部署

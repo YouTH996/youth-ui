@@ -243,19 +243,7 @@ public class AppDrawerActivity extends AppCompatActivity {
         closeButton.setOnClickListener(v -> animateOut());
 
         // 设置主页按钮点击事件 - 返回主页
-        homeButton.setOnClickListener(v -> {
-            // 播放退出动画
-            animateOut();
-            // 延迟300ms后返回主页
-            new android.os.Handler().postDelayed(() -> {
-                // 创建返回主屏幕的Intent
-                Intent intent = new Intent(Intent.ACTION_MAIN);
-                intent.addCategory(Intent.CATEGORY_HOME);
-                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                // 启动主屏幕Activity
-                startActivity(intent);
-            }, 300);
-        });
+        homeButton.setOnClickListener(v -> animateOut(true));
 
         // 设置搜索框焦点变化监听
         searchBox.setOnFocusChangeListener((v, hasFocus) -> {
@@ -346,6 +334,10 @@ public class AppDrawerActivity extends AppCompatActivity {
      * - Y轴位移：0 → 高度（滑出）
      */
     private void animateOut() {
+        animateOut(false);
+    }
+
+    private void animateOut(boolean returnHome) {
         // 创建动画集合
         AnimatorSet animatorSet = new AnimatorSet();
         // 创建透明度动画（淡出）
@@ -373,7 +365,9 @@ public class AppDrawerActivity extends AppCompatActivity {
              */
             @Override
             public void onAnimationEnd(Animator animation) {
-                // 关闭Activity
+                if (returnHome && !isFinishing() && !isDestroyed()) {
+                    cn.youth996.ui.core.MainActivity.returnToDesktop(AppDrawerActivity.this);
+                }
                 finish();
                 // 取消Activity切换动画
                 overridePendingTransition(0, 0);

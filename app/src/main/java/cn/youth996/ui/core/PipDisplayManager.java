@@ -229,12 +229,57 @@ public final class PipDisplayManager {
             if (session.card == null) {
                 continue;
             }
-            attachSurface(session);
-            // 回桌面时强制把虚拟屏与画面缓冲同步到卡片当前尺寸，
-            // 防止系统在后台重置虚拟屏后画面尺寸与卡片不一致
-            resizeDisplay(session);
-            ensureOnDisplay(session);
+            if (session.overlaySession) {
+                attachSurface(session);
+                resizeDisplay(session);
+                ensureOnDisplay(session);
+            } else {
+                restoreVisibleCard(activity, session.packageName);
+            }
         }
+    }
+
+    /** 休眠可能只清理了触摸服务，旧 socket 和 ready 标记均不能继续沿用。 */
+    void onScreenWake(Activity activity, boolean foreground) {
+        if (host != activity || sessions.isEmpty()) return;
+        io.execute(() -> {
+            touchServerReady = false;
+            PipTouchClient.get().close();
+        });
+        if (foreground) {
+            for (Session session : new ArrayList<>(sessions.values())) {
+                restoreVisibleCard(activity, session.packageName);
+            }
+        }
+    }
+
+    /** 只恢复桌面卡片，系统悬浮影像的生命周期仍由转向小窗自己管理。 */
+    boolean restoreVisibleCard(Activity activity, String packageName) {
+        Session session = sessions.get(packageName);
+        if (host != activity || session == null || session.card == null || session.overlaySession) {
+            return false;
+        }
+        if (!ensureCardDisplay(session)) return false;
+        attachSurface(session);
+        resizeDisplay(session);
+        ensureOnDisplay(session);
+        ensureTouchServer();
+        return true;
+    }
+
+    private static boolean validDisplay(Session session) {
+        return session.display != null && session.display.getDisplay() != null
+                && session.display.getDisplay().isValid();
+    }
+
+    private boolean ensureCardDisplay(Session session) {
+        if (validDisplay(session)) return true;
+        Log.w(TAG, "画中画虚拟屏已失效，重新创建 " + session.packageName);
+        detachSurface(session);
+        releaseDisplay(session);
+        if (createDisplay(session)) return true;
+        removeCard(session);
+        return false;
     }
 
     /**
@@ -379,6 +424,11 @@ public final class PipDisplayManager {
         if (existing != null && nextCrop != null) {
             existing.crop = nextCrop;
         }
+        if (existing != null && !existing.overlaySession && !validDisplay(existing)) {
+            detachSurface(existing);
+            releaseDisplay(existing);
+            removeCard(existing);
+        }
         if (existing != null && existing.card != null) {
             if (explicitBounds) {
                 applyExplicitBounds(existing, x, y, width, height, displayDpi);
@@ -389,6 +439,7 @@ public final class PipDisplayManager {
             // 任务可能被系统挪回主屏（例如桌面重建后），重新绑定画面并拉回虚拟屏
             attachSurface(existing);
             ensureOnDisplay(existing);
+            if (!existing.overlaySession) ensureTouchServer();
             return true;
         }
 
@@ -406,10 +457,12 @@ public final class PipDisplayManager {
         if (session == null) {
             session = new Session(packageName, launchComponent);
             session.useOverlay = nextShowInOverlay;
+            session.overlaySession = nextShowInOverlay;
             session.crop = nextCrop;
             sessions.put(packageName, session);
         } else if (nextShowInOverlay) {
             session.useOverlay = true;
+            session.overlaySession = true;
         }
         if (explicitBounds) {
             applyExplicitBounds(session, x, y, width, height, displayDpi);
@@ -611,6 +664,7 @@ public final class PipDisplayManager {
                     width, height, session.dpi,
                     null, VIRTUAL_DISPLAY_FLAGS);
             if (display == null || display.getDisplay() == null) {
+                if (display != null) display.release();
                 Log.e(TAG, "创建虚拟屏失败");
                 toast("画中画启动失败：虚拟屏创建失败");
                 return false;
@@ -764,6 +818,7 @@ public final class PipDisplayManager {
     }
 
     private void detachSurface(Session session) {
+        session.restoreGeneration++;
         try {
             if (session.display != null) {
                 session.display.setSurface(null);
@@ -1112,10 +1167,15 @@ public final class PipDisplayManager {
      *   - 任务不存在（被杀）：用 am start --display 在虚拟屏重新启动。
      */
     private void ensureOnDisplay(Session session) {
+        ensureOnDisplay(session, 0);
+    }
+
+    private void ensureOnDisplay(Session session, int attempt) {
         if (session.displayId < 0 || session.component == null) {
             return;
         }
         final int displayId = session.displayId;
+        final int generation = ++session.restoreGeneration;
         // 已有任务时用 move-stack 拉回虚拟屏（不重建任务、保留应用内状态），
         // 任务不存在时才在主屏启动到虚拟屏；move-stack 失败再兜底 am start。
         final String command = "LINE=$(am stack list | grep -B2 '" + session.packageName + "/'"
@@ -1129,11 +1189,20 @@ public final class PipDisplayManager {
                 + " || am start --display " + displayId + " -n " + session.component + " > /dev/null 2>&1;"
                 + " fi";
         io.execute(() -> {
+            if (generation != session.restoreGeneration) return;
             try {
-                runShellSync(command);
+                if (runShellSync(command) != null) return;
             } catch (Exception e) {
-                Log.e(TAG, "恢复画中画应用失败: " + e.getMessage());
+                Log.w(TAG, "恢复画中画应用失败", e);
             }
+            // 若本机服务比桌面晚启动，仅重查还在显示的卡片。暂停、隐藏或换屏即取消。
+            if (attempt >= 2 || session.overlaySession) return;
+            main.postDelayed(() -> {
+                if (generation != session.restoreGeneration || session.card == null
+                        || !session.card.isShown() || !validDisplay(session)) return;
+                ensureOnDisplay(session, attempt + 1);
+                ensureTouchServer();
+            }, attempt == 0 ? 3000L : 10000L);
         });
     }
 
@@ -1167,10 +1236,12 @@ public final class PipDisplayManager {
             try {
                 byte[] jarBytes = readAsset(TOUCH_JAR_ASSET);
                 String remoteMd5 = runShellSync("md5sum " + TOUCH_JAR_REMOTE + " 2>/dev/null; echo END");
-                boolean jarReady = remoteMd5 != null && remoteMd5.trim().startsWith(md5Hex(jarBytes));
+                if (remoteMd5 == null) return;
+                boolean jarReady = remoteMd5.trim().startsWith(md5Hex(jarBytes));
 
                 // 先校验远端 jar 版本，避免旧进程继续使用旧实现
                 String running = runShellSync("pgrep -f 'cn.youth996.pip.TouchServe[r]'; echo END");
+                if (running == null) return;
                 if (hasPid(running) && jarReady) {
                     Log.i(TAG, "触摸服务已在运行");
                     touchServerReady = true;
@@ -1197,9 +1268,10 @@ public final class PipDisplayManager {
                 runShellSync(KILL_TOUCH_SERVER_CMD + "; echo PIP_TOUCH_KILLED");
                 // setsid 让服务脱离 adb shell 会话，避免连接关闭时被系统连带杀掉；
                 // sleep 给 app_process 留出初始化时间，避免 shell 立即退出导致进程被回收
-                runShellSync("CLASSPATH=" + TOUCH_JAR_REMOTE
+                String started = runShellSync("CLASSPATH=" + TOUCH_JAR_REMOTE
                         + " setsid app_process /system/bin cn.youth996.pip.TouchServer"
                         + " > " + TOUCH_LOG_REMOTE + " 2>&1 < /dev/null & sleep 1; echo PIP_TOUCH_STARTED");
+                if (started == null || !started.contains("PIP_TOUCH_STARTED")) return;
                 PipTouchClient.get().close();
                 touchServerReady = true;
                 Log.i(TAG, "触摸服务已下发启动");
@@ -1346,6 +1418,7 @@ public final class PipDisplayManager {
         int renderHeight;
         /** 画面裁切参数，为 null 表示卡片显示完整画面 */
         CropSpec crop;
+        volatile int restoreGeneration;
         int displayId = -1;
         VirtualDisplay display;
         Surface surface;
@@ -1353,6 +1426,8 @@ public final class PipDisplayManager {
         TextureView textureView;
         /** 卡片是否放在系统悬浮窗中（层级高于悬浮地图） */
         boolean useOverlay;
+        // 即使系统悬浮窗降级为桌面内视图，也不能按普通音乐/地图卡片重新启动。
+        boolean overlaySession;
         FrameLayout overlayRoot;
         WindowManager.LayoutParams overlayParams;
 

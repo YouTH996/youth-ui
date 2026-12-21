@@ -40,10 +40,11 @@ public final class CarCardController {
             } else if (MSG_SHADE_UNINITIALIZED.equals(message)) {
                 // 车机未初始化属于明确状态提示，不再走进程内兜底
                 callback.onResult(false, message);
-            } else if (bridge.isAvailable(context)) {
-                performLocal(context, card, bridge, callback);
             } else {
-                callback.onResult(false, message);
+                bridge.checkAvailable(context, ready -> {
+                    if (ready) performLocal(context, card, bridge, callback);
+                    else callback.onResult(false, message);
+                });
             }
         });
     }

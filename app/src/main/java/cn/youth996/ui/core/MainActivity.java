@@ -116,6 +116,7 @@ public class MainActivity extends AppCompatActivity {
     
     private static final String TAG = "MainActivity";
     private static MainActivity instance;
+    private static final String ACTION_RETURN_DESKTOP = "cn.youth996.ui.RETURN_DESKTOP";
 
     /** 设置弹窗在 FragmentManager 中的 tag */
     private static final String SETTINGS_DIALOG_TAG = "settings";
@@ -461,7 +462,7 @@ public class MainActivity extends AppCompatActivity {
             // 空调改为与千古桌面一致：app_process 特权服务内调用 BYD SDK
             AcCoreBridge.get().ensureStarted(this);
             // 桌面卡片/快捷控制优先使用应用进程内的 BYDAutoManager
-            CarFeatureBridge.get().isAvailable(this);
+            CarFeatureBridge.get().refreshConnection(this);
             refreshAcStateFromCar();
         });
 
@@ -1505,7 +1506,7 @@ public class MainActivity extends AppCompatActivity {
                 return false;
             }
             if (pip.isShowing(packageName)) {
-                return true;
+                return pip.restoreVisibleCard(this, packageName);
             }
             int[] rect = getMusicPipRect();
             if (pip.show(this, packageName, rect[0], rect[1], rect[2], rect[3])) {
@@ -1520,7 +1521,7 @@ public class MainActivity extends AppCompatActivity {
         }
         String packageName = getMapPackage();
         if (pip.isShowing(packageName)) {
-            return true;
+            return pip.restoreVisibleCard(this, packageName);
         }
         boolean threeColumn = DesktopCardSettings.getLayoutMode(this)
                 == DesktopCardSettings.LAYOUT_THREE_COLUMN;
@@ -3137,12 +3138,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 首页按钮
         if (homeButton != null) {
-            homeButton.setOnClickListener(v -> {
-                Intent intent = new Intent(Intent.ACTION_MAIN);
-                intent.addCategory(Intent.CATEGORY_HOME);
-                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(intent);
-            });
+            homeButton.setOnClickListener(v -> returnToDesktop(this));
         }
 
         // 最近任务按钮
@@ -3634,7 +3630,7 @@ public class MainActivity extends AppCompatActivity {
     private void refreshAcStateFromCar() {
         AcCoreBridge.get().requestState(this, (success, message, state) -> {
             // 命令刚下发时回读可能还是旧值，直接丢弃，交给命令回调刷新
-            if (System.currentTimeMillis() < acStateCooldownUntil) {
+            if (SystemClock.elapsedRealtime() < acStateCooldownUntil) {
                 return;
             }
             if (success && state != null) {
@@ -3662,7 +3658,7 @@ public class MainActivity extends AppCompatActivity {
                     refreshCarCardStates(false);
                     // 车门锁状态由 accore 接收车机推送事件后随 VEHICLE 一并返回
                     // 空调状态同样每秒回读，外部按键/车机自动调整也能同步
-                    if (System.currentTimeMillis() >= acStateCooldownUntil) {
+                    if (SystemClock.elapsedRealtime() >= acStateCooldownUntil) {
                         refreshAcStateFromCar();
                     }
                     refreshSeatState();
@@ -3949,7 +3945,7 @@ public class MainActivity extends AppCompatActivity {
      */
     private void sendAcCommand(String key, int value) {
         // 命令期间暂停轮询回读，避免旧状态把刚切换的界面又刷回去
-        acStateCooldownUntil = System.currentTimeMillis() + 2500L;
+        acStateCooldownUntil = SystemClock.elapsedRealtime() + 2500L;
         // 电源开关先本地反馈，车机回读有延迟时也不会出现"点了没反应"
         if ("power".equals(key)) {
             isAcOn = value != 0;
@@ -4126,9 +4122,30 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 上电时只刷新仍在前台的桌面，后台桌面沿用正常的 onResume 流程。 */
+    public void onScreenWake() {
+        boolean foreground = desktopResumed && instance == this;
+        PipDisplayManager.get().onScreenWake(this, foreground && !TurnCameraWindow.get().isShowing());
+        if (!foreground) return;
+        Log.i(TAG, "屏幕唤醒，重新检查桌面卡片和窗口");
+        stopVehicleStatePolling();
+        startVehicleStatePolling();
+        checkNotificationPermissionOnResume();
+        if (!TurnCameraWindow.get().isShowing()) {
+            FloatingWindowManager.refreshAfterWake(this);
+            syncFloatingMapVisibility();
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (instance != this) {
+            // HOME 别名和普通入口可能保留不同实例，任务栏应指向实际恢复的桌面。
+            instance = this;
+            PipDisplayManager.get().attach(this, desktopContainer);
+            PipDisplayManager.get().setBoundsChangeListener(this::savePipBoundsAsDefault);
+        }
         cn.youth996.ui.adb.AdbAuthorizationKeeper.checkServices(this);
         desktopResumed = true;
         // 显示设置里的「状态栏 / 导航栏」同时控制桌面内与全局悬浮栏
@@ -4214,6 +4231,7 @@ public class MainActivity extends AppCompatActivity {
         // 这样在切换主题 recreate、设置弹窗、系统下拉面板等场景下不会浮在非桌面内容之上。
         desktopWindowFocused = hasFocus;
         if (hasFocus) {
+            cn.youth996.ui.adb.AdbAuthorizationKeeper.onPowerHint();
             // 弹窗 / 应用列表 / 输入法等窗口关闭后，重新把内容铺回系统栏后面
             layoutUnderSystemBars();
         }
@@ -4367,11 +4385,33 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 轻语任务栏的主页按钮始终定位到轻语，避免唤醒时系统 HOME 角色尚未恢复。 */
+    public static void returnToDesktop(Context context) {
+        try {
+            Intent intent = new Intent(context, MainActivity.class).setAction(ACTION_RETURN_DESKTOP);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            context.startActivity(intent);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "返回桌面失败", e);
+            Toast.makeText(context, "无法返回桌面", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent == null) {
+            return;
+        }
+        if (ACTION_RETURN_DESKTOP.equals(intent.getAction())) {
+            if (vehicleDetailVisible) setVehicleDetailVisible(false);
+            androidx.fragment.app.Fragment settings =
+                    getSupportFragmentManager().findFragmentByTag(SETTINGS_DIALOG_TAG);
+            if (settings instanceof SettingsDialogFragment) {
+                ((SettingsDialogFragment) settings).dismissAllowingStateLoss();
+            }
             return;
         }
         String packageName = intent.getStringExtra(PipDisplayManager.EXTRA_PIP_PACKAGE);

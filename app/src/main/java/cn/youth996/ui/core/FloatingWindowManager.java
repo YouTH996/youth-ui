@@ -700,6 +700,14 @@ public class FloatingWindowManager {
         showAmapFloatMap(context);
     }
 
+    /** 地图进程可能已被清理，重新发送显示请求，保留用户手动关闭的状态。 */
+    static void refreshAfterWake(Context context) {
+        if (isAmapFloatEnabled && isAmapFloatShowing && !isMapPipMode(context)
+                && MainActivity.canShowFloatMap()) {
+            showAmapFloatMap(context);
+        }
+    }
+
     /**
      * 查询用户是否开启了悬浮地图功能
      *

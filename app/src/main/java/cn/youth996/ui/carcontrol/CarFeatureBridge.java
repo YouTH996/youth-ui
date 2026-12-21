@@ -88,17 +88,27 @@ public final class CarFeatureBridge {
     private CarFeatureBridge() {
     }
 
-    /** 当前车型是否支持应用进程直连车控服务 */
-    public boolean isAvailable(Context context) {
-        init(context);
-        return available;
+    /** 车机服务可能在 ACC 循环中被替换。所有初始化与读写在同一后台队列中进行。 */
+    public void refreshConnection(Context context) {
+        Context app = context.getApplicationContext();
+        io.execute(() -> {
+            initialized = false;
+            init(app);
+        });
     }
 
-    private synchronized void init(Context context) {
-        if (initialized) {
-            return;
-        }
-        initialized = true;
+    public void checkAvailable(Context context, java.util.function.Consumer<Boolean> callback) {
+        Context app = context.getApplicationContext();
+        io.execute(() -> {
+            init(app);
+            boolean ready = available;
+            main.post(() -> callback.accept(ready));
+        });
+    }
+
+    private void init(Context context) {
+        if (initialized) return;
+        manager = null;
         try {
             managerClass = Class.forName("android.hardware.BYDAutoManager");
             getIntMethod = managerClass.getDeclaredMethod("getInt", int.class, int.class);
@@ -113,6 +123,7 @@ public final class CarFeatureBridge {
             }
             manager = context.getApplicationContext().getSystemService("auto");
             available = manager != null && getIntMethod != null && setIntMethod != null;
+            initialized = available;
             Log.i(TAG, "BYDAutoManager 应用进程通道" + (available ? "可用" : "不可用"));
         } catch (Throwable e) {
             available = false;
