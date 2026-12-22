@@ -33,7 +33,7 @@ final class ShizukuPower {
     /** 授权请求码 */
     static final int REQUEST_CODE = 2001;
 
-    private static IPowerMode remote;
+    private static volatile IPowerMode remote;
     private static boolean binding;
     /** 授权结果监听只注册一次 */
     private static final java.util.concurrent.atomic.AtomicBoolean listenerRegistered =
@@ -84,6 +84,18 @@ final class ShizukuPower {
     };
 
     private ShizukuPower() {
+    }
+
+    /** 在主线程预热 UserService，避免第一次按下时等待绑定。 */
+    static void prepareTouch(Context context) {
+        IPowerMode service = remote;
+        if ((service == null || !service.asBinder().isBinderAlive()) && hasPermission()) {
+            bind(context.getApplicationContext());
+        }
+    }
+
+    static IPowerMode touchService() {
+        return hasPermission() ? remote : null;
     }
 
     /**
@@ -326,7 +338,7 @@ final class ShizukuPower {
                     .daemon(false)
                     .processNameSuffix("power")
                     .debuggable(false)
-                    .version(4);
+                    .version(5);
             Shizuku.bindUserService(args, CONNECTION);
         } catch (Throwable t) {
             binding = false;

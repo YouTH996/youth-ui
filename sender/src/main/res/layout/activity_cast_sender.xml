@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="24dp"
+    android:fillViewport="true"
     android:background="#F5F5F5">
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
 
     <TextView
         android:layout_width="wrap_content"
@@ -127,6 +131,24 @@
         android:textColor="#999999"
         android:textSize="12sp" />
 
+    <Switch
+        android:id="@+id/switch_remote_touch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:minHeight="48dp"
+        android:saveEnabled="false"
+        android:text="允许车机触控手机（仅本次）"
+        android:textColor="#333333"
+        android:textSize="15sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="需授权 Shizuku 并共享整个屏幕。车机可点击、长按和滑动手机画面。请确认车机地址，仅在可信网络中开启，断开后自动关闭。"
+        android:textColor="#666666"
+        android:textSize="12sp" />
+
     <Button
         android:id="@+id/btn_start"
         android:layout_width="match_parent"
@@ -151,3 +173,4 @@
         android:textSize="14sp"
         android:textColor="#333333" />
 </LinearLayout>
+</ScrollView>

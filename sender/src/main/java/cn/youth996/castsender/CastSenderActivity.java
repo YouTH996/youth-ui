@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -19,6 +20,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -64,6 +66,7 @@ public class CastSenderActivity extends Activity {
     private Spinner spinnerFps;
     private Spinner spinnerAspect;
     private Spinner spinnerFill;
+    private Switch remoteTouch;
 
     private BroadcastReceiver stateReceiver;
     private boolean casting;
@@ -85,6 +88,19 @@ public class CastSenderActivity extends Activity {
         spinnerFps = findViewById(R.id.spinner_fps);
         spinnerAspect = findViewById(R.id.spinner_aspect);
         spinnerFill = findViewById(R.id.spinner_fill);
+        remoteTouch = findViewById(R.id.switch_remote_touch);
+        remoteTouch.setOnClickListener(v -> {
+            if (casting) {
+                CastService.disableTouch();
+                updateButtons();
+            } else if (remoteTouch.isChecked() && !ShizukuPower.hasPermission()) {
+                remoteTouch.setChecked(false);
+                Toast.makeText(this, "请先启动并授权 Shizuku，再开启车机触控", Toast.LENGTH_LONG).show();
+                ShizukuPower.resolveHint(this);
+            } else if (remoteTouch.isChecked()) {
+                ShizukuPower.prepareTouch(this);
+            }
+        });
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         editHost.setText(prefs.getString(KEY_LAST_HOST, ""));
@@ -254,7 +270,11 @@ public class CastSenderActivity extends Activity {
             textState.setText("当前系统不支持屏幕采集");
             return;
         }
-        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE);
+        // 单个应用窗口可能有偏移和黑边，不能按默认屏幕坐标反控。
+        Intent capture = remoteTouch.isChecked() && Build.VERSION.SDK_INT >= 34
+                ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : manager.createScreenCaptureIntent();
+        startActivityForResult(capture, REQUEST_CAPTURE);
     }
 
     @Override
@@ -269,6 +289,7 @@ public class CastSenderActivity extends Activity {
             return;
         }
         if (resultCode != RESULT_OK || data == null) {
+            remoteTouch.setChecked(false);
             textState.setText("已取消屏幕采集授权");
             return;
         }
@@ -276,14 +297,16 @@ public class CastSenderActivity extends Activity {
         CastService.start(this, resultCode, data, host,
                 FRAME_RATES[spinnerFps.getSelectedItemPosition()],
                 ASPECT_VALUES[spinnerAspect.getSelectedItemPosition()],
-                FILL_VALUES[spinnerFill.getSelectedItemPosition()]);
+                FILL_VALUES[spinnerFill.getSelectedItemPosition()], remoteTouch.isChecked());
         casting = true;
         updateButtons();
         textState.setText("正在启动投屏…");
     }
 
     private void stopCast() {
+        CastService.disableTouch();
         stopService(new Intent(this, CastService.class));
+        remoteTouch.setChecked(false);
         casting = false;
         updateButtons();
         textState.setText("已停止");
@@ -295,6 +318,8 @@ public class CastSenderActivity extends Activity {
         btnStop.setEnabled(casting);
         btnScan.setEnabled(!busy);
         editHost.setEnabled(!busy);
+        // 投屏中只能撤销，本次授权不会写入偏好设置或带入下次连接。
+        remoteTouch.setEnabled(!scanning && (!casting || remoteTouch.isChecked()));
         // 帧率需要重建编码器，投屏中不可改；比例/填充方式支持实时调整
         spinnerFps.setEnabled(!casting);
     }
@@ -302,6 +327,11 @@ public class CastSenderActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (CastService.isCasting()) {
+            casting = true;
+            remoteTouch.setChecked(CastService.isTouchEnabled());
+            updateButtons();
+        }
         // 真息屏投屏依赖 Shizuku 的 shell 权限，进页面时顺带申请（只在需要时弹一次）
         ShizukuPower.requestPermission(this);
         if (textLocalIp != null) {
@@ -351,6 +381,13 @@ public class CastSenderActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        // 在后台从系统通知停止共享时，页面收不到服务的结束广播。
+        if (casting && !CastService.isCasting()) {
+            casting = false;
+            remoteTouch.setChecked(false);
+            textState.setText("已停止");
+            updateButtons();
+        }
         stateReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -358,10 +395,11 @@ public class CastSenderActivity extends Activity {
                 if (state != null) {
                     textState.setText(state);
                     // 系统回收了屏幕采集（如息屏投屏中按了电源键），界面同步退出投屏态
-                    if ("系统已停止投屏".equals(state)) {
+                    if ("系统已停止投屏".equals(state) || "已停止".equals(state)) {
                         casting = false;
-                        updateButtons();
                     }
+                    remoteTouch.setChecked(casting && CastService.isTouchEnabled());
+                    updateButtons();
                 }
             }
         };

@@ -33,6 +33,7 @@ public class CastService extends Service {
     static final String EXTRA_FRAME_RATE = "frame_rate";
     static final String EXTRA_ASPECT = "aspect";
     static final String EXTRA_FILL_MODE = "fill_mode";
+    private static final String EXTRA_TOUCH = "allow_touch";
 
     private static final String CHANNEL_ID = "cast_sender";
     private static final int NOTIFICATION_ID = 7010;
@@ -53,7 +54,7 @@ public class CastService extends Service {
     private boolean screenOffByShizuku;
 
     static void start(Context context, int resultCode, Intent resultData, String host,
-                      int frameRate, float aspect, int fillMode) {
+                      int frameRate, float aspect, int fillMode, boolean allowTouch) {
         Intent intent = new Intent(context, CastService.class);
         intent.putExtra(EXTRA_RESULT_CODE, resultCode);
         intent.putExtra(EXTRA_RESULT_DATA, resultData);
@@ -61,7 +62,22 @@ public class CastService extends Service {
         intent.putExtra(EXTRA_FRAME_RATE, frameRate);
         intent.putExtra(EXTRA_ASPECT, aspect);
         intent.putExtra(EXTRA_FILL_MODE, fillMode);
+        intent.putExtra(EXTRA_TOUCH, allowTouch);
         context.startForegroundService(intent);
+    }
+
+    static boolean isCasting() {
+        return sActive != null && sActive.session != null;
+    }
+
+    static boolean isTouchEnabled() {
+        return isCasting() && sActive.session.isTouchEnabled();
+    }
+
+    static void disableTouch() {
+        if (isCasting()) {
+            sActive.session.disableTouch("车机触控已关闭，投屏继续");
+        }
     }
 
     /**
@@ -185,6 +201,11 @@ public class CastService extends Service {
         // 真息屏时面板已经不输出画面，不需要再动背光；
         // 回退方案里压到 0（OLED 上像素关闭，视觉等同息屏）
         lp.screenBrightness = dim ? 0f : -1f;
+        if (!dim && isTouchEnabled()) {
+            // 保留唤醒锁和音量键亮屏，不让透明遮罩截获车机发来的触摸。
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            lp.alpha = 0f;
+        }
         wm.addView(view, lp);
         dimView = view;
         Log.i(TAG, dim ? "已压暗屏幕（保持采集）" : "已叠加息屏遮罩");
@@ -288,12 +309,22 @@ public class CastService extends Service {
             @Override
             public void onStop() {
                 Log.i(TAG, "系统已停止投屏");
+                if (session != null) {
+                    session.disableTouch("车机触控已关闭");
+                }
                 broadcast("系统已停止投屏");
                 stopSelf();
             }
+
+            @Override
+            public void onCapturedContentResize(int width, int height) {
+                if (session != null) {
+                    session.checkCaptureSize(width, height);
+                }
+            }
         }, null);
         session = new ScreenCastSession(this, projection, host, frameRate, aspect, fillMode,
-                this::broadcast);
+                intent.getBooleanExtra(EXTRA_TOUCH, false), this::broadcast);
         session.start();
         // 息屏投屏是「本次投屏」中的临时状态，新会话开始时复位，避免开关显示与实际不符
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -305,6 +336,10 @@ public class CastService extends Service {
 
     @Override
     public void onDestroy() {
+        if (session != null) {
+            session.stop();
+            session = null;
+        }
         if (sActive == this) {
             sActive = null;
         }
@@ -323,10 +358,6 @@ public class CastService extends Service {
                 wakeLock.release();
             }
             wakeLock = null;
-        }
-        if (session != null) {
-            session.stop();
-            session = null;
         }
         if (projection != null) {
             try {

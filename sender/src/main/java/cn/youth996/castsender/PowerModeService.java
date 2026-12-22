@@ -1,7 +1,15 @@
 package cn.youth996.castsender;
 
+import android.os.Build;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.MotionEvent;
+
 import java.io.File;
 import java.io.FileInputStream;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,6 +37,8 @@ public class PowerModeService extends IPowerMode.Stub {
     private static volatile IWakeKeyCallback callback;
     private static final AtomicBoolean started = new AtomicBoolean(false);
     private static final AtomicBoolean fired = new AtomicBoolean(false);
+    private Object inputManager;
+    private Method injectInputEvent;
 
     public PowerModeService() {
     }
@@ -50,6 +60,35 @@ public class PowerModeService extends IPowerMode.Stub {
     @Override
     public void stopWakeKeyWatch() {
         callback = null;
+    }
+
+    @Override
+    public synchronized boolean injectTouch(int action, float x, float y, long downTime) {
+        if (action < MotionEvent.ACTION_DOWN || action > MotionEvent.ACTION_CANCEL
+                || !Float.isFinite(x) || !Float.isFinite(y) || x < 0 || y < 0) {
+            return false;
+        }
+        float pressure = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                ? 0f : 1f;
+        MotionEvent event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                x, y, pressure, 1f, 0, 1f, 1f, 0, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            if (injectInputEvent == null) {
+                Class<?> type = Class.forName(Build.VERSION.SDK_INT >= 34
+                        ? "android.hardware.input.InputManagerGlobal"
+                        : "android.hardware.input.InputManager");
+                inputManager = type.getMethod("getInstance").invoke(null);
+                injectInputEvent = type.getMethod("injectInputEvent", InputEvent.class, int.class);
+            }
+            // 异步投递，控制通道上的事件按原顺序送入系统。
+            return Boolean.TRUE.equals(injectInputEvent.invoke(inputManager, event, 0));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(TAG, "系统拒绝车机触控", e);
+            return false;
+        } finally {
+            event.recycle();
+        }
     }
 
     /**

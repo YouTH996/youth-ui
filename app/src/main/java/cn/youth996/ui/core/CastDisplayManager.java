@@ -55,6 +55,10 @@ public final class CastDisplayManager {
     private View exitFullscreenView;
     private View resizeView;
     private TextureView textureView;
+    private CastReceiverManager.TouchTarget displayedTarget;
+    private CastReceiverManager.TouchTarget activeTouch;
+    private final Matrix inverseTransform = new Matrix();
+    private final float[] point = new float[2];
     private TextView hintTitle;
     private TextView hintDesc;
     private Surface surface;
@@ -177,8 +181,7 @@ public final class CastDisplayManager {
             hintTitle = card.findViewById(R.id.cast_card_hint_title);
             hintDesc = card.findViewById(R.id.cast_card_hint_desc);
             textureView = card.findViewById(R.id.cast_card_texture);
-            // 视频区域同样吞掉触摸，避免事件下传
-            textureView.setOnTouchListener((v, event) -> true);
+            textureView.setOnTouchListener(this::onVideoTouch);
             textureView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (r - l > 0 && b - t > 0) {
                     applyAspect();
@@ -216,6 +219,7 @@ public final class CastDisplayManager {
 
                 @Override
                 public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
+                    displayedTarget = CastReceiverManager.get().getTouchTarget();
                 }
             });
             CastReceiverManager.get().setListener(stateListener);
@@ -229,6 +233,45 @@ public final class CastDisplayManager {
         }
         card.setVisibility(View.VISIBLE);
         applyCardLayout();
+    }
+
+    /** 只反解 TextureView 的画面变换，顶部工具栏和缩放手柄仍处理本地操作。 */
+    private boolean onVideoTouch(View view, MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            cancelTouch();
+            activeTouch = displayedTarget;
+        }
+        if (activeTouch == null) {
+            return true;
+        }
+        if (event.getPointerCount() != 1 || action == MotionEvent.ACTION_CANCEL
+                || view.getWidth() <= 0 || view.getHeight() <= 0) {
+            cancelTouch();
+            return true;
+        }
+        point[0] = event.getX();
+        point[1] = event.getY();
+        inverseTransform.mapPoints(point);
+        float x = point[0] / view.getWidth();
+        float y = point[1] / view.getHeight();
+        // 落在黑边的手势不能夹到手机边缘，否则会误触系统返回手势。
+        if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+            cancelTouch();
+            return true;
+        }
+        CastReceiverManager.get().sendTouch(activeTouch, action, x, y);
+        if (action == MotionEvent.ACTION_UP) {
+            activeTouch = null;
+        }
+        return true;
+    }
+
+    private void cancelTouch() {
+        if (activeTouch != null) {
+            CastReceiverManager.get().sendTouch(activeTouch, MotionEvent.ACTION_CANCEL, 0, 0);
+            activeTouch = null;
+        }
     }
 
     /**
@@ -473,6 +516,8 @@ public final class CastDisplayManager {
     }
 
     private void detachSurface() {
+        cancelTouch();
+        displayedTarget = null;
         CastReceiverManager.get().clearSurface();
         releaseSurface();
     }
@@ -556,6 +601,8 @@ public final class CastDisplayManager {
 
         Matrix matrix = new Matrix();
         matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f);
+        cancelTouch();
+        matrix.invert(inverseTransform);
         textureView.setTransform(matrix);
     }
 

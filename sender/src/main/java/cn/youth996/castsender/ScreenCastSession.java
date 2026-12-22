@@ -65,6 +65,8 @@ public class ScreenCastSession {
     private final MediaProjection projection;
     private final String host;
     private final Listener listener;
+    private final RemoteTouch touch;
+    private volatile boolean configPending;
 
     /** 编码帧率，由用户选择 */
     private final int frameRate;
@@ -85,9 +87,9 @@ public class ScreenCastSession {
     private Thread worker;
     private Thread controlThread;
 
-    private Socket socket;
+    private volatile Socket socket;
     private DataOutputStream out;
-    private DataInputStream in;
+    private volatile DataInputStream in;
 
     private MediaCodec codec;
     private Surface inputSurface;
@@ -100,7 +102,7 @@ public class ScreenCastSession {
     private byte[] lastCodecConfig;
 
     public ScreenCastSession(Context context, MediaProjection projection, String host, int frameRate,
-                             float displayAspect, int fillMode, Listener listener) {
+                             float displayAspect, int fillMode, boolean allowTouch, Listener listener) {
         this.context = context == null ? null : context.getApplicationContext();
         this.projection = projection;
         this.host = host;
@@ -112,6 +114,7 @@ public class ScreenCastSession {
         this.captureWidth = size[0];
         this.captureHeight = size[1];
         this.lastRotation = currentRotation();
+        this.touch = new RemoteTouch(this.context, getDefaultDisplay(), allowTouch);
     }
 
     /**
@@ -120,14 +123,36 @@ public class ScreenCastSession {
     public void updateDisplayConfig(float aspect, int mode) {
         this.displayAspect = aspect;
         this.fillMode = mode;
-        try {
-            synchronized (this) {
-                if (out != null) {
-                    sendControl(buildDisplayJson());
-                }
-            }
-        } catch (IOException e) {
-            Log.w(TAG, "下发画面配置失败: " + e.getMessage());
+        // 统一由编码线程写 Socket，主线程修改显示方式或关闭触控时不阻塞。
+        configPending = true;
+    }
+
+    boolean isTouchEnabled() {
+        return touch.revision() != 0;
+    }
+
+    /** 部分系统仍允许只共享应用窗口。非整屏坐标不能直接投递到默认屏幕。 */
+    @SuppressWarnings("deprecation")
+    void checkCaptureSize(int width, int height) {
+        Display display = getDefaultDisplay();
+        if (!isTouchEnabled() || display == null) {
+            return;
+        }
+        DisplayMetrics metrics = new DisplayMetrics();
+        display.getRealMetrics(metrics);
+        int w = metrics.widthPixels;
+        int h = metrics.heightPixels;
+        // 系统旋转时，回调和默认屏幕尺寸的更新可能有先后。
+        if (!(width == w && height == h) && !(width == h && height == w)) {
+            disableTouch("共享范围与手机屏幕不一致，车机触控已关闭");
+        }
+    }
+
+    void disableTouch(String reason) {
+        if (isTouchEnabled()) {
+            touch.disable();
+            configPending = true;
+            notifyState(reason);
         }
     }
 
@@ -197,6 +222,7 @@ public class ScreenCastSession {
 
     public void stop() {
         stopped = true;
+        touch.disable();
         closeSocket();
         Thread t = worker;
         if (t != null) {
@@ -233,6 +259,10 @@ public class ScreenCastSession {
                 notifyState("已连接 " + host + "，开始采集屏幕");
             }
             try {
+                if (configPending) {
+                    configPending = false;
+                    sendControl(buildDisplayJson());
+                }
                 encodeFrame();
             } catch (Exception e) {
                 Log.w(TAG, "投屏连接中断", e);
@@ -255,6 +285,7 @@ public class ScreenCastSession {
             connect();
             return true;
         } catch (Exception e) {
+            closeSocket();
             if (!stopped) {
                 Log.w(TAG, "连接车机失败", e);
                 notifyState(describeError(e));
@@ -266,11 +297,21 @@ public class ScreenCastSession {
 
     private void connect() throws IOException {
         Socket s = new Socket();
-        s.connect(new InetSocketAddress(host, PORT), 4000);
-        s.setTcpNoDelay(true);
-        socket = s;
-        out = new DataOutputStream(s.getOutputStream());
-        in = new DataInputStream(s.getInputStream());
+        try {
+            s.connect(new InetSocketAddress(host, PORT), 4000);
+            s.setTcpNoDelay(true);
+            synchronized (this) {
+                if (stopped) {
+                    throw new IOException("投屏已停止");
+                }
+                socket = s;
+                out = new DataOutputStream(s.getOutputStream());
+                in = new DataInputStream(s.getInputStream());
+            }
+        } catch (IOException e) {
+            s.close();
+            throw e;
+        }
         // 告知车机解码分辨率与画面显示配置（纵向画面也原样呈现）
         sendControl(buildDisplayJson());
         // 重连后车机的新解码器同样需要 SPS/PPS，这里补发最近一次编码参数
@@ -290,7 +331,8 @@ public class ScreenCastSession {
      */
     private String buildDisplayJson() {
         return "{\"width\":" + captureWidth + ",\"height\":" + captureHeight
-                + ",\"rotation\":0,\"aspect\":" + displayAspect + ",\"mode\":" + fillMode + "}";
+                + ",\"rotation\":0,\"aspect\":" + displayAspect + ",\"mode\":" + fillMode
+                + ",\"touch\":" + touch.revision() + "}";
     }
 
     /**
@@ -394,14 +436,17 @@ public class ScreenCastSession {
         if (rotation == lastRotation) {
             return;
         }
+        touch.rotate();
         lastRotation = rotation;
         int[] size = computeCaptureSize();
         if (size[0] == captureWidth && size[1] == captureHeight) {
+            configPending = true;
             return;
         }
         try {
             switchEncoder(size[0], size[1]);
         } catch (Exception e) {
+            disableTouch("画面旋转失败，车机触控已关闭");
             Log.w(TAG, "切换编码分辨率失败: " + e.getMessage());
         }
     }
@@ -476,16 +521,15 @@ public class ScreenCastSession {
         if (stream == null || current == null || current.isClosed()) {
             throw new IOException("连接已断开");
         }
-        synchronized (this) {
-            stream.writeInt(payload.length);
-            stream.writeByte(type);
-            stream.write(payload);
-            stream.flush();
-        }
+        // 只有编码线程写入。不要在阻塞写期间持锁，否则停止投屏时无法关闭连接。
+        stream.writeInt(payload.length);
+        stream.writeByte(type);
+        stream.write(payload);
+        stream.flush();
     }
 
     /**
-     * 车机在解码器就绪后会下发 {"cmd":"keyframe"}，这里请求编码器立刻输出关键帧
+     * 解码器就绪后车机会请求关键帧。触控包只接受当前连接、当前屏幕方向的坐标。
      */
     private void startControlReader() {
         // 每次连接使用独立的输入流引用：重连后旧线程只能读旧流并因关闭而退出，
@@ -493,7 +537,7 @@ public class ScreenCastSession {
         DataInputStream stream = in;
         controlThread = new Thread(() -> {
             try {
-                while (!stopped) {
+                while (!stopped && in == stream) {
                     int length = stream.readInt();
                     int type = stream.readUnsignedByte();
                     if (length <= 0 || length > 64 * 1024) {
@@ -505,12 +549,22 @@ public class ScreenCastSession {
                         continue;
                     }
                     JSONObject json = new JSONObject(new String(payload, "UTF-8"));
-                    if ("keyframe".equals(json.optString("cmd"))) {
+                    if (stopped || in != stream) {
+                        break;
+                    }
+                    String cmd = json.optString("cmd");
+                    if ("keyframe".equals(cmd)) {
                         requestSyncFrame();
+                    } else if ("touch".equals(cmd) && !touch.handle(json, lastRotation)) {
+                        disableTouch("车机触控失败，请检查 Shizuku 授权和系统触控权限");
                     }
                 }
             } catch (Exception e) {
                 Log.d(TAG, "控制通道结束: " + e.getMessage());
+            } finally {
+                if (in == stream) {
+                    disableTouch("控制连接已断开，车机触控已关闭");
+                }
             }
         }, "cast-control");
         controlThread.start();
@@ -583,6 +637,7 @@ public class ScreenCastSession {
             in = null;
         }
         if (current != null) {
+            disableTouch("连接已断开，车机触控已关闭");
             try {
                 current.close();
             } catch (IOException ignored) {

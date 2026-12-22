@@ -19,4 +19,7 @@ interface IPowerMode {
      * 停止监听音量键
      */
     void stopWakeKeyWatch();
+
+    /** 仅注入默认屏幕上的单指触控，不接收命令行或按键。 */
+    boolean injectTouch(int action, float x, float y, long downTime);
 }

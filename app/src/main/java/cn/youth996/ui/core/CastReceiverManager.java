@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.Surface;
 
 import org.json.JSONObject;
@@ -22,6 +23,9 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 手机投屏接收端（一期：自研协议）
@@ -112,8 +116,22 @@ public final class CastReceiverManager {
     private boolean keyframeRequested;
     /** 是否已经收到过视频帧（用于旋转后只刷新画面尺寸，不回到“已连接”状态） */
     private boolean streaming;
-    /** 关键帧请求在下发线程执行，避免在主线程写 Socket */
-    private volatile java.util.concurrent.ExecutorService controlExecutor;
+    /** 关键帧和触控共用同一个写线程，不在 UI 或解码锁内写 Socket。 */
+    private final ExecutorService controlExecutor = Executors.newSingleThreadExecutor(
+            runnable -> new Thread(runnable, "cast-control"));
+    private volatile TouchTarget touchTarget;
+
+    /** 一次触控只能发往按下时的连接和画面方向。旧版手机不声明 touch 时保持只读。 */
+    static final class TouchTarget {
+        final Socket socket;
+        final int revision;
+        final AtomicBoolean movePending = new AtomicBoolean();
+
+        TouchTarget(Socket socket, int revision) {
+            this.socket = socket;
+            this.revision = revision;
+        }
+    }
 
     private CastReceiverManager() {
     }
@@ -240,9 +258,13 @@ public final class CastReceiverManager {
             notifyState(STATE_LISTENING, getLocalIp() + ":" + PORT);
             while (running) {
                 Socket incoming = socket.accept();
+                incoming.setTcpNoDelay(true);
                 Log.i(TAG, "手机已连接: " + incoming.getRemoteSocketAddress());
                 synchronized (lock) {
                     closeClientLocked();
+                    releaseDecoderLocked();
+                    sps = null;
+                    pps = null;
                     clientSocket = incoming;
                     streaming = false;
                 }
@@ -280,7 +302,12 @@ public final class CastReceiverManager {
                 int type = in.readUnsignedByte();
                 byte[] payload = new byte[length];
                 in.readFully(payload);
-                handlePacket(type, payload);
+                synchronized (lock) {
+                    if (clientSocket != socket) {
+                        break;
+                    }
+                    handlePacket(type, payload);
+                }
             }
         } catch (IOException e) {
             Log.w(TAG, "投屏连接断开: " + e.getMessage());
@@ -289,11 +316,11 @@ public final class CastReceiverManager {
         } finally {
             synchronized (lock) {
                 if (clientSocket == socket) {
-                    clientSocket = null;
+                    closeClientLocked();
+                    if (running) {
+                        notifyState(STATE_LISTENING, getLocalIp() + ":" + PORT);
+                    }
                 }
-            }
-            if (running) {
-                notifyState(STATE_LISTENING, getLocalIp() + ":" + PORT);
             }
         }
     }
@@ -435,6 +462,12 @@ public final class CastReceiverManager {
                     && (width != videoWidth || height != videoHeight);
             boolean layoutChanged;
             synchronized (lock) {
+                int revision = json.optInt("touch", 0);
+                if (revision <= 0) {
+                    touchTarget = null;
+                } else if (touchTarget == null || touchTarget.revision != revision) {
+                    touchTarget = new TouchTarget(clientSocket, revision);
+                }
                 videoWidth = width > 0 ? width : videoWidth;
                 videoHeight = height > 0 ? height : videoHeight;
                 layoutChanged = Math.abs(aspect - displayAspect) > 0.001f || mode != fillMode;
@@ -465,28 +498,38 @@ public final class CastReceiverManager {
      * 如果等到下一帧才下发请求，车机重建解码器后会一直黑屏。
      */
     private void requestKeyframeAsync() {
-        java.util.concurrent.ExecutorService executor = controlExecutor;
-        if (executor == null) {
-            synchronized (lock) {
-                if (controlExecutor == null) {
-                    controlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(
-                            runnable -> new Thread(runnable, "cast-control"));
-                }
-                executor = controlExecutor;
-            }
+        Socket target = clientSocket;
+        controlExecutor.execute(() -> sendControl(target, "{\"cmd\":\"keyframe\"}"));
+    }
+
+    TouchTarget getTouchTarget() {
+        return touchTarget;
+    }
+
+    void sendTouch(TouchTarget target, int action, float x, float y) {
+        if (target == null || target != touchTarget) {
+            return;
         }
-        executor.execute(() -> {
-            synchronized (lock) {
-                if (!running || decoder == null) {
-                    return;
+        // 网络拥塞时丢弃多余移动，保留按下、松开和取消的顺序。
+        boolean moving = action == MotionEvent.ACTION_MOVE;
+        if (moving && !target.movePending.compareAndSet(false, true)) {
+            return;
+        }
+        controlExecutor.execute(() -> {
+            try {
+                if (target == touchTarget) {
+                    sendControl(target.socket, "{\"cmd\":\"touch\",\"touch\":" + target.revision
+                            + ",\"action\":" + action + ",\"x\":" + x + ",\"y\":" + y + "}");
                 }
-                sendControlLocked("{\"cmd\":\"keyframe\"}");
+            } finally {
+                if (moving) {
+                    target.movePending.set(false);
+                }
             }
         });
     }
 
-    private void sendControlLocked(String json) {
-        Socket socket = clientSocket;
+    private void sendControl(Socket socket, String json) {
         if (socket == null || socket.isClosed()) {
             return;
         }
@@ -571,6 +614,7 @@ public final class CastReceiverManager {
     // ==================== 资源释放 ====================
 
     private void closeClientLocked() {
+        touchTarget = null;
         if (clientSocket != null) {
             try {
                 clientSocket.close();
