@@ -510,6 +510,7 @@ public class FloatingWindowManager {
             intent.putExtra("h", y + height);
             
             context.sendBroadcast(intent);
+            MapDragHandles.show(context, x, y, width, height);
             isAmapFloatShowing = true;
             isAmapFloatEnabled = true;
             
@@ -605,6 +606,11 @@ public class FloatingWindowManager {
         showAmapFloatMap(context, x, y, width, height);
     }
 
+    // Keep the logical visibility and touch windows intact during a drag.
+    static void suspendMapForDrag(Context context) {
+        context.sendBroadcast(new Intent(ACTION_CLOSE_MAP).setPackage(getMapPackage(context)));
+    }
+
     /**
      * 关闭高德地图悬浮窗（用户主动关闭）
      *
@@ -624,6 +630,7 @@ public class FloatingWindowManager {
             //endregion
 
             context.sendBroadcast(intent);
+            MapDragHandles.hide();
             isAmapFloatShowing = false;
             isAmapFloatEnabled = false;
             
@@ -660,6 +667,7 @@ public class FloatingWindowManager {
             Log.i(TAG, "【debug】pause setPackage=" + getMapPackage(context));
             //endregion
             context.sendBroadcast(intent);
+            MapDragHandles.hide();
             isAmapFloatShowing = false;
             Log.i(TAG, "【高德悬浮窗】自动隐藏广播已发送");
         } catch (Exception e) {

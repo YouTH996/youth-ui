@@ -3617,6 +3617,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         handler.postDelayed(() -> {
+            if (MapDragHandles.isPreviewing()) return;
             String mapPackage = getMapPackage();
             if (!cn.youth996.ui.core.YouthAccessibilityService.hasVisibleWindow(mapPackage)) {
                 Log.w(TAG, "【悬浮地图】未检测到高德窗口，撤销开启状态");
