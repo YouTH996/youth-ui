@@ -6,12 +6,16 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.PixelFormat;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
 
 /**
  * 投屏前台服务：持有 MediaProjection，负责启动屏幕采集会话。
@@ -35,7 +39,7 @@ public class CastService extends Service {
 
     /** 与发送端界面共用的偏好设置 */
     static final String PREFS_NAME = "cast_sender";
-    static final String KEY_LOCK_SCREEN_CAST = "lock_screen_cast";
+    static final String KEY_SCREEN_OFF_CAST = "screen_off_cast";
 
     /** 当前运行中的服务实例，用于投屏过程中实时调整画面配置 */
     private static volatile CastService sActive;
@@ -44,6 +48,9 @@ public class CastService extends Service {
     private ScreenCastSession session;
     private CastOverlayController overlay;
     private PowerManager.WakeLock wakeLock;
+    private View dimView;
+    /** 当前息屏是否由 Shizuku 真关面板实现（否则为压暗回退） */
+    private boolean screenOffByShizuku;
 
     static void start(Context context, int resultCode, Intent resultData, String host,
                       int frameRate, float aspect, int fillMode) {
@@ -68,18 +75,18 @@ public class CastService extends Service {
     }
 
     /**
-     * 投屏中切换锁屏投屏：开启后持有 WakeLock，锁屏时采集与推流不中断
+     * 息屏投屏：立即熄灭手机屏幕，投屏保持连接不中断
      */
-    static void setLockScreenCast(boolean enabled) {
+    static void setScreenOffCast(boolean enabled) {
         CastService service = sActive;
         if (service != null) {
-            service.applyLockScreenCast(enabled);
+            service.applyScreenOffCast(enabled);
         }
     }
 
-    static boolean isLockScreenCastEnabled(Context context) {
+    static boolean isScreenOffCastEnabled(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_LOCK_SCREEN_CAST, false);
+                .getBoolean(KEY_SCREEN_OFF_CAST, false);
     }
 
     /**
@@ -92,14 +99,17 @@ public class CastService extends Service {
         }
     }
 
-    private void applyLockScreenCast(boolean enabled) {
-        if (enabled) {
+    /**
+     * 息屏后 CPU 仍需继续采集与推流，需要持有唤醒锁
+     */
+    private void holdWakeLock(boolean hold) {
+        if (hold) {
             if (wakeLock == null) {
                 PowerManager manager =
                         (PowerManager) getSystemService(Context.POWER_SERVICE);
                 if (manager != null) {
                     wakeLock = manager.newWakeLock(
-                            PowerManager.PARTIAL_WAKE_LOCK, "youthcast:lock_screen_cast");
+                            PowerManager.PARTIAL_WAKE_LOCK, "youthcast:screen_off_cast");
                     wakeLock.setReferenceCounted(false);
                 }
             }
@@ -109,6 +119,105 @@ public class CastService extends Service {
         } else if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
+    }
+
+    private void applyScreenOffCast(boolean enabled) {
+        if (enabled) {
+            // 熄灭屏幕后 CPU 仍需继续采集与推流，先持有唤醒锁
+            holdWakeLock(true);
+            // 优先真息屏（Shizuku 拿到 shell 权限后关闭面板输出，不锁屏不断流）；
+            // 拿不到权限时退回「压暗 + 悬浮窗」，同样不触发投影被回收
+            boolean accepted = ShizukuPower.setScreenOff(this, true, ok -> {
+                screenOffByShizuku = ok;
+                showOffOverlay(!ok);
+                if (ok) {
+                    // 真关屏后触摸随面板断电，用音量键作为亮屏入口
+                    ShizukuPower.setWakeKeyAction(this::restoreScreen);
+                    Log.i(TAG, "已真息屏（Shizuku），按音量键可恢复");
+                } else {
+                    Log.w(TAG, "Shizuku 执行失败，回退为压暗屏幕");
+                }
+            });
+            if (!accepted) {
+                screenOffByShizuku = false;
+                showOffOverlay(true);
+                Log.w(TAG, "Shizuku 不可用，回退为压暗屏幕");
+            }
+        } else {
+            if (screenOffByShizuku) {
+                ShizukuPower.setScreenOff(this, false, null);
+                screenOffByShizuku = false;
+            }
+            hideDimOverlay();
+            holdWakeLock(false);
+        }
+    }
+
+    /**
+     * 息屏时叠加一层全屏透明悬浮窗：一是挡住误触，二是点一下即可恢复。
+     *
+     * @param dim true 表示没有 Shizuku 时的回退方案，额外把背光压到最低
+     */
+    private void showOffOverlay(boolean dim) {
+        if (dimView != null) {
+            return;
+        }
+        WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) {
+            return;
+        }
+        View view = new View(this);
+        view.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        view.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                restoreScreen();
+            }
+            return true;
+        });
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.TRANSLUCENT);
+        // 真息屏时面板已经不输出画面，不需要再动背光；
+        // 回退方案里压到 0（OLED 上像素关闭，视觉等同息屏）
+        lp.screenBrightness = dim ? 0f : -1f;
+        wm.addView(view, lp);
+        dimView = view;
+        Log.i(TAG, dim ? "已压暗屏幕（保持采集）" : "已叠加息屏遮罩");
+    }
+
+    private void hideDimOverlay() {
+        if (dimView == null) {
+            return;
+        }
+        WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        if (wm != null) {
+            try {
+                wm.removeView(dimView);
+            } catch (Exception ignored) {
+            }
+        }
+        dimView = null;
+        Log.i(TAG, "已点亮屏幕");
+    }
+
+    /**
+     * 恢复屏幕：点遮罩、按音量键两条路径共用
+     */
+    private void restoreScreen() {
+        Log.i(TAG, "恢复屏幕 realOff=" + screenOffByShizuku);
+        if (screenOffByShizuku) {
+            ShizukuPower.setScreenOff(this, false, null);
+            screenOffByShizuku = false;
+        }
+        hideDimOverlay();
+        holdWakeLock(false);
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_SCREEN_OFF_CAST, false).apply();
     }
 
     private void showOverlayIfPossible() {
@@ -186,7 +295,9 @@ public class CastService extends Service {
         session = new ScreenCastSession(this, projection, host, frameRate, aspect, fillMode,
                 this::broadcast);
         session.start();
-        applyLockScreenCast(isLockScreenCastEnabled(this));
+        // 息屏投屏是「本次投屏」中的临时状态，新会话开始时复位，避免开关显示与实际不符
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit().putBoolean(KEY_SCREEN_OFF_CAST, false).apply();
         showOverlayIfPossible();
         broadcast("正在连接 " + host + ":" + ScreenCastSession.PORT);
         return START_NOT_STICKY;
@@ -197,6 +308,12 @@ public class CastService extends Service {
         if (sActive == this) {
             sActive = null;
         }
+        // 投屏结束（含被系统中断）时必须把面板恢复，否则手机会一直黑屏
+        if (screenOffByShizuku) {
+            ShizukuPower.setScreenOff(this, false, null);
+            screenOffByShizuku = false;
+        }
+        hideDimOverlay();
         if (overlay != null) {
             overlay.hide();
             overlay = null;

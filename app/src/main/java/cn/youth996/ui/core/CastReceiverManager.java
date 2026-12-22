@@ -85,6 +85,9 @@ public final class CastReceiverManager {
     private Listener listener;
     private DisplayConfigListener displayConfigListener;
     private Context appContext;
+    /** 最近一次对外通知的状态，卡片重新挂载时立即回放，避免回到桌面后仍显示等待提示 */
+    private int lastState = STATE_IDLE;
+    private String lastInfo = "";
 
     private volatile boolean running;
     private ServerSocket serverSocket;
@@ -109,12 +112,30 @@ public final class CastReceiverManager {
     private boolean keyframeRequested;
     /** 是否已经收到过视频帧（用于旋转后只刷新画面尺寸，不回到“已连接”状态） */
     private boolean streaming;
+    /** 关键帧请求在下发线程执行，避免在主线程写 Socket */
+    private volatile java.util.concurrent.ExecutorService controlExecutor;
 
     private CastReceiverManager() {
     }
 
     public void setListener(Listener listener) {
         this.listener = listener;
+        if (listener == null) {
+            return;
+        }
+        // 卡片重新挂载（切换车机应用后回到桌面、桌面重建）时回放当前状态，
+        // 已投屏的情况下可以直接显示“投屏中”，不出现“正在协商画面”的闪屏
+        int state;
+        String info;
+        synchronized (lock) {
+            state = lastState;
+            info = lastInfo;
+        }
+        main.post(() -> {
+            if (this.listener == listener) {
+                listener.onCastStateChanged(state, info);
+            }
+        });
     }
 
     public void setDisplayConfigListener(DisplayConfigListener listener) {
@@ -195,25 +216,14 @@ public final class CastReceiverManager {
     }
 
     /**
-     * 画面被销毁（TextureView 销毁）时调用
+     * 画面被销毁（TextureView 销毁）时调用。
+     * 只释放解码器，TCP 连接与手机端会话保持，回到桌面重新挂载画面即可继续接收。
      */
     public void clearSurface() {
         synchronized (lock) {
             releaseDecoderLocked();
             surface = null;
             surfaceReady = false;
-        }
-    }
-
-    /**
-     * 请求手机端立刻发送关键帧（解码器刚就绪时调用）
-     */
-    public void requestKeyframe() {
-        synchronized (lock) {
-            if (!running) {
-                return;
-            }
-            sendControlLocked("{\"cmd\":\"keyframe\"}");
         }
     }
 
@@ -405,6 +415,10 @@ public final class CastReceiverManager {
     private void handleControl(byte[] payload) {
         try {
             JSONObject json = new JSONObject(new String(payload, "UTF-8"));
+            if ("ping".equals(json.optString("cmd"))) {
+                // 发送端心跳：仅用于探测连接存活，无需处理
+                return;
+            }
             int width = json.optInt("width", videoWidth);
             int height = json.optInt("height", videoHeight);
             float aspect = (float) json.optDouble("aspect", displayAspect);
@@ -444,6 +458,33 @@ public final class CastReceiverManager {
         }
     }
 
+    /**
+     * 异步请求手机端补发关键帧。
+     *
+     * 不依赖“后续还有新视频帧到达”：手机画面静止时编码端不会产生新帧，
+     * 如果等到下一帧才下发请求，车机重建解码器后会一直黑屏。
+     */
+    private void requestKeyframeAsync() {
+        java.util.concurrent.ExecutorService executor = controlExecutor;
+        if (executor == null) {
+            synchronized (lock) {
+                if (controlExecutor == null) {
+                    controlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(
+                            runnable -> new Thread(runnable, "cast-control"));
+                }
+                executor = controlExecutor;
+            }
+        }
+        executor.execute(() -> {
+            synchronized (lock) {
+                if (!running || decoder == null) {
+                    return;
+                }
+                sendControlLocked("{\"cmd\":\"keyframe\"}");
+            }
+        });
+    }
+
     private void sendControlLocked(String json) {
         Socket socket = clientSocket;
         if (socket == null || socket.isClosed()) {
@@ -479,7 +520,7 @@ public final class CastReceiverManager {
             codec.start();
             decoder = codec;
             keyframeRequested = false;
-            requestKeyframe();
+            requestKeyframeAsync();
             Log.i(TAG, "解码器已就绪 " + videoWidth + "x" + videoHeight);
         } catch (Exception e) {
             Log.e(TAG, "创建解码器失败: " + e.getMessage());
@@ -611,6 +652,10 @@ public final class CastReceiverManager {
     // ==================== 状态 / 工具 ====================
 
     private void notifyState(int state, String info) {
+        synchronized (lock) {
+            lastState = state;
+            lastInfo = info == null ? "" : info;
+        }
         Listener target = listener;
         if (target == null) {
             return;

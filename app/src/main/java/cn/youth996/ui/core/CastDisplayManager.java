@@ -410,9 +410,23 @@ public final class CastDisplayManager {
     }
 
     /**
-     * 隐藏卡片并停止接收服务
+     * 隐藏卡片并停止接收服务（用户主动关闭投屏 / 第三栏改为应用画中画时使用）
      */
     public void hide() {
+        detach();
+        if (appContext != null) {
+            CastReceiverService.stop(appContext);
+        }
+        Log.i(TAG, "投屏卡片已关闭");
+    }
+
+    /**
+     * 只解绑卡片与画面，保留接收服务、TCP 连接与手机端会话。
+     *
+     * 桌面因切换车机应用、主题重建等原因被销毁时调用：此时手机画面虽然暂时没有承载窗口，
+     * 但连接不会断开，回到桌面重新挂载卡片即可继续接收，手机端无需重新发起投屏。
+     */
+    public void detach() {
         detachSurface();
         if (card != null && layer != null) {
             layer.removeView(card);
@@ -425,12 +439,9 @@ public final class CastDisplayManager {
         hintTitle = null;
         hintDesc = null;
         fullscreen = false;
-        if (appContext != null) {
-            CastReceiverService.stop(appContext);
-        }
         CastReceiverManager.get().setListener(null);
         CastReceiverManager.get().setDisplayConfigListener(null);
-        Log.i(TAG, "投屏卡片已关闭");
+        Log.i(TAG, "投屏卡片已解绑，接收会话保持");
     }
 
     private void showHint(String title, String desc) {

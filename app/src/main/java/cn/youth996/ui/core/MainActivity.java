@@ -565,9 +565,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 第三栏画中画：仅三栏布局启用，占用中间栏
         String thirdPackage = DesktopCardSettings.getThirdPipPackage(this);
-        boolean castMode = threeColumn
-                && DesktopCardSettings.getThirdColumnSource(this)
-                == DesktopCardSettings.THIRD_SOURCE_CAST;
+        boolean castMode = isCastThirdColumn();
         boolean thirdReady = threeColumn
                 && !castMode
                 && DesktopCardSettings.isThirdPipMode(this)
@@ -3370,12 +3368,7 @@ public class MainActivity extends AppCompatActivity {
      *   - 显示中 → 隐藏投屏卡片；已隐藏 → 重新显示
      */
     public void toggleCastVisibility() {
-        boolean threeColumn = DesktopCardSettings.getLayoutMode(this)
-                == DesktopCardSettings.LAYOUT_THREE_COLUMN;
-        boolean castMode = threeColumn
-                && DesktopCardSettings.getThirdColumnSource(this)
-                == DesktopCardSettings.THIRD_SOURCE_CAST;
-        if (!castMode) {
+        if (!isCastThirdColumn()) {
             Toast.makeText(this, "请先在系统设置中切换为三栏布局，并将第三栏内容设为手机投屏",
                     Toast.LENGTH_SHORT).show();
             return;
@@ -3396,6 +3389,18 @@ public class MainActivity extends AppCompatActivity {
             castCardHidden = false;
         }
         refreshCastButtonIcon();
+    }
+
+    /**
+     * 当前桌面是否处于「三栏布局 + 第三栏手机投屏」配置。
+     *
+     * 用于判断投屏卡片是否属于桌面内容：桌面销毁（切换车机应用、主题重建）时，
+     * 只要仍是投屏配置就保留接收会话，避免手机端断开重连。
+     */
+    private boolean isCastThirdColumn() {
+        return DesktopCardSettings.getLayoutMode(this) == DesktopCardSettings.LAYOUT_THREE_COLUMN
+                && DesktopCardSettings.getThirdColumnSource(this)
+                == DesktopCardSettings.THIRD_SOURCE_CAST;
     }
 
     /**
@@ -4369,7 +4374,13 @@ public class MainActivity extends AppCompatActivity {
         // 只有仍是当前宿主时才释放，避免旧实例销毁误杀新实例重建的画中画
         PipDisplayManager.get().detach(this);
         TurnCameraWindow.get().detach(this);
-        CastDisplayManager.get().hide();
+        // 切换车机应用 / 主题重建导致桌面销毁时保留投屏会话，手机端无需重新连接；
+        // 用户主动退出桌面或已把第三栏切回应用时，才停止接收服务
+        if (!isFinishing() && isCastThirdColumn()) {
+            CastDisplayManager.get().detach();
+        } else {
+            CastDisplayManager.get().hide();
+        }
         stopVehicleStatePolling();
         if (carModelView != null) {
             stopCarModelPolling();

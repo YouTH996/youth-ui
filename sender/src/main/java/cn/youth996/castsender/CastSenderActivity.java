@@ -215,7 +215,7 @@ public class CastSenderActivity extends Activity {
         if (!CastOverlayController.canShow(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("开启贴边控制点")
-                    .setMessage("投屏时会在屏幕边缘显示三个点，点开即可设置锁屏投屏。"
+                    .setMessage("投屏时会在屏幕边缘显示三个点，点开即可开启息屏投屏。"
                             + "需要允许「显示在其他应用上层」。")
                     .setPositiveButton("去开启", (dialog, which) -> {
                         Intent intent = new Intent(
@@ -302,6 +302,8 @@ public class CastSenderActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 真息屏投屏依赖 Shizuku 的 shell 权限，进页面时顺带申请（只在需要时弹一次）
+        ShizukuPower.requestPermission(this);
         if (textLocalIp != null) {
             String ip = CastDiscovery.getLocalIp();
             textLocalIp.setText("本机 IP：" + (ip == null ? "未知（请确认已连接 Wi-Fi）" : ip)
@@ -355,6 +357,11 @@ public class CastSenderActivity extends Activity {
                 String state = intent.getStringExtra(CastService.EXTRA_STATE);
                 if (state != null) {
                     textState.setText(state);
+                    // 系统回收了屏幕采集（如息屏投屏中按了电源键），界面同步退出投屏态
+                    if ("系统已停止投屏".equals(state)) {
+                        casting = false;
+                        updateButtons();
+                    }
                 }
             }
         };

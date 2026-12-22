@@ -18,10 +18,11 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.Switch;
+import android.widget.TextView;
 
 /**
  * 投屏时的贴边悬浮控件：屏幕边缘显示“三个点”，可拖动并自动吸附到左右边缘。
- * 点开后弹出小面板，用于设置锁屏投屏。
+ * 点开后弹出小面板，用于设置息屏投屏。
  */
 class CastOverlayController implements ComponentCallbacks {
 
@@ -192,12 +193,27 @@ class CastOverlayController implements ComponentCallbacks {
             return;
         }
         View panel = LayoutInflater.from(context).inflate(R.layout.overlay_cast_panel, null);
-        Switch lockCast = panel.findViewById(R.id.switch_lock_cast);
-        lockCast.setChecked(prefs.getBoolean(CastService.KEY_LOCK_SCREEN_CAST, false));
-        lockCast.setOnCheckedChangeListener((buttonView, checked) -> {
-            prefs.edit().putBoolean(CastService.KEY_LOCK_SCREEN_CAST, checked).apply();
-            CastService.setLockScreenCast(checked);
+        Switch screenOffCast = panel.findViewById(R.id.switch_screen_off_cast);
+        screenOffCast.setChecked(prefs.getBoolean(CastService.KEY_SCREEN_OFF_CAST, false));
+        screenOffCast.setOnCheckedChangeListener((buttonView, checked) -> {
+            prefs.edit().putBoolean(CastService.KEY_SCREEN_OFF_CAST, checked).apply();
+            CastService.setScreenOffCast(checked);
+            if (checked) {
+                // 息屏后面板不再输出画面，浮层收起，只保留贴边圆点
+                dismissPanel();
+            }
         });
+
+        // 真息屏依赖 Shizuku：缺什么就在这里给出可点击的引导
+        TextView hint = panel.findViewById(R.id.text_shizuku_hint);
+        String pending = ShizukuPower.pendingHint(context);
+        if (pending == null) {
+            hint.setVisibility(View.GONE);
+        } else {
+            hint.setText(pending);
+            hint.setVisibility(View.VISIBLE);
+            hint.setOnClickListener(v -> ShizukuPower.resolveHint(context));
+        }
 
         panel.measure(
                 View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),

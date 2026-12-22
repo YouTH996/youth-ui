@@ -30,7 +30,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="锁屏投屏"
+                android:text="息屏投屏"
                 android:textColor="#222222"
                 android:textSize="15sp" />
 
@@ -38,16 +38,28 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="锁屏后保持连接，车机显示锁屏或黑屏画面"
+                android:text="立即熄灭屏幕，投屏保持连接不中断"
                 android:textColor="#888888"
                 android:textSize="11sp" />
         </LinearLayout>
 
         <Switch
-            android:id="@+id/switch_lock_cast"
+            android:id="@+id/switch_screen_off_cast"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:showText="false" />
     </LinearLayout>
+
+    <!-- 真息屏依赖 Shizuku：未安装/未运行/未授权时显示对应引导 -->
+    <TextView
+        android:id="@+id/text_shizuku_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="2dp"
+        android:textColor="#1E88E5"
+        android:textSize="12sp"
+        android:visibility="gone" />
 </LinearLayout>

@@ -48,6 +48,9 @@ public class ScreenCastSession {
     private static final int MIN_BIT_RATE = 1_500_000;
     private static final int MAX_BIT_RATE = 8_000_000;
     private static final int I_FRAME_INTERVAL = 2;
+    /** 断线重连等待：车机侧短暂抖动（如切换应用、解码器重建）后尽快恢复画面 */
+    private static final long RECONNECT_MIN_MS = 400;
+    private static final long RECONNECT_MAX_MS = 2000;
 
     /** 画面填充方式：完整显示 / 铺满裁切 / 拉伸铺满 */
     public static final int FILL_FIT = 0;
@@ -89,8 +92,12 @@ public class ScreenCastSession {
     private MediaCodec codec;
     private Surface inputSurface;
     private VirtualDisplay virtualDisplay;
+    private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
+    /** 待随下一帧发送的编码参数 */
     private byte[] codecConfig;
+    /** 最近一次编码参数，重连后补发给车机的新解码器 */
+    private byte[] lastCodecConfig;
 
     public ScreenCastSession(Context context, MediaProjection projection, String host, int frameRate,
                              float displayAspect, int fillMode, Listener listener) {
@@ -198,26 +205,63 @@ public class ScreenCastSession {
     }
 
     private void run() {
-        while (!stopped) {
-            try {
-                connect();
-                notifyState("已连接 " + host + "，开始采集屏幕");
-                runEncoder();
-            } catch (Exception e) {
-                Log.w(TAG, "投屏中断", e);
-                if (!stopped) {
-                    notifyState(describeError(e));
-                }
-            } finally {
-                releaseEncoder();
-                closeSocket();
+        // 采集链路（MediaProjection / VirtualDisplay / 编码器）只初始化一次：
+        // Android 14 起同一个 MediaProjection 只允许创建一次 VirtualDisplay，
+        // 断线后重建会让投屏永久失败，因此断线时只重连网络，采集与编码保持不变。
+        try {
+            startEncoder();
+        } catch (Exception e) {
+            Log.w(TAG, "启动屏幕采集失败", e);
+            if (!stopped) {
+                notifyState(describeError(e));
             }
-            if (stopped) {
-                break;
-            }
-            sleepQuietly(2000);
+            releaseEncoder();
+            notifyState("已停止");
+            return;
         }
+
+        long retryDelay = RECONNECT_MIN_MS;
+        while (!stopped) {
+            if (socket == null) {
+                if (!tryConnect(retryDelay)) {
+                    // 未连接时继续丢弃编码帧，避免编码器输出缓冲堆满导致重连后画面滞后
+                    drainFrame();
+                    retryDelay = Math.min(RECONNECT_MAX_MS, retryDelay * 2);
+                    continue;
+                }
+                retryDelay = RECONNECT_MIN_MS;
+                notifyState("已连接 " + host + "，开始采集屏幕");
+            }
+            try {
+                encodeFrame();
+            } catch (Exception e) {
+                Log.w(TAG, "投屏连接中断", e);
+                closeSocket();
+                if (!stopped) {
+                    notifyState("连接中断，正在重连…");
+                }
+            }
+        }
+        releaseEncoder();
+        closeSocket();
         notifyState("已停止");
+    }
+
+    /**
+     * 尝试连接车机；失败时按退避时间等待，返回 false 交给上层重试
+     */
+    private boolean tryConnect(long retryDelay) {
+        try {
+            connect();
+            return true;
+        } catch (Exception e) {
+            if (!stopped) {
+                Log.w(TAG, "连接车机失败", e);
+                notifyState(describeError(e));
+                sleepQuietly(retryDelay);
+            }
+            return false;
+        }
     }
 
     private void connect() throws IOException {
@@ -229,6 +273,15 @@ public class ScreenCastSession {
         in = new DataInputStream(s.getInputStream());
         // 告知车机解码分辨率与画面显示配置（纵向画面也原样呈现）
         sendControl(buildDisplayJson());
+        // 重连后车机的新解码器同样需要 SPS/PPS，这里补发最近一次编码参数
+        byte[] config = codecConfig != null ? codecConfig : lastCodecConfig;
+        if (config != null) {
+            sendPacket(1, config);
+            codecConfig = null;
+            Log.i(TAG, "已下发编码参数，长度 " + config.length);
+        } else {
+            Log.w(TAG, "暂无编码参数，等待编码器输出格式");
+        }
         startControlReader();
     }
 
@@ -240,7 +293,10 @@ public class ScreenCastSession {
                 + ",\"rotation\":0,\"aspect\":" + displayAspect + ",\"mode\":" + fillMode + "}";
     }
 
-    private void runEncoder() throws IOException {
+    /**
+     * 初始化编码器与虚拟屏（整个投屏会话只调用一次）
+     */
+    private void startEncoder() throws IOException {
         MediaCodec encoder = createEncoder(captureWidth, captureHeight);
         Surface surface = encoder.createInputSurface();
         encoder.start();
@@ -253,36 +309,56 @@ public class ScreenCastSession {
         virtualDisplay = projection.createVirtualDisplay("youthcast", captureWidth, captureHeight, DPI,
                 android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 surface, null, null);
+    }
 
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        while (!stopped) {
-            // 横竖屏切换后重建编码器，避免车机画面被拉伸或留大片黑边
-            maybeSwitchForRotation();
-            MediaCodec current = codec;
-            if (current == null) {
-                sleepQuietly(20);
-                continue;
+    /**
+     * 取一帧编码结果并推送到车机
+     */
+    private void encodeFrame() throws IOException {
+        // 横竖屏切换后重建编码器，避免车机画面被拉伸或留大片黑边
+        maybeSwitchForRotation();
+        MediaCodec current = codec;
+        if (current == null) {
+            sleepQuietly(20);
+            return;
+        }
+        int index = current.dequeueOutputBuffer(info, 5000);
+        if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            captureCodecConfig(current.getOutputFormat());
+            return;
+        }
+        if (index < 0) {
+            return;
+        }
+        if (info.size > 0) {
+            ByteBuffer buffer = current.getOutputBuffer(index);
+            if (buffer != null) {
+                buffer.position(info.offset);
+                buffer.limit(info.offset + info.size);
+                byte[] data = new byte[info.size];
+                buffer.get(data);
+                sendVideo(data);
+                buffer.clear();
             }
-            int index = current.dequeueOutputBuffer(info, 5000);
-            if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                captureCodecConfig(current.getOutputFormat());
-                continue;
+        }
+        current.releaseOutputBuffer(index, false);
+    }
+
+    /**
+     * 未连接车机时丢弃编码帧，保持编码器输出畅通
+     */
+    private void drainFrame() {
+        MediaCodec current = codec;
+        if (current == null) {
+            return;
+        }
+        try {
+            int index = current.dequeueOutputBuffer(info, 0);
+            if (index >= 0) {
+                current.releaseOutputBuffer(index, false);
             }
-            if (index < 0) {
-                continue;
-            }
-            if (info.size > 0) {
-                ByteBuffer buffer = current.getOutputBuffer(index);
-                if (buffer != null) {
-                    buffer.position(info.offset);
-                    buffer.limit(info.offset + info.size);
-                    byte[] data = new byte[info.size];
-                    buffer.get(data);
-                    sendVideo(data);
-                    buffer.clear();
-                }
-            }
-            current.releaseOutputBuffer(index, false);
+        } catch (IllegalStateException e) {
+            Log.w(TAG, "丢弃编码帧失败: " + e.getMessage());
         }
     }
 
@@ -348,6 +424,7 @@ public class ScreenCastSession {
             codec = newCodec;
             inputSurface = newSurface;
             codecConfig = null;
+            lastCodecConfig = null;
         }
         captureWidth = width;
         captureHeight = height;
@@ -376,6 +453,7 @@ public class ScreenCastSession {
         byte[] merged = first == null ? second
                 : (second == null ? first : concat(first, second));
         codecConfig = merged;
+        lastCodecConfig = merged;
         Log.i(TAG, "编码参数已获取，长度 " + merged.length);
     }
 
@@ -410,16 +488,19 @@ public class ScreenCastSession {
      * 车机在解码器就绪后会下发 {"cmd":"keyframe"}，这里请求编码器立刻输出关键帧
      */
     private void startControlReader() {
+        // 每次连接使用独立的输入流引用：重连后旧线程只能读旧流并因关闭而退出，
+        // 避免新旧两个控制线程同时消费同一条连接的指令
+        DataInputStream stream = in;
         controlThread = new Thread(() -> {
             try {
                 while (!stopped) {
-                    int length = in.readInt();
-                    int type = in.readUnsignedByte();
+                    int length = stream.readInt();
+                    int type = stream.readUnsignedByte();
                     if (length <= 0 || length > 64 * 1024) {
                         break;
                     }
                     byte[] payload = new byte[length];
-                    in.readFully(payload);
+                    stream.readFully(payload);
                     if (type != 3) {
                         continue;
                     }
