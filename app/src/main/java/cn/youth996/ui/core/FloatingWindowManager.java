@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.util.Log;
 import android.app.Activity;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 import cn.youth996.ui.service.FloatingMapService;
 
@@ -441,6 +443,102 @@ public class FloatingWindowManager {
     /** 用户是否开启了悬浮地图功能（用于前后台切换时自动恢复显示） */
     private static boolean isAmapFloatEnabled = false;
 
+    /** 用户开启状态的持久化 key：桌面进程被系统重启后仍能自动恢复悬浮地图 */
+    private static final String KEY_FLOAT_MAP_ENABLED = "float_map_enabled";
+
+    /** 回到桌面后补发 showmap 广播的间隔与补发次数 */
+    private static final long SHOW_RETRY_INTERVAL = 900L;
+
+    /** 补发结束后再等一会儿做最终确认（毫秒） */
+    private static final long SHOW_RETRY_FINAL_DELAY = 1200L;
+
+    /** 最多补发次数 */
+    private static final int SHOW_RETRY_MAX = 2;
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /** 待执行的补发任务 */
+    private static Runnable showRetry;
+
+    /** 最近一次显示悬浮窗使用的矩形（补发广播时复用） */
+    private static int[] lastMapRect;
+
+    private static void setFloatMapIntent(Context context, boolean on) {
+        context.getSharedPreferences(MAP_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_FLOAT_MAP_ENABLED, on).apply();
+    }
+
+    private static boolean isFloatMapIntentOn(Context context) {
+        return isAmapFloatEnabled
+                || context.getSharedPreferences(MAP_PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_FLOAT_MAP_ENABLED, false);
+    }
+
+    /** 高德地图当前是否有可见窗口（悬浮窗由高德自己创建，需要实际确认） */
+    private static boolean isMapWindowVisible(Context context) {
+        return YouthAccessibilityService.getInstance() != null
+                && YouthAccessibilityService.hasVisibleWindow(getMapPackage(context));
+    }
+
+    private static void cancelShowRetry() {
+        if (showRetry != null) {
+            MAIN.removeCallbacks(showRetry);
+            showRetry = null;
+        }
+    }
+
+    /**
+     * 回到桌面后确认悬浮窗是否真的出现。
+     *
+     * 高德在前后台切换的瞬间常常忽略第一次 showmap 广播，导致回到桌面后
+     * 必须再点一次地图卡片才出现；这里稍作延迟后补发，直到检测到高德窗口为止。
+     * 无障碍服务不可用时无法确认窗口状态，不盲目补发。
+     */
+    private static void scheduleShowRetry(Context context) {
+        cancelShowRetry();
+        if (YouthAccessibilityService.getInstance() == null) {
+            return;
+        }
+        final Context app = context.getApplicationContext();
+        showRetry = new Runnable() {
+            private int sent = 0;
+
+            @Override
+            public void run() {
+                if (!isAmapFloatShowing || isMapPipMode(app)) {
+                    showRetry = null;
+                    return;
+                }
+                if (isMapWindowVisible(app)) {
+                    // 悬浮窗已经出现，补发结束
+                    showRetry = null;
+                    return;
+                }
+                if (sent < SHOW_RETRY_MAX) {
+                    if (MainActivity.canShowFloatMap() && lastMapRect != null) {
+                        Log.i(TAG, "【高德悬浮窗】未检测到窗口，补发显示广播 #" + (sent + 1));
+                        try {
+                            sendShowBroadcast(app, lastMapRect[0], lastMapRect[1],
+                                    lastMapRect[2], lastMapRect[3]);
+                        } catch (Exception e) {
+                            Log.w(TAG, "【高德悬浮窗】补发显示广播失败: " + e.getMessage());
+                        }
+                    }
+                    sent++;
+                    MAIN.postDelayed(this, sent < SHOW_RETRY_MAX
+                            ? SHOW_RETRY_INTERVAL : SHOW_RETRY_FINAL_DELAY);
+                    return;
+                }
+                // 补发完仍未出现：收起拖拽手柄，避免桌面上只留下空手柄
+                Log.w(TAG, "【高德悬浮窗】补发后仍未检测到窗口，收起拖拽手柄");
+                MapDragHandles.hide();
+                isAmapFloatShowing = false;
+                showRetry = null;
+            }
+        };
+        MAIN.postDelayed(showRetry, SHOW_RETRY_INTERVAL);
+    }
+
     /**
      * 检查是否有悬浮窗权限
      *
@@ -494,31 +592,38 @@ public class FloatingWindowManager {
               ", width=" + width + ", height=" + height);
         
         try {
-            Intent intent = new Intent(ACTION_SHOW_MAP);
-            intent.setPackage(getMapPackage(context));
             //region debug-point float-map-show-pkg
             Log.i(TAG, "【debug】show setPackage=" + getMapPackage(context)
                     + " isShowing=" + isAmapFloatShowing + " isEnabled=" + isAmapFloatEnabled);
             //endregion
 
-            // 注意：高德 showmap 广播的 w/h 是窗口右/下边缘坐标（并非宽高），
-            // 其内部按 w-x / h-y 计算真实窗口尺寸。这里统一把宽高换算成边缘坐标，
-            // 保证真实悬浮窗与边框（x,y,width,height）完全一致。
-            intent.putExtra("x", x);
-            intent.putExtra("y", y);
-            intent.putExtra("w", x + width);
-            intent.putExtra("h", y + height);
-            
-            context.sendBroadcast(intent);
+            sendShowBroadcast(context, x, y, width, height);
+            lastMapRect = new int[]{x, y, width, height};
             MapDragHandles.show(context, x, y, width, height);
             isAmapFloatShowing = true;
             isAmapFloatEnabled = true;
+            setFloatMapIntent(context, true);
+            cancelShowRetry();
             
             Log.i(TAG, "【高德悬浮窗】显示悬浮窗广播已发送");
         } catch (Exception e) {
             Log.e(TAG, "【高德悬浮窗】显示悬浮窗失败: " + e.getMessage());
             e.printStackTrace();
         }
+    }
+
+    /** 只发送 showmap 广播（补发时复用，不重复显示拖拽手柄） */
+    private static void sendShowBroadcast(Context context, int x, int y, int width, int height) {
+        Intent intent = new Intent(ACTION_SHOW_MAP);
+        intent.setPackage(getMapPackage(context));
+        // 注意：高德 showmap 广播的 w/h 是窗口右/下边缘坐标（并非宽高），
+        // 其内部按 w-x / h-y 计算真实窗口尺寸。这里统一把宽高换算成边缘坐标，
+        // 保证真实悬浮窗与边框（x,y,width,height）完全一致。
+        intent.putExtra("x", x);
+        intent.putExtra("y", y);
+        intent.putExtra("w", x + width);
+        intent.putExtra("h", y + height);
+        context.sendBroadcast(intent);
     }
 
     /**
@@ -633,6 +738,8 @@ public class FloatingWindowManager {
             MapDragHandles.hide();
             isAmapFloatShowing = false;
             isAmapFloatEnabled = false;
+            setFloatMapIntent(context, false);
+            cancelShowRetry();
             
             Log.i(TAG, "【高德悬浮窗】关闭悬浮窗广播已发送");
         } catch (Exception e) {
@@ -659,6 +766,7 @@ public class FloatingWindowManager {
             return;
         }
         Log.i(TAG, "【高德悬浮窗】应用进入后台，自动隐藏悬浮窗");
+        cancelShowRetry();
         
         try {
             Intent intent = new Intent(ACTION_CLOSE_MAP);
@@ -690,11 +798,14 @@ public class FloatingWindowManager {
             Log.d(TAG, "【高德悬浮窗】当前为画中画地图模式，不恢复悬浮地图");
             return;
         }
-        if (!isAmapFloatEnabled) {
+        if (!isFloatMapIntentOn(context)) {
             Log.d(TAG, "【高德悬浮窗】用户未开启悬浮地图，无需恢复");
             return;
         }
-        if (isAmapFloatShowing) {
+        // 记录为「已显示」但高德窗口已经消失（例如切换到高德全屏后它自己关掉了悬浮窗）时，
+        // 不能直接跳过，否则回到桌面后要再点一次地图卡片才会出现
+        if (isAmapFloatShowing
+                && (YouthAccessibilityService.getInstance() == null || isMapWindowVisible(context))) {
             Log.d(TAG, "【高德悬浮窗】悬浮窗已在显示，无需恢复");
             return;
         }
@@ -706,6 +817,7 @@ public class FloatingWindowManager {
         }
         Log.i(TAG, "【高德悬浮窗】应用回到桌面，自动恢复显示悬浮窗");
         showAmapFloatMap(context);
+        scheduleShowRetry(context);
     }
 
     /** 地图进程可能已被清理，重新发送显示请求，保留用户手动关闭的状态。 */

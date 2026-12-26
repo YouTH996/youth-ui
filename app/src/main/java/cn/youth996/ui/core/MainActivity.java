@@ -136,6 +136,9 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean desktopResumed = false;
 
+    /** 投屏卡片全屏时是否已隐藏底部栏（原车导航栏 + 全局任务栏），用于避免重复切换 */
+    private boolean castFullscreenBarsHidden;
+
     // ==================== 视图组件声明 ====================
     private FrameLayout desktopContainer;
     private LinearLayout statusBar;
@@ -589,6 +592,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 第三栏内容：手机投屏（与第三栏应用画中画互斥）
         CastDisplayManager cast = CastDisplayManager.get();
+        cast.setOnFullscreenChangeListener(this::onCastFullscreenChanged);
         if (castMode && !castCardHidden) {
             int[] rect = getPipRect(THIRD_PIP_RECT);
             cast.attach(this, desktopContainer, () -> {
@@ -1740,11 +1744,15 @@ public class MainActivity extends AppCompatActivity {
      */
     private void layoutUnderSystemBars() {
         View decorView = getWindow().getDecorView();
-        decorView.setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        int visibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        );
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+        if (castFullscreenBarsHidden) {
+            // 投屏卡片全屏：隐藏原车导航栏（状态栏保持显示）
+            visibility |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+        }
+        decorView.setSystemUiVisibility(visibility);
 
         // 设置窗口标志,确保内容延伸到系统栏区域
         getWindow().setFlags(
@@ -3379,6 +3387,7 @@ public class MainActivity extends AppCompatActivity {
             castCardHidden = true;
         } else {
             int[] rect = getPipRect(THIRD_PIP_RECT);
+            cast.setOnFullscreenChangeListener(this::onCastFullscreenChanged);
             cast.attach(this, desktopContainer, () -> {
                 // 用户点卡片关闭：回退为第三栏应用画中画
                 DesktopCardSettings.setThirdColumnSource(this,
@@ -3401,6 +3410,29 @@ public class MainActivity extends AppCompatActivity {
         return DesktopCardSettings.getLayoutMode(this) == DesktopCardSettings.LAYOUT_THREE_COLUMN
                 && DesktopCardSettings.getThirdColumnSource(this)
                 == DesktopCardSettings.THIRD_SOURCE_CAST;
+    }
+
+    /**
+     * 投屏卡片全屏状态变化：全屏时隐藏底部栏（原车导航栏 + 全局任务栏），退出全屏恢复
+     */
+    private void onCastFullscreenChanged(boolean fullscreen) {
+        applyCastFullscreenBars(fullscreen && desktopResumed);
+    }
+
+    /**
+     * 投屏卡片全屏时把整屏让给投屏画面：
+     * - 全局任务栏悬浮窗临时移除；
+     * - 原车导航栏用沉浸策略临时隐藏（只隐藏导航栏，状态栏保持显示）；
+     * 退出全屏、关闭卡片或桌面离开前台（onPause）时恢复，避免其它应用也丢失导航栏。
+     */
+    private void applyCastFullscreenBars(boolean hidden) {
+        if (castFullscreenBarsHidden == hidden) {
+            return;
+        }
+        castFullscreenBarsHidden = hidden;
+        cn.youth996.ui.service.GlobalBarService.setCastFullscreenBarsHidden(this, hidden);
+        // 同步窗口级沉浸标志：沉浸策略不可用时作为兜底
+        layoutUnderSystemBars();
     }
 
     /**
@@ -4161,6 +4193,8 @@ public class MainActivity extends AppCompatActivity {
         // 桌面在前台：全局状态栏显示灵动岛歌词；同时确保开关已开启时服务在运行
         cn.youth996.ui.service.GlobalBarService.setDesktopForeground(true);
         cn.youth996.ui.service.GlobalBarService.sync(this);
+        // 投屏卡片仍处于全屏时重新隐藏底部栏（onPause 时已恢复）
+        applyCastFullscreenBars(CastDisplayManager.get().isFullscreen());
         layoutUnderSystemBars();
         updateTimeDisplay();
         // 回到桌面时恢复动态壁纸播放（设置弹窗仍在前台时保持暂停）
@@ -4203,6 +4237,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         desktopResumed = false;
+        // 离开前台时恢复底部栏，避免其它应用也被隐藏原车导航栏
+        applyCastFullscreenBars(false);
         // 离开桌面（切到其它应用）时全局栏继续常驻，只是状态栏收起灵动岛歌词
         cn.youth996.ui.service.GlobalBarService.setDesktopForeground(false);
         // 离开桌面时暂停动态视频壁纸，节省资源

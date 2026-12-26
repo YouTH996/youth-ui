@@ -118,15 +118,6 @@
                 android:layout_height="40dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_plus" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="添加"
-                android:textSize="11sp"
-                android:textColor="@color/dark_tech_text"
-                android:layout_marginTop="6dp"
-                android:gravity="center" />
         </LinearLayout>
     </LinearLayout>
 

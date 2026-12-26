@@ -112,10 +112,69 @@ public class GlobalBarService extends Service {
     /** 全局沉浸策略：旧版本用它隐藏原车系统栏，现已改为覆盖式，启动时自动恢复 */
     private static final String SETTING_POLICY_CONTROL = "policy_control";
     private static final String POLICY_RESET = "null*";
+    /** 投屏卡片全屏时只隐藏原车导航栏（状态栏保持显示）的沉浸策略 */
+    private static final String POLICY_HIDE_NAVIGATION = "immersive.navigation=*";
 
     private static volatile boolean desktopForeground = true;
+    /**
+     * 投屏卡片全屏时临时隐藏底部栏（原车导航栏 + 全局任务栏）。
+     * 隐藏期间 watchdog 不再补回全局任务栏，退出全屏 / 桌面离开前台后清除。
+     */
+    private static volatile boolean castFullscreenBarsHidden;
     /** 桌面是否在前台：决定状态栏是否显示灵动岛歌词（原车栏始终显示，与它无关） */
     private static GlobalBarService instance;
+
+    /**
+     * 投屏卡片进入 / 退出全屏时隐藏或恢复底部栏。
+     *
+     * 投屏全屏时画面要铺满整屏：
+     * - 原车导航栏：写入 policy_control=immersive.navigation=* 临时隐藏（需 WRITE_SECURE_SETTINGS）；
+     * - 全局任务栏：移除悬浮任务栏窗口，watchdog 在隐藏期间也不会再把它补回来。
+     * 退出全屏、关闭投屏卡片或桌面离开前台（onPause）时必须恢复。
+     */
+    public static void setCastFullscreenBarsHidden(Context context, boolean hidden) {
+        if (castFullscreenBarsHidden == hidden) {
+            return;
+        }
+        castFullscreenBarsHidden = hidden;
+        Context app = context == null ? null : context.getApplicationContext();
+        GlobalBarService service = instance;
+        if (service != null) {
+            service.handler.post(() -> {
+                if (castFullscreenBarsHidden != hidden) {
+                    return;
+                }
+                service.updateBars();
+                applyNavigationBarPolicy(service, hidden);
+            });
+        } else {
+            applyNavigationBarPolicy(app, hidden);
+        }
+    }
+
+    /** 写入 / 恢复原车导航栏的沉浸策略（只影响导航栏，状态栏保持显示） */
+    private static void applyNavigationBarPolicy(Context context, boolean hidden) {
+        if (context == null) {
+            return;
+        }
+        try {
+            android.content.ContentResolver resolver = context.getContentResolver();
+            String current = Settings.Global.getString(resolver, SETTING_POLICY_CONTROL);
+            if (hidden) {
+                if (!POLICY_HIDE_NAVIGATION.equals(current)) {
+                    Settings.Global.putString(resolver, SETTING_POLICY_CONTROL,
+                            POLICY_HIDE_NAVIGATION);
+                }
+                // 避免进入沉浸模式时弹「滑动退出全屏」的确认提示
+                Settings.Secure.putString(resolver,
+                        "immersive_mode_confirmations", "confirmed");
+            } else if (current != null && current.contains("immersive")) {
+                Settings.Global.putString(resolver, SETTING_POLICY_CONTROL, POLICY_RESET);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "切换投屏全屏导航栏策略失败: " + e.getMessage());
+        }
+    }
 
     private WindowManager windowManager;
     private Handler handler;
@@ -381,6 +440,10 @@ public class GlobalBarService extends Service {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
         boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+        // 投屏卡片全屏时临时隐藏全局任务栏，把整屏让给投屏画面
+        if (castFullscreenBarsHidden) {
+            wantNav = false;
+        }
         if (wantStatus && (!statusBarAdded || statusBarView == null
                 || !statusBarView.isAttachedToWindow())) {
             Log.w(TAG, "全局状态栏丢失，重新显示");
@@ -428,6 +491,8 @@ public class GlobalBarService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         restoreSystemBars();
         updateBars();
+        // 服务重启时若仍处于投屏全屏，恢复被 restoreSystemBars 清掉的导航栏隐藏策略
+        applyNavigationBarPolicy(this, castFullscreenBarsHidden);
         applySurfaceAppearance();
         // 提前把悬浮栏视图建好，切换应用时只需 add 窗口即可，避免任务栏延迟出现
         handler.removeCallbacks(prebuildTask);
@@ -666,7 +731,7 @@ public class GlobalBarService extends Service {
         // 原车栏始终显示，悬浮栏也始终在位（桌面 / 应用列表 / 其它应用一视同仁），
         // 只按开关决定显示哪几条栏，不再做「自有界面让位」的判断
         boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
-        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+        boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true) && !castFullscreenBarsHidden;
 
         if (!Settings.canDrawOverlays(this)) {
             Log.w(TAG, "未授予悬浮窗权限，无法显示全局栏");

@@ -36,6 +36,11 @@ public final class CastDisplayManager {
         void onClose();
     }
 
+    /** 全屏状态回调：桌面据此隐藏 / 恢复全局任务栏与原车导航栏 */
+    public interface OnFullscreenChangeListener {
+        void onFullscreenChanged(boolean fullscreen);
+    }
+
     private static CastDisplayManager sInstance;
 
     public static synchronized CastDisplayManager get() {
@@ -49,6 +54,7 @@ public final class CastDisplayManager {
     private FrameLayout layer;
     private Context appContext;
     private OnCloseListener closeListener;
+    private OnFullscreenChangeListener fullscreenChangeListener;
 
     private View card;
     private View headerView;
@@ -121,8 +127,17 @@ public final class CastDisplayManager {
         closeListener = listener;
     }
 
+    /** 注册全屏状态变化回调（进入全屏、退出全屏、解绑卡片时都会通知） */
+    public void setOnFullscreenChangeListener(OnFullscreenChangeListener listener) {
+        fullscreenChangeListener = listener;
+    }
+
     public boolean isShowing() {
         return card != null;
+    }
+
+    public boolean isFullscreen() {
+        return fullscreen;
     }
 
     /**
@@ -322,6 +337,9 @@ public final class CastDisplayManager {
         }
         applyCardLayout();
         applyAspect();
+        if (fullscreenChangeListener != null) {
+            fullscreenChangeListener.onFullscreenChanged(on);
+        }
         Log.i(TAG, on ? "投屏已切换全屏" : "投屏已退出全屏");
     }
 
@@ -470,6 +488,7 @@ public final class CastDisplayManager {
      * 但连接不会断开，回到桌面重新挂载卡片即可继续接收，手机端无需重新发起投屏。
      */
     public void detach() {
+        boolean wasFullscreen = fullscreen;
         detachSurface();
         if (card != null && layer != null) {
             layer.removeView(card);
@@ -484,6 +503,9 @@ public final class CastDisplayManager {
         fullscreen = false;
         CastReceiverManager.get().setListener(null);
         CastReceiverManager.get().setDisplayConfigListener(null);
+        if (wasFullscreen && fullscreenChangeListener != null) {
+            fullscreenChangeListener.onFullscreenChanged(false);
+        }
         Log.i(TAG, "投屏卡片已解绑，接收会话保持");
     }
 
