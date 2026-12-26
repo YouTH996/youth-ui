@@ -592,7 +592,7 @@ public class MediaNotificationListenerService extends NotificationListenerServic
         if (title == null || title.isEmpty()) {
             return null;
         }
-        if ("com.luna.music".equals(pkg) && mediaId != null && !mediaId.isEmpty()) {
+        if (LyricsFetcher.isQishuiPackage(pkg) && mediaId != null && !mediaId.isEmpty()) {
             return pkg + "\u0000" + mediaId;
         }
         return (pkg == null ? "" : pkg) + "\u0000" + title + "\u0000"

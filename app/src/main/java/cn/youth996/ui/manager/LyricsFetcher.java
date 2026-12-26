@@ -86,7 +86,7 @@ public class LyricsFetcher {
         if (title == null || title.trim().isEmpty()) {
             return null;
         }
-        boolean qishui = "com.luna.music".equals(pkg)
+        boolean qishui = isQishuiPackage(pkg)
                 && mediaId != null && !mediaId.isEmpty();
         boolean neteaseApp = isNetEasePackage(pkg);
         boolean qqApp = isQQMusicPackage(pkg);
@@ -662,6 +662,15 @@ public class LyricsFetcher {
     private boolean isNetEasePackage(String pkg) {
         return "com.netease.cloudmusic".equals(pkg)
                 || "com.netease.cloudmusic.iot".equals(pkg);
+    }
+
+    /**
+     * 汽水音乐：手机版是 com.luna.music，车机版是 com.luna.music.car。
+     * 两者的 MEDIA_ID 都是汽水的 track_id，可直接请求汽水分享页拿官方歌词。
+     */
+    public static boolean isQishuiPackage(String pkg) {
+        return pkg != null && (pkg.equals("com.luna.music")
+                || pkg.startsWith("com.luna.music."));
     }
 
     private boolean isQQMusicPackage(String pkg) {
