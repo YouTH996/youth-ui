@@ -96,6 +96,70 @@ public class YouthAccessibilityService extends AccessibilityService {
     }
 
     /**
+     * 指定包名当前是否有「小窗口」形态的窗口。
+     *
+     * 悬浮地图是地图 App 自己创建的窗口，尺寸明显小于全屏；
+     * 用它判断悬浮地图是不是真的显示着（只看有没有窗口会把地图全屏当成悬浮窗）。
+     */
+    public static boolean hasFloatingWindow(String packageName) {
+        YouthAccessibilityService service = instance;
+        if (service == null || packageName == null || packageName.isEmpty()) {
+            return false;
+        }
+        try {
+            android.util.DisplayMetrics metrics = service.getResources().getDisplayMetrics();
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            java.util.List<AccessibilityWindowInfo> windows = service.getWindows();
+            for (AccessibilityWindowInfo window : windows) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null) {
+                    continue;
+                }
+                CharSequence pkg = root.getPackageName();
+                if (pkg == null || !packageName.contentEquals(pkg)) {
+                    continue;
+                }
+                window.getBoundsInScreen(bounds);
+                if (bounds.width() < metrics.widthPixels * 0.75f
+                        && bounds.height() < metrics.heightPixels * 0.75f) {
+                    // 记录一次：小窗确实在显示，说明地图进程还活着
+                    FloatingWindowManager.noteMapFloatSeen();
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "查询悬浮窗口失败: " + e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * 地图进程被结束后复位悬浮地图状态。
+     *
+     * 悬浮小窗是地图 App 自己创建的，进程一结束窗口就没了，
+     * 但桌面记录的「悬浮中」标记还在，任务栏按钮会一直显示成已开启。
+     */
+    private void checkMapGone() {
+        FloatingWindowManager.checkFloatMapAlive(this);
+    }
+
+    /**
+     * 地图应用被打开（有可见窗口）时，记下「回到桌面要自动显示悬浮地图」。
+     *
+     * 这样打开高德地图再返回桌面时悬浮地图会直接出现，不需要再点一次悬浮地图开关。
+     * 用户手动关掉悬浮地图后，标记会被清除，直到下次再打开地图。
+     */
+    private void detectMapOpened(String packageName) {
+        String mapPackage = FloatingWindowManager.getMapPackage(this);
+        if (packageName == null || !packageName.equals(mapPackage)) {
+            return;
+        }
+        if (hasVisibleWindow(mapPackage)) {
+            FloatingWindowManager.markMapOpened(this);
+        }
+    }
+
+    /**
      * 打开系统最近任务（RecentsActivity 未导出，普通 startActivity 会被拒绝，
      * 只能通过无障碍的全局动作触发）
      */
@@ -302,6 +366,12 @@ public class YouthAccessibilityService extends AccessibilityService {
 
         // 检测高德地图画中画状态
         detectAmapPipMode(packageName, className);
+
+        // 地图应用被打开过：记下来，回到桌面时自动显示悬浮地图
+        detectMapOpened(packageName);
+
+        // 地图被结束后悬浮小窗会直接消失：复位按钮的「悬浮中」状态
+        checkMapGone();
         
         // 触发应用切换监听器回调
         if (appChangeListener != null) {

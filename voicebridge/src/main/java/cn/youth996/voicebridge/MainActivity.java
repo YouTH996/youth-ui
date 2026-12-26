@@ -48,6 +48,16 @@ public class MainActivity extends Activity {
             }
         });
 
+        Button btnAccessibility = findViewById(R.id.btn_accessibility);
+        btnAccessibility.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                Toast.makeText(this, "请在无障碍列表里打开“语音音乐桥接”的自动播放服务", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "无法打开无障碍设置页", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         Button btnRegister = findViewById(R.id.btn_register);
         btnRegister.setOnClickListener(v -> {
             VoiceRegistrar.register(this);
@@ -98,6 +108,9 @@ public class MainActivity extends Activity {
         builder.append("QQ 音乐：").append(describe(MusicTarget.QQ)).append('\n');
         builder.append("汽水音乐：").append(describe(MusicTarget.QISHUI)).append('\n');
         builder.append("后台弹出界面：").append(Settings.canDrawOverlays(this) ? "已授权" : "未授权");
+        builder.append('\n');
+        builder.append("自动播放（无障碍）：")
+                .append(MusicAutoPlayService.isEnabled(this) ? "已开启" : "未开启");
         textStatus.setText(builder.toString());
     }
 

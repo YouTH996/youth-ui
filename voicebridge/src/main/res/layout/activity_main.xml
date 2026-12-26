@@ -89,6 +89,13 @@
             android:text="授权后台弹出界面" />
 
         <Button
+            android:id="@+id/btn_accessibility"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="开启自动播放（无障碍）" />
+
+        <Button
             android:id="@+id/btn_register"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -107,7 +114,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:lineSpacingExtra="4dp"
-            android:text="说明\n· 本应用借用了网易云车机版的包名（com.netease.cloudmusic.iot）才能进入小迪白名单，因此安装前必须先卸载官方网易云车机版，之后也不要再装回。\n· 汽水音乐暂不支持预填关键词，语音点歌会打开搜索页并提示手动输入。\n· 语音“下一首 / 暂停 / 继续”仍由目标 App 自己的媒体会话接收，不受本应用影响。"
+            android:text="说明\n· 本应用借用了网易云车机版的包名（com.netease.cloudmusic.iot）才能进入小迪白名单，因此安装前必须先卸载官方网易云车机版，之后也不要再装回。\n· 开启无障碍自动播放后，语音点歌会在搜索页自动点“全部播放”；汽水音乐车机版的关键词也由无障碍写入搜索框。\n· 语音“下一首 / 暂停 / 继续”仍由目标 App 自己的媒体会话接收，不受本应用影响。"
             android:textColor="#5F6B7A"
             android:textSize="13sp" />
     </LinearLayout>

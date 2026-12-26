@@ -34,6 +34,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -1425,10 +1426,13 @@ public class GlobalBarService extends Service {
             try {
                 if (FloatingWindowManager.isAmapFloatShowing()) {
                     FloatingWindowManager.hideAmapFloatMap(this);
-                } else {
-                    // 桌面未创建时不允许开启，避免悬浮地图出现在其它应用之上
-                    toast("请回到桌面后再开启悬浮地图");
+                } else if (!FloatingWindowManager.isAmapInstalled(this)) {
+                    toast("请先安装高德地图车机版");
                     return;
+                } else {
+                    // 先直接让高德显示悬浮窗（关掉后再点可以直接恢复）；
+                    // 地图没在运行的情况由桌面侧的确认逻辑兜底拉起
+                    FloatingWindowManager.showAmapFloatMap(this);
                 }
             } catch (Exception e) {
                 Log.e(TAG, "切换悬浮地图失败: " + e.getMessage());
@@ -1474,8 +1478,14 @@ public class GlobalBarService extends Service {
     private void toggleMusic() {
         MainActivity activity = MainActivity.getInstance();
         if (activity != null) {
+            // 音乐进程可能已被回收（ACC 下电），先用媒体键让上次的播放端续播
+            if (!activity.hasActiveMusic()) {
+                MusicPlayerManager.dispatchMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY);
+            }
             activity.toggleMusicVisibility();
         } else {
+            // 桌面未创建：先让音乐续播，再打开音乐应用
+            MusicPlayerManager.dispatchMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY);
             openMusicApp();
         }
         if (navBarView != null) {

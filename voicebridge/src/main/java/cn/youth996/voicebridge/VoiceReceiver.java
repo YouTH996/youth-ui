@@ -58,7 +58,9 @@ public class VoiceReceiver extends BroadcastReceiver {
         String message;
         switch (result) {
             case SEARCHED:
-                message = "正在打开" + target.label + "搜索：" + query;
+                message = MusicAutoPlayService.isEnabled(context)
+                        ? "正在用" + target.label + "播放：" + query
+                        : "正在打开" + target.label + "搜索：" + query;
                 break;
             case OPENED_ONLY:
                 message = query == null

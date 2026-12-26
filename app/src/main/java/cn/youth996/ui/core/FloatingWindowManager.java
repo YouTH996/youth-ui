@@ -7,6 +7,7 @@ import android.provider.Settings;
 import android.net.Uri;
 import android.util.Log;
 import android.app.Activity;
+import android.os.SystemClock;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -457,6 +458,48 @@ public class FloatingWindowManager {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    /** 最近一次发送「显示悬浮窗」广播的时间，用于给高德留出创建悬浮窗的时间 */
+    private static long lastShowAt = 0L;
+    private static final long MAP_ALIVE_GRACE_MS = 4000L;
+
+    /** 连点显示/隐藏时合并广播：只把最后一次意图发给高德，避免它收到一串 showmap/closemap 后状态错乱 */
+    private static final long BROADCAST_DEBOUNCE_MS = 350L;
+    private static Runnable pendingBroadcast;
+
+    private static void scheduleBroadcast(Runnable action) {
+        if (pendingBroadcast != null) {
+            MAIN.removeCallbacks(pendingBroadcast);
+        }
+        pendingBroadcast = () -> {
+            pendingBroadcast = null;
+            try {
+                action.run();
+            } catch (Exception e) {
+                Log.w(TAG, "【高德悬浮窗】发送广播失败: " + e.getMessage());
+            }
+        };
+        MAIN.postDelayed(pendingBroadcast, BROADCAST_DEBOUNCE_MS);
+    }
+
+    /** 最近一次确认在地图上看到悬浮小窗的时间：能说明地图进程一定还活着 */
+    private static volatile long lastFloatSeenAt = 0L;
+
+    /** 记录一次「悬浮小窗正在显示」（用于判断地图进程是否还活着） */
+    public static void noteMapFloatSeen() {
+        lastFloatSeenAt = SystemClock.elapsedRealtime();
+    }
+
+    /** 最近一次确认悬浮小窗在显示的时间（elapsedRealtime） */
+    public static long getLastFloatSeenAt() {
+        return lastFloatSeenAt;
+    }
+
+    /** 回到桌面时桌面还被遮挡，延迟重试恢复悬浮地图 */
+    private static Runnable resumeRetry;
+    private static int resumeRetryCount = 0;
+    private static final long RESUME_RETRY_DELAY = 700L;
+    private static final int RESUME_RETRY_MAX = 3;
+
     /** 待执行的补发任务 */
     private static Runnable showRetry;
 
@@ -474,10 +517,197 @@ public class FloatingWindowManager {
                 .getBoolean(KEY_FLOAT_MAP_ENABLED, false);
     }
 
+    /**
+     * 用户打开过地图应用时，记下「回到桌面要显示悬浮地图」。
+     *
+     * 这样从地图切回桌面时 {@link #resumeAmapFloatMap(Context)} 会自动把悬浮地图显示出来，
+     * 不需要用户再点一次地图按钮；用户手动关掉悬浮地图时该标记会被清除。
+     */
+    public static void markMapOpened(Context context) {
+        if (context == null || isMapPipMode(context)) {
+            return;
+        }
+        if (isFloatMapIntentOn(context)) {
+            return;
+        }
+        isAmapFloatEnabled = true;
+        setFloatMapIntent(context, true);
+        Log.i(TAG, "【悬浮地图】地图被打开过，记录为回到桌面需显示悬浮地图");
+    }
+
+    /**
+     * 窗口状态变化时校正悬浮地图状态：地图被结束或悬浮小窗已消失就复位按钮状态。
+     *
+     * 悬浮小窗是地图 App 自己创建的，进程一结束窗口就没了，
+     * 但桌面记录的「悬浮中」标记还在，任务栏按钮会一直显示成已开启。
+     */
+    public static void checkFloatMapAlive(Context context) {
+        if (!isAmapFloatShowing || context == null) {
+            return;
+        }
+        if (YouthAccessibilityService.getInstance() == null) {
+            return;
+        }
+        // 小窗确实在显示就先记一笔（哪怕还在显示宽限期内），说明地图进程还活着
+        if (YouthAccessibilityService.hasFloatingWindow(getMapPackage(context))) {
+            return;
+        }
+        // 刚发过显示广播，高德还没把窗口创建出来，这期间不能判死
+        if (SystemClock.elapsedRealtime() - lastShowAt < MAP_ALIVE_GRACE_MS) {
+            return;
+        }
+        // 地图仍有窗口（例如切到全屏后自己收起了小窗）也不算退出，
+        // 否则会把开启状态误清掉，下一次点按钮就变成「重新开启」而不是关闭
+        if (YouthAccessibilityService.hasVisibleWindow(getMapPackage(context))) {
+            return;
+        }
+        onMapGone(context);
+    }
+
+    /**
+     * 地图 App 被结束后，它自己创建的悬浮小窗会直接消失。
+     *
+     * 这里复位「悬浮中」状态，避免任务栏上的悬浮地图按钮还显示成已开启。
+     */
+    public static void onMapGone(Context context) {
+        if (!isAmapFloatShowing) {
+            return;
+        }
+        cancelShowRetry();
+        MapDragHandles.hide();
+        isAmapFloatShowing = false;
+        Log.i(TAG, "【悬浮地图】地图已退出，复位悬浮地图状态");
+        cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
+    }
+
     /** 高德地图当前是否有可见窗口（悬浮窗由高德自己创建，需要实际确认） */
     private static boolean isMapWindowVisible(Context context) {
         return YouthAccessibilityService.getInstance() != null
                 && YouthAccessibilityService.hasVisibleWindow(getMapPackage(context));
+    }
+
+    /**
+     * 悬浮小窗是否真的在显示。
+     *
+     * 只看「地图有没有窗口」会把地图全屏当成悬浮窗，导致回到桌面时误判为已显示而不再恢复；
+     * 无障碍不可用时无法判断，按「已显示」处理，避免把用户从桌面顶走。
+     */
+    private static boolean isFloatWindowVisible(Context context) {
+        if (YouthAccessibilityService.getInstance() == null) {
+            return true;
+        }
+        return YouthAccessibilityService.hasFloatingWindow(getMapPackage(context));
+    }
+
+    /** 地图主进程查询结果回调：true 在运行，false 已结束，null 无法判断（超时/ADB 不可用） */
+    public interface MapProcessCallback {
+        void onResult(Boolean running);
+    }
+
+    /** 查询地图界面（任务）是否还在 */
+    private static final long MAP_PROCESS_QUERY_TIMEOUT_MS = 2500L;
+
+    /**
+     * 查询地图 App 的界面（任务）是否还在。
+     *
+     * 只查进程不够：高德界面被杀掉后，:push 之类的服务会把进程重新拉起来，
+     * 这时 pidof 有结果但 showmap 广播没人响应，悬浮小窗怎么都出不来。
+     * 所以这里用 am stack list 判断它还有没有任务/界面。
+     *
+     * 普通应用接口看不到别的应用、读 /proc 又被系统拦掉，这里借应用内置的 ADB 客户端
+     * （与「最近任务」按键注入同一套）执行命令，并加超时兜底，保证回调一定会回来。
+     * 结果在主线程回调：true 还有界面，false 界面已没了，null 无法判断。
+     */
+    public static void queryMapUiAlive(Context context, MapProcessCallback callback) {
+        if (callback == null) {
+            return;
+        }
+        if (context == null) {
+            callback.onResult(null);
+            return;
+        }
+        final Context appContext = context.getApplicationContext();
+        final String mapPackage = getMapPackage(appContext);
+        if (mapPackage == null || mapPackage.isEmpty()) {
+            callback.onResult(null);
+            return;
+        }
+        new Thread(() -> {
+            final java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicReference<String> output =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            try {
+                new cn.youth996.ui.adb.AdbEnhancedClient(appContext, "127.0.0.1", 5555)
+                        .runShellCommand("am stack list | grep -F " + mapPackage,
+                                new cn.youth996.ui.adb.AdbEnhancedClient.AdbEnhancedCallback() {
+                                    @Override
+                                    public void onConnectionSuccess() {
+                                    }
+
+                                    @Override
+                                    public void onConnectionFailed(String error) {
+                                        Log.w(TAG, "【悬浮地图】ADB 连接失败: " + error);
+                                        latch.countDown();
+                                    }
+
+                                    @Override
+                                    public void onCommandExecuted(boolean success, String result) {
+                                        if (success) {
+                                            output.set(result);
+                                        }
+                                        latch.countDown();
+                                    }
+
+                                    @Override
+                                    public void onPermissionGranted(String permission) {
+                                    }
+
+                                    @Override
+                                    public void onPermissionDenied(String permission,
+                                                                   String reason) {
+                                    }
+                                });
+                Boolean alive = null;
+                if (latch.await(MAP_PROCESS_QUERY_TIMEOUT_MS,
+                        java.util.concurrent.TimeUnit.MILLISECONDS) && output.get() != null) {
+                    alive = Boolean.valueOf(!output.get().trim().isEmpty());
+                }
+                Log.i(TAG, "【悬浮地图】查地图界面 " + mapPackage + " => " + alive);
+                final Boolean state = alive;
+                MAIN.post(() -> callback.onResult(state));
+            } catch (Exception e) {
+                Log.w(TAG, "【悬浮地图】查询地图界面失败: " + e.getMessage());
+                MAIN.post(() -> callback.onResult(null));
+            }
+        }, "float-map-proc-check").start();
+    }
+
+    /**
+     * 拉起地图 App，让它能接管悬浮小窗。
+     *
+     * 只有确认地图界面（任务）已经不在时才调用，否则会变成「点了悬浮地图却全屏打开地图」。
+     *
+     * @return true 表示本次确实发起了启动
+     */
+    public static boolean startMapApp(Context context) {
+        if (context == null) {
+            return false;
+        }
+        String mapPackage = getMapPackage(context);
+        try {
+            Intent launch = context.getPackageManager().getLaunchIntentForPackage(mapPackage);
+            if (launch == null) {
+                return false;
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(launch);
+            Log.i(TAG, "【悬浮地图】已拉起地图 " + mapPackage);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "【悬浮地图】拉起地图失败: " + e.getMessage());
+            return false;
+        }
     }
 
     private static void cancelShowRetry() {
@@ -533,7 +763,12 @@ public class FloatingWindowManager {
                 Log.w(TAG, "【高德悬浮窗】补发后仍未检测到窗口，收起拖拽手柄");
                 MapDragHandles.hide();
                 isAmapFloatShowing = false;
+                // 地图进程已经不在了，清掉「想显示悬浮地图」的记录，
+                // 避免每次回桌面都白发广播把地图进程唤醒
+                isAmapFloatEnabled = false;
+                setFloatMapIntent(app, false);
                 showRetry = null;
+                cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
             }
         };
         MAIN.postDelayed(showRetry, SHOW_RETRY_INTERVAL);
@@ -597,8 +832,14 @@ public class FloatingWindowManager {
                     + " isShowing=" + isAmapFloatShowing + " isEnabled=" + isAmapFloatEnabled);
             //endregion
 
-            sendShowBroadcast(context, x, y, width, height);
+            final Context appContext = context.getApplicationContext() != null
+                    ? context.getApplicationContext() : context;
+            scheduleBroadcast(() -> {
+                sendShowBroadcast(appContext, x, y, width, height);
+                lastShowAt = SystemClock.elapsedRealtime();
+            });
             lastMapRect = new int[]{x, y, width, height};
+            lastShowAt = SystemClock.elapsedRealtime();
             MapDragHandles.show(context, x, y, width, height);
             isAmapFloatShowing = true;
             isAmapFloatEnabled = true;
@@ -734,7 +975,9 @@ public class FloatingWindowManager {
             Log.i(TAG, "【debug】hide setPackage=" + getMapPackage(context));
             //endregion
 
-            context.sendBroadcast(intent);
+            final Context appContext = context.getApplicationContext() != null
+                    ? context.getApplicationContext() : context;
+            scheduleBroadcast(() -> appContext.sendBroadcast(intent));
             MapDragHandles.hide();
             isAmapFloatShowing = false;
             isAmapFloatEnabled = false;
@@ -802,22 +1045,56 @@ public class FloatingWindowManager {
             Log.d(TAG, "【高德悬浮窗】用户未开启悬浮地图，无需恢复");
             return;
         }
-        // 记录为「已显示」但高德窗口已经消失（例如切换到高德全屏后它自己关掉了悬浮窗）时，
+        // 记录为「已显示」但悬浮小窗已经消失（例如地图被重启、切到全屏后它自己收起了悬浮窗）时，
         // 不能直接跳过，否则回到桌面后要再点一次地图卡片才会出现
-        if (isAmapFloatShowing
-                && (YouthAccessibilityService.getInstance() == null || isMapWindowVisible(context))) {
+        if (isAmapFloatShowing && isFloatWindowVisible(context)) {
             Log.d(TAG, "【高德悬浮窗】悬浮窗已在显示，无需恢复");
+            return;
+        }
+
+        // 地图进程已经没了（被结束/被系统清理）：直接复位状态，
+        // 不要再发显示广播，否则会把地图进程白白拉起来却又显示不出悬浮窗
+        if (isAmapFloatShowing && YouthAccessibilityService.getInstance() != null
+                && !YouthAccessibilityService.hasVisibleWindow(getMapPackage(context))) {
+            onMapGone(context);
             return;
         }
         // 悬浮地图是系统级悬浮窗，只有桌面窗口真正可见且未失焦时才允许恢复，
         // 避免主题切换 recreate、设置弹窗、其它应用前台等场景把地图浮在非桌面内容之上
         if (!MainActivity.canShowFloatMap()) {
-            Log.d(TAG, "【高德悬浮窗】桌面当前不可见或被遮挡，暂不恢复");
+            Log.d(TAG, "【高德悬浮窗】桌面当前不可见或被遮挡，稍后重试恢复");
+            scheduleResumeRetry(context);
             return;
         }
+        cancelResumeRetry();
         Log.i(TAG, "【高德悬浮窗】应用回到桌面，自动恢复显示悬浮窗");
         showAmapFloatMap(context);
         scheduleShowRetry(context);
+    }
+
+    /**
+     * 回到桌面时焦点事件只来一次，若这一瞬间桌面还被遮挡就会错过恢复，
+     * 这里补一次延迟重试，避免悬浮地图一直不出现。
+     */
+    private static void scheduleResumeRetry(Context context) {
+        if (resumeRetry != null || resumeRetryCount >= RESUME_RETRY_MAX) {
+            return;
+        }
+        final Context app = context.getApplicationContext();
+        resumeRetry = () -> {
+            resumeRetry = null;
+            resumeRetryCount++;
+            resumeAmapFloatMap(app);
+        };
+        MAIN.postDelayed(resumeRetry, RESUME_RETRY_DELAY);
+    }
+
+    private static void cancelResumeRetry() {
+        if (resumeRetry != null) {
+            MAIN.removeCallbacks(resumeRetry);
+            resumeRetry = null;
+        }
+        resumeRetryCount = 0;
     }
 
     /** 地图进程可能已被清理，重新发送显示请求，保留用户手动关闭的状态。 */

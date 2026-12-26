@@ -1,6 +1,7 @@
 package cn.youth996.ui.manager;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -9,13 +10,16 @@ import android.graphics.BitmapFactory;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.media.AudioManager;
 import android.media.session.MediaController;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -729,11 +733,50 @@ public class MusicPlayerManager {
                 Log.e(TAG, "Error controlling playback: " + e.getMessage());
             }
         }
-        
-        // ACC 下电可能已结束播放器进程。只在用户点击时打开应用，不自动播放。
-        openMusicApp();
+
+        // ACC 下电可能已结束播放器进程：先用媒体键让车机把上次的播放端拉起来续播
+        playFromMediaKey();
     }
-    
+
+    /**
+     * 没有活跃媒体会话时播放：发媒体键让车机唤醒最后的播放端并续播，
+     * 仍然没有出现会话时再退化为打开音乐应用。
+     */
+    public void playFromMediaKey() {
+        if (!dispatchMediaKey(activity, KeyEvent.KEYCODE_MEDIA_PLAY)) {
+            openMusicApp();
+            return;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (currentController() == null) {
+                openMusicApp();
+            }
+        }, 1200L);
+    }
+
+    /** 发送媒体按键：进程被杀的音乐 App 也能被拉起并继续上次的播放 */
+    public static boolean dispatchMediaKey(Context context, int keyCode) {
+        if (context == null) {
+            return false;
+        }
+        try {
+            AudioManager audioManager =
+                    (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) {
+                return false;
+            }
+            long now = SystemClock.uptimeMillis();
+            audioManager.dispatchMediaKeyEvent(
+                    new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            audioManager.dispatchMediaKeyEvent(
+                    new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "发送媒体键失败: " + keyCode, e);
+            return false;
+        }
+    }
+
     public void nextTrack() {
         MediaController controller = currentController();
         if (controller != null) {
@@ -744,10 +787,12 @@ public class MusicPlayerManager {
                 Log.e(TAG, "Error skipping to next: " + e.getMessage());
             }
         }
-        
-        Toast.makeText(activity, "无法控制播放，请在音乐应用中操作", Toast.LENGTH_SHORT).show();
+
+        if (!dispatchMediaKey(activity, KeyEvent.KEYCODE_MEDIA_NEXT)) {
+            Toast.makeText(activity, "无法控制播放，请在音乐应用中操作", Toast.LENGTH_SHORT).show();
+        }
     }
-    
+
     public void previousTrack() {
         MediaController controller = currentController();
         if (controller != null) {
@@ -758,8 +803,10 @@ public class MusicPlayerManager {
                 Log.e(TAG, "Error skipping to previous: " + e.getMessage());
             }
         }
-        
-        Toast.makeText(activity, "无法控制播放，请在音乐应用中操作", Toast.LENGTH_SHORT).show();
+
+        if (!dispatchMediaKey(activity, KeyEvent.KEYCODE_MEDIA_PREVIOUS)) {
+            Toast.makeText(activity, "无法控制播放，请在音乐应用中操作", Toast.LENGTH_SHORT).show();
+        }
     }
     
     public void openMusicApp() {

@@ -241,6 +241,18 @@ public class MainActivity extends AppCompatActivity {
     private String appliedMapPipPackage;
     private String appliedThirdPipPackage;
 
+    // 点击开启悬浮地图后的确认任务（避免连续点击叠加多个确认）
+    private Runnable floatMapVerifyTask;
+
+    // 最近一次点击悬浮地图按钮的时间：快速连点期间不做「没出现小窗就拉起地图」的判断
+    private long lastFloatMapToggleAt;
+
+    // 本轮点击的起始时间（elapsedRealtime）：期间小窗出现过就不拉起地图
+    private long floatMapBurstStartAt;
+
+    // 最近一次地图界面查询结果：true 还有任务/界面，false 界面已没了，null 无法判断
+    private Boolean mapUiAlive;
+
     // 音乐卡片模式下，用户通过 taskbar 按钮手动隐藏了音乐卡片
     private boolean musicCardHidden = false;
 
@@ -1988,27 +2000,18 @@ public class MainActivity extends AppCompatActivity {
             discRotateAnimator.setRepeatMode(ObjectAnimator.RESTART);
         }
         
-        btnPreviousCenter.setOnClickListener(v -> {
-            if (musicPlayerManager.hasActiveMusic()) {
-                musicPlayerManager.previousTrack();
-            }
-        });
-        
-        btnPlayPauseCenter.setOnClickListener(v -> {
-            if (musicPlayerManager.hasActiveMusic()) {
-                musicPlayerManager.playPause();
-            }
-        });
-        
-        btnNextCenter.setOnClickListener(v -> {
-            if (musicPlayerManager.hasActiveMusic()) {
-                musicPlayerManager.nextTrack();
-            }
-        });
-        
+        btnPreviousCenter.setOnClickListener(v -> musicPlayerManager.previousTrack());
+
+        btnPlayPauseCenter.setOnClickListener(v -> musicPlayerManager.playPause());
+
+        btnNextCenter.setOnClickListener(v -> musicPlayerManager.nextTrack());
+
         musicPlayerCard.setOnClickListener(v -> {
             if (musicPlayerManager.hasActiveMusic()) {
                 musicPlayerManager.openMusicApp();
+            } else {
+                // 播放端进程已被回收：点卡片先把上次的音乐唤起来续播
+                musicPlayerManager.playFromMediaKey();
             }
         });
     }
@@ -3468,6 +3471,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * 当前是否有活跃的音乐媒体会话（桌面任务栏与全局任务栏共用）。
+     */
+    public boolean hasActiveMusic() {
+        return musicPlayerManager != null && musicPlayerManager.hasActiveMusic();
+    }
+
+    /**
      * 音乐卡片 / 画中画窗口当前是否显示（桌面任务栏与全局任务栏共用）。
      */
     public static boolean isMusicShowing() {
@@ -3622,13 +3632,31 @@ public class MainActivity extends AppCompatActivity {
         } else if (cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()) {
             if (!exitedDetail) {
                 Log.i(TAG, "【悬浮地图】点击关闭悬浮");
+                lastFloatMapToggleAt = System.currentTimeMillis();
                 cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
             }
         } else if (exitedDetail || canShowFloatMap()) {
             Log.i(TAG, "【悬浮地图】点击开启悬浮");
+            // 高德在运行就直接弹出小窗；进程被任务键结束后广播不会有任何反应，
+            // 所以同时用 ADB(pidof) 查主进程，确认已结束才拉起地图
+            long now = System.currentTimeMillis();
+            if (now - lastFloatMapToggleAt > FLOAT_MAP_VERIFY_DELAY) {
+                // 新的一轮点击：记下起始时间，之后只要小窗出现过就说明地图还活着
+                floatMapBurstStartAt = android.os.SystemClock.elapsedRealtime();
+            }
+            lastFloatMapToggleAt = now;
+            mapUiAlive = null;
             cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(this);
-            // 悬浮窗由高德自己创建，地图没运行时广播不会有反应，稍后确认再给提示
             verifyFloatMapShown();
+            cn.youth996.ui.core.FloatingWindowManager.queryMapUiAlive(this, alive -> {
+                mapUiAlive = alive;
+                if (Boolean.FALSE.equals(alive)
+                        && cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()
+                        && cn.youth996.ui.core.FloatingWindowManager.getLastFloatSeenAt()
+                        <= floatMapBurstStartAt) {
+                    launchMapForFloat();
+                }
+            });
         } else {
             Toast.makeText(this, "请回到桌面后再开启悬浮地图", Toast.LENGTH_SHORT).show();
         }
@@ -3636,32 +3664,126 @@ public class MainActivity extends AppCompatActivity {
         cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
     }
 
+    /** 点击开启悬浮地图后，间隔多久确认一次悬浮小窗是否真的出现（毫秒） */
+    private static final long FLOAT_MAP_VERIFY_DELAY = 1800L;
+
+    /** 地图界面还在时，最多再补发几次显示广播（避免误报「未能显示」） */
+    private static final int FLOAT_MAP_VERIFY_MAX_RETRY = 3;
+
     /**
-     * 确认悬浮地图是否真的显示出来了。
+     * 确认点击「开启悬浮地图」后高德的悬浮小窗是否真的出现了。
      *
-     * 悬浮窗由高德地图自己创建：地图应用没打开时，发过去的广播不会有任何反应，
-     * 之前会误报「悬浮地图已显示」。这里延迟确认高德是否出现窗口，
-     * 没出现就撤销开启状态并提示用户先打开地图。
+     * 悬浮小窗由高德自己创建：地图没在运行时 showmap 广播不会有任何反应，
+     * 前后台切换的瞬间高德也常忽略第一次广播，所以这里延迟确认并补发一次，
+     * 仍然没有才撤销开启状态并提示。地图进程是否已被结束由 {@link #launchMapForFloat()} 处理。
      */
     private void verifyFloatMapShown() {
-        if (cn.youth996.ui.core.YouthAccessibilityService.getInstance() == null) {
+        if (handler == null || cn.youth996.ui.core.YouthAccessibilityService.getInstance() == null) {
             return;
         }
-        if (handler == null) {
-            return;
+        if (floatMapVerifyTask != null) {
+            handler.removeCallbacks(floatMapVerifyTask);
         }
-        handler.postDelayed(() -> {
-            if (MapDragHandles.isPreviewing()) return;
-            String mapPackage = getMapPackage();
-            if (!cn.youth996.ui.core.YouthAccessibilityService.hasVisibleWindow(mapPackage)) {
-                Log.w(TAG, "【悬浮地图】未检测到高德窗口，撤销开启状态");
-                cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
-                Toast.makeText(this, "请先打开高德地图，再开启悬浮地图",
-                        Toast.LENGTH_SHORT).show();
+        floatMapVerifyTask = new Runnable() {
+            private int retried = 0;
+
+            @Override
+            public void run() {
+                floatMapVerifyTask = null;
+                if (handler == null) {
+                    return;
+                }
+                // 用户已经关掉悬浮地图（或切到画中画模式），不再确认
+                if (!cn.youth996.ui.core.FloatingWindowManager.isAmapFloatShowing()
+                        || cn.youth996.ui.core.FloatingWindowManager.isMapPipMode(MainActivity.this)) {
+                    return;
+                }
+                if (MapDragHandles.isPreviewing()) {
+                    // 正在调整位置时高德会临时收起小窗，等调整结束再确认
+                    floatMapVerifyTask = this;
+                    handler.postDelayed(this, FLOAT_MAP_VERIFY_DELAY);
+                    return;
+                }
+                if (System.currentTimeMillis() - lastFloatMapToggleAt < FLOAT_MAP_VERIFY_DELAY) {
+                    // 用户还在快速连点显示/隐藏：等操作停下来再判断，
+                    // 否则广播还在高德侧处理中，会被误判成「小窗出不来」
+                    floatMapVerifyTask = this;
+                    handler.postDelayed(this, FLOAT_MAP_VERIFY_DELAY);
+                    return;
+                }
+                if (!cn.youth996.ui.core.YouthAccessibilityService.hasFloatingWindow(getMapPackage())) {
+                    boolean floatSeenInBurst = cn.youth996.ui.core.FloatingWindowManager
+                            .getLastFloatSeenAt() > floatMapBurstStartAt;
+                    if (Boolean.TRUE.equals(mapUiAlive) || floatSeenInBurst) {
+                        // 地图界面还在（或本轮小窗出现过）：高德只是还没把窗口建出来，
+                        // 不要误报失败、也不要拉起地图，静默多补发几次
+                        if (retried < FLOAT_MAP_VERIFY_MAX_RETRY) {
+                            retried++;
+                            Log.i(TAG, "【悬浮地图】地图界面仍在，继续补发显示广播(" + retried + ")");
+                            cn.youth996.ui.core.FloatingWindowManager.showAmapFloatMap(MainActivity.this);
+                            floatMapVerifyTask = this;
+                            handler.postDelayed(this, FLOAT_MAP_VERIFY_DELAY);
+                            return;
+                        }
+                        // 补发多次仍没出现：保持开启状态，不再打扰用户
+                        Log.w(TAG, "【悬浮地图】多次补发仍未出现悬浮小窗，保持开启状态");
+                    } else {
+                        // 地图界面已经没了（或超时无法判断，且本轮小窗从未出现）：
+                        // 高德已被任务键结束，拉起地图兜底，拉起后自动回桌面显示悬浮地图
+                        Log.w(TAG, "【悬浮地图】补发后仍未出现悬浮小窗，拉起地图");
+                        launchMapForFloat();
+                    }
+                }
+                refreshFloatingMapButtonIcon();
+                cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
             }
+        };
+        handler.postDelayed(floatMapVerifyTask, FLOAT_MAP_VERIFY_DELAY);
+    }
+
+    /**
+     * 悬浮小窗出不来时拉起地图，随后自动回到桌面显示悬浮地图。
+     *
+     * 高德被任务键结束后进程可能还挂着但不响应 showmap 广播，
+     * 所以这里不依赖进程查询，只以「悬浮小窗有没有出现」为准。
+     *
+     * 拉起地图只是为了让高德能创建悬浮小窗，用户点的是悬浮地图按钮，
+     * 所以地图起来后要自动退回桌面，不能把全屏地图一直停在前台。
+     */
+    private void launchMapForFloat() {
+        if (handler != null && floatMapVerifyTask != null) {
+            handler.removeCallbacks(floatMapVerifyTask);
+            floatMapVerifyTask = null;
+        }
+        cn.youth996.ui.core.FloatingWindowManager.hideAmapFloatMap(this);
+        Log.i(TAG, "【悬浮地图】地图未运行，拉起地图");
+        if (!cn.youth996.ui.core.FloatingWindowManager.startMapApp(this)) {
+            Toast.makeText(this, "请先打开高德地图，再开启悬浮地图",
+                    Toast.LENGTH_SHORT).show();
             refreshFloatingMapButtonIcon();
             cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
-        }, 1500L);
+            return;
+        }
+        cn.youth996.ui.core.FloatingWindowManager.markMapOpened(this);
+        Toast.makeText(this, "正在打开地图，回到桌面后自动显示悬浮地图",
+                Toast.LENGTH_SHORT).show();
+        // 等地图进程起来后自动退回桌面：回到桌面时自动恢复逻辑会显示悬浮地图。
+        // 期间用户又点了按钮就不要再插手，避免把用户刚切的状态顶掉
+        final long launchedAt = System.currentTimeMillis();
+        if (handler != null) {
+            handler.postDelayed(() -> {
+                if (instance != this || isFinishing()) {
+                    return;
+                }
+                if (lastFloatMapToggleAt > launchedAt) {
+                    Log.i(TAG, "【悬浮地图】拉起地图期间用户又点了按钮，不再自动回桌面");
+                    return;
+                }
+                returnToDesktop(this);
+            }, 1800L);
+        }
+        refreshFloatingMapButtonIcon();
+        cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
     }
 
     /**

@@ -22,7 +22,7 @@ public enum MusicTarget {
     QISHUI("汽水音乐",
             new String[]{"com.luna.music.car", "com.luna.music"},
             new String[]{
-                    // 只能打开搜索页，关键词暂无法预填
+                    // 只能打开搜索页，关键词需要由无障碍服务写入搜索框
                     "byted://deeplink/search/main?keyword=%s",
                     "byted://deeplink/search/main"
             },

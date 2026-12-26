@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">语音音乐桥接</string>
+    <string name="accessibility_service_description">语音点歌时在音乐 App 的搜索页自动点“全部播放”。仅在收到小迪点歌指令后的几秒内使用。</string>
 </resources>

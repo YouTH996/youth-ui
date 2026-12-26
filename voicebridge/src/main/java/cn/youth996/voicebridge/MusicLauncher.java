@@ -66,8 +66,9 @@ public final class MusicLauncher {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 if (intent.resolveActivity(context.getPackageManager()) != null) {
                     try {
+                        boolean autoPlay = MusicAutoPlayService.request(context, pkg, target, query);
                         context.startActivity(intent);
-                        return target.prefillsQuery ? Result.SEARCHED : Result.OPENED_ONLY;
+                        return target.prefillsQuery || autoPlay ? Result.SEARCHED : Result.OPENED_ONLY;
                     } catch (Exception ignored) {
                         // 深链失败，继续尝试下一个模板
                     }
@@ -80,8 +81,9 @@ public final class MusicLauncher {
             search.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (search.resolveActivity(context.getPackageManager()) != null) {
                 try {
+                    boolean autoPlay = MusicAutoPlayService.request(context, pkg, target, query);
                     context.startActivity(search);
-                    return Result.SEARCHED;
+                    return target.prefillsQuery || autoPlay ? Result.SEARCHED : Result.OPENED_ONLY;
                 } catch (Exception ignored) {
                     // 退化为打开 App
                 }
