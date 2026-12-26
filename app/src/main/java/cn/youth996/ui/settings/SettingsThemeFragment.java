@@ -66,6 +66,10 @@ public class SettingsThemeFragment extends Fragment {
     private LinearLayout stepperWallpaperRotate;
     private SeekBar seekbarSurfaceAlpha;
     private TextView textSurfaceAlpha;
+    private SeekBar seekbarStatusBarAlpha;
+    private TextView textStatusBarAlpha;
+    private SeekBar seekbarTaskBarAlpha;
+    private TextView textTaskBarAlpha;
     private Switch switchBarFrosted;
     private ColorWheelView wheelGlobalBarColor;
     private SeekBar seekbarGlobalBarValue;
@@ -157,6 +161,10 @@ public class SettingsThemeFragment extends Fragment {
         stepperWallpaperRotate = view.findViewById(R.id.stepper_wallpaper_rotate);
         seekbarSurfaceAlpha = view.findViewById(R.id.seekbar_surface_alpha);
         textSurfaceAlpha = view.findViewById(R.id.text_surface_alpha);
+        seekbarStatusBarAlpha = view.findViewById(R.id.seekbar_statusbar_alpha);
+        textStatusBarAlpha = view.findViewById(R.id.text_statusbar_alpha);
+        seekbarTaskBarAlpha = view.findViewById(R.id.seekbar_taskbar_alpha);
+        textTaskBarAlpha = view.findViewById(R.id.text_taskbar_alpha);
         switchBarFrosted = view.findViewById(R.id.switch_bar_frosted);
         wheelGlobalBarColor = view.findViewById(R.id.wheel_global_bar_color);
         seekbarGlobalBarValue = view.findViewById(R.id.seekbar_global_bar_value);
@@ -351,6 +359,20 @@ public class SettingsThemeFragment extends Fragment {
         if (textSurfaceAlpha != null) {
             textSurfaceAlpha.setText(surfaceAlpha + "%");
         }
+        int statusAlpha = SurfaceAppearance.getStatusBarAlphaPercent(requireContext());
+        if (seekbarStatusBarAlpha != null) {
+            seekbarStatusBarAlpha.setProgress(statusAlpha);
+        }
+        if (textStatusBarAlpha != null) {
+            textStatusBarAlpha.setText(statusAlpha + "%");
+        }
+        int taskAlpha = SurfaceAppearance.getTaskBarAlphaPercent(requireContext());
+        if (seekbarTaskBarAlpha != null) {
+            seekbarTaskBarAlpha.setProgress(taskAlpha);
+        }
+        if (textTaskBarAlpha != null) {
+            textTaskBarAlpha.setText(taskAlpha + "%");
+        }
         if (switchBarFrosted != null) {
             switchBarFrosted.setChecked(SurfaceAppearance.isBarFrosted(requireContext()));
         }
@@ -435,8 +457,55 @@ public class SettingsThemeFragment extends Fragment {
             });
         }
 
-        setupGlobalBarColorPicker();
+        if (seekbarStatusBarAlpha != null) {
+            seekbarStatusBarAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser) {
+                        if (textStatusBarAlpha != null) {
+                            textStatusBarAlpha.setText(progress + "%");
+                        }
+                        SurfaceAppearance.setStatusBarAlphaPercent(requireContext(), progress);
+                        SurfaceAppearance.notifyChanged(requireContext());
+                    }
+                }
 
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    cn.youth996.ui.service.GlobalBarService.sync(requireContext());
+                }
+            });
+        }
+
+        if (seekbarTaskBarAlpha != null) {
+            seekbarTaskBarAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser) {
+                        if (textTaskBarAlpha != null) {
+                            textTaskBarAlpha.setText(progress + "%");
+                        }
+                        SurfaceAppearance.setTaskBarAlphaPercent(requireContext(), progress);
+                        SurfaceAppearance.notifyChanged(requireContext());
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    cn.youth996.ui.service.GlobalBarService.sync(requireContext());
+                }
+            });
+        }
+
+        setupGlobalBarColorPicker();
         if (btnSystemWallpapers != null) {
             btnSystemWallpapers.setOnClickListener(v -> {
                 getThemeManager().clearDynamicWallpaper();

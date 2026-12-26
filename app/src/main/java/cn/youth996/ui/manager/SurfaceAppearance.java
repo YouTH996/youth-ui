@@ -19,6 +19,9 @@ public final class SurfaceAppearance {
 
     public static final String PREFS_NAME = "appearance_settings";
     public static final String KEY_SURFACE_ALPHA = "surface_alpha";
+    /** 状态栏 / 导航栏各自的不透明度（0~100），未设置时沿用卡片透明度 */
+    public static final String KEY_STATUSBAR_ALPHA = "statusbar_alpha";
+    public static final String KEY_TASKBAR_ALPHA = "taskbar_alpha";
     /** 全局状态栏 / 任务栏自定义颜色（RGB），-1 表示跟随主题自动取色 */
     public static final String KEY_GLOBAL_BAR_COLOR = "global_bar_color";
     /** 全局栏颜色「跟随主题」取值 */
@@ -65,6 +68,31 @@ public final class SurfaceAppearance {
     public static void setAlphaPercent(Context context, int percent) {
         int value = Math.max(0, Math.min(100, percent));
         prefs(context).edit().putInt(KEY_SURFACE_ALPHA, value).apply();
+    }
+
+    /** 状态栏不透明度；没单独设置过就沿用卡片透明度 */
+    public static int getStatusBarAlphaPercent(Context context) {
+        return readBarAlpha(context, KEY_STATUSBAR_ALPHA);
+    }
+
+    public static void setStatusBarAlphaPercent(Context context, int percent) {
+        prefs(context).edit()
+                .putInt(KEY_STATUSBAR_ALPHA, Math.max(0, Math.min(100, percent))).apply();
+    }
+
+    /** 导航栏（任务栏）不透明度；没单独设置过就沿用卡片透明度 */
+    public static int getTaskBarAlphaPercent(Context context) {
+        return readBarAlpha(context, KEY_TASKBAR_ALPHA);
+    }
+
+    public static void setTaskBarAlphaPercent(Context context, int percent) {
+        prefs(context).edit()
+                .putInt(KEY_TASKBAR_ALPHA, Math.max(0, Math.min(100, percent))).apply();
+    }
+
+    private static int readBarAlpha(Context context, String key) {
+        int value = prefs(context).getInt(key, getAlphaPercent(context));
+        return Math.max(0, Math.min(100, value));
     }
 
     public static void notifyChanged(Context context) {
@@ -139,6 +167,16 @@ public final class SurfaceAppearance {
     }
 
     /**
+     * 桌面上的半透明状态栏 / 导航栏背景。
+     *
+     * 桌面前台时原车栏已被隐藏、壁纸就在栏下面，这里按传入的不透明度透出壁纸；
+     * 动画壁纸拿不到可模糊的静帧、或未开毛玻璃时都走这里，滑块改了立刻生效。
+     */
+    public static Drawable buildDesktopBarDrawable(Context context, int alphaPercent) {
+        return buildBarDrawable(context, Math.round(255f * Math.max(0, Math.min(100, alphaPercent)) / 100f));
+    }
+
+    /**
      * 全局悬浮栏用的背景：观感与桌面上的半透明栏一致，但不透底。
      *
      * 桌面上栏下面是壁纸，半透明取色后整体偏亮；全局栏下面是被遮住的原车栏，
@@ -183,13 +221,12 @@ public final class SurfaceAppearance {
     /**
      * 毛玻璃质感的栏背景（对齐车机原生玻璃风格）：
      * 1) 半透明玻璃底，跟随「界面背景透明度」
-     * 2) 顶部高光 + 底部轻微压暗，模拟玻璃厚度与反光
-     * 3) 1px 浅色描边，勾出玻璃边缘
+     * 2) 顶部轻微高光 + 底部轻微压暗，模拟玻璃厚度与反光
+     * 不加描边：栏贴屏幕上下边缘，1px 浅色描边会像一条白框线
      *
      * @param opaque true=不透底（全局悬浮栏要盖住原车栏时必须不透底）
      */
     private static Drawable buildFrostedBarDrawable(Context context, boolean opaque) {
-        float density = context.getResources().getDisplayMetrics().density;
         boolean dark = isDarkMode(context);
         // 玻璃底跟随透明度设置，太透时给个下限，否则看不出玻璃层次
         int a = opaque ? 255 : Math.max(alpha(context), 0x99);
@@ -214,14 +251,12 @@ public final class SurfaceAppearance {
                         Color.argb(a, Color.red(startRgb), Color.green(startRgb), Color.blue(startRgb)),
                         Color.argb(a, Color.red(endRgb), Color.green(endRgb), Color.blue(endRgb))
                 });
-        base.setStroke(Math.max(1, Math.round(density)),
-                dark ? 0x33FFFFFF : 0x4DFFFFFF);
 
-        // 顶部高光淡出 + 底部压暗，形成玻璃的厚度感
+        // 顶部高光淡出 + 底部压暗，形成玻璃的厚度感（高光压得很淡，避免顶边像亮线）
         GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 dark
-                        ? new int[]{0x1FFFFFFF, 0x00FFFFFF, 0x14000000}
-                        : new int[]{0x33FFFFFF, 0x08FFFFFF, 0x0A000000});
+                        ? new int[]{0x0FFFFFFF, 0x00FFFFFF, 0x14000000}
+                        : new int[]{0x1AFFFFFF, 0x08FFFFFF, 0x0A000000});
 
         return new LayerDrawable(new Drawable[]{base, sheen});
     }

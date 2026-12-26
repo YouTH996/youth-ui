@@ -55,11 +55,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.YouthUI">
 
+        <!--
+            configChanges 里的 screenSize / smallestScreenSize / screenLayout：
+            桌面隐藏原车栏做半透明时会改变窗口 AppBounds，不接管的话桌面会被反复重建。
+            昼夜（uiMode）、字体、语言等仍然走系统重建流程。
+        -->
         <activity
             android:name="cn.youth996.ui.core.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:theme="@style/Theme.YouthUI">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -81,6 +87,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:theme="@style/Theme.YouthUI">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -112,8 +112,17 @@ public class GlobalBarService extends Service {
     /** 全局沉浸策略：旧版本用它隐藏原车系统栏，现已改为覆盖式，启动时自动恢复 */
     private static final String SETTING_POLICY_CONTROL = "policy_control";
     private static final String POLICY_RESET = "null*";
-    /** 投屏卡片全屏时只隐藏原车导航栏（状态栏保持显示）的沉浸策略 */
+    /** 只隐藏原车导航栏（状态栏保持显示），投屏卡片全屏时用 */
     private static final String POLICY_HIDE_NAVIGATION = "immersive.navigation=*";
+    /** 只隐藏原车状态栏 */
+    private static final String POLICY_HIDE_STATUS = "immersive.status=*";
+    /**
+     * 同时隐藏原车状态栏 + 导航栏。
+     *
+     * 车机的 policy_control 只解析第一项，"immersive.status=*,immersive.navigation=*"
+     * 实测只会隐藏状态栏、导航栏留在原位，必须用 immersive.full=*。
+     */
+    private static final String POLICY_HIDE_FULL = "immersive.full=*";
 
     private static volatile boolean desktopForeground = true;
     /**
@@ -145,35 +154,68 @@ public class GlobalBarService extends Service {
                     return;
                 }
                 service.updateBars();
-                applyNavigationBarPolicy(service, hidden);
             });
         } else {
-            applyNavigationBarPolicy(app, hidden);
+            applyPolicy(app, hidden ? POLICY_HIDE_NAVIGATION : null);
         }
     }
 
-    /** 写入 / 恢复原车导航栏的沉浸策略（只影响导航栏，状态栏保持显示） */
-    private static void applyNavigationBarPolicy(Context context, boolean hidden) {
+    /**
+     * 写入 / 恢复原车系统栏的沉浸策略（需 WRITE_SECURE_SETTINGS）。
+     *
+     * 只在目标值与当前值不同时才写：隐藏系统栏会改变窗口 AppBounds、触发配置变化，
+     * 每次 onResume 都写一遍会让桌面反复重建。
+     *
+     * @param desired 目标策略，null 表示恢复原车栏
+     */
+    private static void applyPolicy(Context context, String desired) {
         if (context == null) {
             return;
         }
         try {
             android.content.ContentResolver resolver = context.getContentResolver();
             String current = Settings.Global.getString(resolver, SETTING_POLICY_CONTROL);
-            if (hidden) {
-                if (!POLICY_HIDE_NAVIGATION.equals(current)) {
-                    Settings.Global.putString(resolver, SETTING_POLICY_CONTROL,
-                            POLICY_HIDE_NAVIGATION);
+            if (desired == null) {
+                if (current != null && current.contains("immersive")) {
+                    Settings.Global.putString(resolver, SETTING_POLICY_CONTROL, POLICY_RESET);
                 }
-                // 避免进入沉浸模式时弹「滑动退出全屏」的确认提示
-                Settings.Secure.putString(resolver,
-                        "immersive_mode_confirmations", "confirmed");
-            } else if (current != null && current.contains("immersive")) {
-                Settings.Global.putString(resolver, SETTING_POLICY_CONTROL, POLICY_RESET);
+                return;
             }
+            if (!desired.equals(current)) {
+                Settings.Global.putString(resolver, SETTING_POLICY_CONTROL, desired);
+            }
+            // 避免进入沉浸模式时弹「滑动退出全屏」的确认提示
+            Settings.Secure.putString(resolver,
+                    "immersive_mode_confirmations", "confirmed");
         } catch (Exception e) {
-            Log.w(TAG, "切换投屏全屏导航栏策略失败: " + e.getMessage());
+            Log.w(TAG, "切换原车系统栏策略失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 按当前状态同步原车栏的隐藏策略。
+     *
+     * 桌面前台时悬浮栏半透明、要透出壁纸，所以先把被它盖住的原车栏隐藏；
+     * 只隐藏"确实有悬浮栏盖住"的那几条，用户关掉某条栏时对应的原车栏会露出来。
+     * 离开桌面时恢复原车栏，其它应用里只按投屏全屏隐藏导航栏。
+     */
+    private void syncSystemBarPolicy() {
+        String desired = null;
+        if (desktopForeground) {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            boolean showStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
+            boolean showNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+            if (showStatus && showNav) {
+                desired = POLICY_HIDE_FULL;
+            } else if (showStatus) {
+                desired = POLICY_HIDE_STATUS;
+            } else if (showNav) {
+                desired = POLICY_HIDE_NAVIGATION;
+            }
+        } else if (castFullscreenBarsHidden) {
+            desired = POLICY_HIDE_NAVIGATION;
+        }
+        applyPolicy(this, desired);
     }
 
     private WindowManager windowManager;
@@ -333,8 +375,9 @@ public class GlobalBarService extends Service {
         GlobalBarService service = instance;
         if (service != null) {
             service.applyIslandState();
-            // 桌面 / 其它应用切换时，毛玻璃栏要跟着换成"壁纸模糊"或纯色玻璃
+            // 桌面 / 其它应用切换时：栏背景换成半透明或实底，原车栏跟着隐藏 / 恢复
             service.applySurfaceAppearance();
+            service.syncSystemBarPolicy();
         }
     }
 
@@ -489,10 +532,9 @@ public class GlobalBarService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        restoreSystemBars();
+        // 不再先无条件恢复再重写：隐藏系统栏会触发配置变化，频繁切换会让桌面反复重建。
+        // updateBars 内部会按当前状态同步原车栏的隐藏策略。
         updateBars();
-        // 服务重启时若仍处于投屏全屏，恢复被 restoreSystemBars 清掉的导航栏隐藏策略
-        applyNavigationBarPolicy(this, castFullscreenBarsHidden);
         applySurfaceAppearance();
         // 提前把悬浮栏视图建好，切换应用时只需 add 窗口即可，避免任务栏延迟出现
         handler.removeCallbacks(prebuildTask);
@@ -728,7 +770,7 @@ public class GlobalBarService extends Service {
 
     private void updateBars() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        // 原车栏始终显示，悬浮栏也始终在位（桌面 / 应用列表 / 其它应用一视同仁），
+        // 原车栏在桌面时被悬浮栏半透明盖住（见 syncSystemBarPolicy），其它应用里悬浮栏实底覆盖，
         // 只按开关决定显示哪几条栏，不再做「自有界面让位」的判断
         boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
         boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true) && !castFullscreenBarsHidden;
@@ -737,6 +779,7 @@ public class GlobalBarService extends Service {
             Log.w(TAG, "未授予悬浮窗权限，无法显示全局栏");
             removeStatusBar();
             removeNavBar();
+            syncSystemBarPolicy();
             return;
         }
 
@@ -751,6 +794,8 @@ public class GlobalBarService extends Service {
         } else {
             removeNavBar();
         }
+        // 栏的显隐变了，原车栏的隐藏策略要跟着变（避免露出没有盖住的空档）
+        syncSystemBarPolicy();
     }
 
     // ==================== 全局状态栏 ====================
@@ -1067,31 +1112,44 @@ public class GlobalBarService extends Service {
     /**
      * 应用全局状态栏 / 导航栏背景。
      *
-     * 原车栏始终显示、悬浮栏常驻其上，因此一律用实底遮罩底色，
-     * 避免原车的图标 / 文字从下面透出来。
+     * 桌面前台时原车栏已被隐藏（见 {@link #syncSystemBarPolicy()}），栏下面就是壁纸，
+     * 按「界面背景透明度」半透明，静态壁纸且开了毛玻璃时优先用壁纸模糊条；
+     * 其它应用里仍用实底遮罩，避免被盖住的原车图标 / 文字透出来。
      */
     private void applySurfaceAppearance() {
         // 每条栏必须使用独立的 Drawable：共用一个实例时后设置的 bounds 会覆盖对方，
         // 导致其中一条栏的底色只画出状态栏高度，看起来像任务栏显示不全
         boolean frosted = SurfaceAppearance.isBarFrosted(themeContext());
+        boolean desktop = desktopForeground;
         if (statusBarView != null) {
             Drawable background = null;
-            if (frosted && desktopForeground) {
+            if (frosted && desktop) {
                 // 桌面在前台时，栏下面就是壁纸，用模糊壁纸还原"透过玻璃看壁纸"的效果
                 background = WallpaperGlass.buildBarDrawable(this,
                         barHeight(statusBarView, R.dimen.statusbar_height), false);
             }
-            statusBarView.setBackground(background != null
-                    ? background : SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
+            if (background == null) {
+                // 动画壁纸拿不到可模糊的静帧、或未开毛玻璃：严格按透明度透出壁纸
+                background = desktop
+                        ? SurfaceAppearance.buildDesktopBarDrawable(themeContext(),
+                                SurfaceAppearance.getStatusBarAlphaPercent(themeContext()))
+                        : SurfaceAppearance.buildOverlayBarDrawable(themeContext());
+            }
+            statusBarView.setBackground(background);
         }
         if (navBarView != null) {
             Drawable background = null;
-            if (frosted && desktopForeground) {
+            if (frosted && desktop) {
                 background = WallpaperGlass.buildBarDrawable(this,
                         barHeight(navBarView, R.dimen.taskbar_height), true);
             }
-            navBarView.setBackground(background != null
-                    ? background : SurfaceAppearance.buildOverlayBarDrawable(themeContext()));
+            if (background == null) {
+                background = desktop
+                        ? SurfaceAppearance.buildDesktopBarDrawable(themeContext(),
+                                SurfaceAppearance.getTaskBarAlphaPercent(themeContext()))
+                        : SurfaceAppearance.buildOverlayBarDrawable(themeContext());
+            }
+            navBarView.setBackground(background);
         }
     }
 

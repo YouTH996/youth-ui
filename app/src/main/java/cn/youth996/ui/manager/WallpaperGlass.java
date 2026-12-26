@@ -52,19 +52,17 @@ public final class WallpaperGlass {
         image.setFilterBitmap(true);
 
         // 玻璃色调：压住壁纸的亮度，同时保证图标文字可读
+        // 不加描边：栏贴屏幕上下边缘，1px 浅色描边会像一条白框线
         GradientDrawable tint = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 dark
                         ? new int[]{0x730D0D1F, 0x990D0D1F}
                         : new int[]{0x66FFFFFF, 0x80F2F7FA});
-        tint.setStroke(Math.max(1, Math.round(
-                        context.getResources().getDisplayMetrics().density)),
-                dark ? 0x33FFFFFF : 0x4DFFFFFF);
 
         // 顶部高光 + 底部压暗，模拟玻璃厚度
         GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 dark
-                        ? new int[]{0x1FFFFFFF, 0x00FFFFFF, 0x14000000}
-                        : new int[]{0x40FFFFFF, 0x0AFFFFFF, 0x0A000000});
+                        ? new int[]{0x0FFFFFFF, 0x00FFFFFF, 0x14000000}
+                        : new int[]{0x1AFFFFFF, 0x0AFFFFFF, 0x0A000000});
 
         return new LayerDrawable(new Drawable[]{image, tint, sheen});
     }
