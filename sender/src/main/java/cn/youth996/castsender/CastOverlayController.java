@@ -72,13 +72,6 @@ class CastOverlayController implements ComponentCallbacks {
         if (showing || windowManager == null || !canShow(context)) {
             return;
         }
-        ImageView dot = new ImageView(context);
-        dot.setImageResource(R.drawable.ic_overlay_more);
-        dot.setBackgroundResource(R.drawable.bg_overlay_dot);
-        dot.setScaleType(ImageView.ScaleType.CENTER);
-        dot.setPadding(dp(9), dp(9), dp(9), dp(9));
-        dot.setContentDescription("投屏设置");
-
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 dotSize, dotSize, windowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -89,16 +82,60 @@ class CastOverlayController implements ComponentCallbacks {
         params.x = Math.max(0, screen[0] - dotSize);
         params.y = Math.max(dp(12), screen[1] / 3);
 
-        dot.setOnTouchListener(this::onDotTouch);
-        try {
-            windowManager.addView(dot, params);
-        } catch (Exception e) {
-            return;
-        }
-        dotView = dot;
         dotParams = params;
         showing = true;
+        if (!attachDot()) {
+            showing = false;
+            dotParams = null;
+            return;
+        }
         context.registerComponentCallbacks(this);
+    }
+
+    /**
+     * 移除贴边圆点，但保留控制器和位置。
+     * 车机画面是手机屏幕的镜像，息屏投屏后圆点会残留在车机上，所以息屏前必须摘掉。
+     */
+    void hideDot() {
+        dismissPanel();
+        if (dotView == null) {
+            return;
+        }
+        try {
+            windowManager.removeView(dotView);
+        } catch (Exception ignored) {
+        }
+        dotView = null;
+    }
+
+    /**
+     * 屏幕被唤醒后把圆点按原位置放回来（只对已创建的控制点生效）
+     */
+    void showDot() {
+        if (!showing || dotView != null || dotParams == null) {
+            return;
+        }
+        attachDot();
+    }
+
+    private boolean attachDot() {
+        if (windowManager == null || dotParams == null) {
+            return false;
+        }
+        ImageView dot = new ImageView(context);
+        dot.setImageResource(R.drawable.ic_overlay_more);
+        dot.setBackgroundResource(R.drawable.bg_overlay_dot);
+        dot.setScaleType(ImageView.ScaleType.CENTER);
+        dot.setPadding(dp(9), dp(9), dp(9), dp(9));
+        dot.setContentDescription("投屏设置");
+        dot.setOnTouchListener(this::onDotTouch);
+        try {
+            windowManager.addView(dot, dotParams);
+        } catch (Exception e) {
+            return false;
+        }
+        dotView = dot;
+        return true;
     }
 
     void hide() {
@@ -110,9 +147,11 @@ class CastOverlayController implements ComponentCallbacks {
             context.unregisterComponentCallbacks(this);
         } catch (Exception ignored) {
         }
-        try {
-            windowManager.removeView(dotView);
-        } catch (Exception ignored) {
+        if (dotView != null) {
+            try {
+                windowManager.removeView(dotView);
+            } catch (Exception ignored) {
+            }
         }
         dotView = null;
         dotParams = null;
@@ -267,7 +306,7 @@ class CastOverlayController implements ComponentCallbacks {
     }
 
     private void updateDot() {
-        if (showing) {
+        if (showing && dotView != null) {
             try {
                 windowManager.updateViewLayout(dotView, dotParams);
             } catch (Exception ignored) {

@@ -10,7 +10,9 @@ import android.graphics.PixelFormat;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -52,6 +54,8 @@ public class CastService extends Service {
     private View dimView;
     /** 当前息屏是否由 Shizuku 真关面板实现（否则为压暗回退） */
     private boolean screenOffByShizuku;
+    /** 息屏前摘掉圆点后，留几帧合成时间再关屏，避免车机画面残留圆点 */
+    private static final long SCREEN_OFF_DELAY_MS = 300L;
 
     static void start(Context context, int resultCode, Intent resultData, String host,
                       int frameRate, float aspect, int fillMode, boolean allowTouch) {
@@ -141,24 +145,13 @@ public class CastService extends Service {
         if (enabled) {
             // 熄灭屏幕后 CPU 仍需继续采集与推流，先持有唤醒锁
             holdWakeLock(true);
-            // 优先真息屏（Shizuku 拿到 shell 权限后关闭面板输出，不锁屏不断流）；
-            // 拿不到权限时退回「压暗 + 悬浮窗」，同样不触发投影被回收
-            boolean accepted = ShizukuPower.setScreenOff(this, true, ok -> {
-                screenOffByShizuku = ok;
-                showOffOverlay(!ok);
-                if (ok) {
-                    // 真关屏后触摸随面板断电，用音量键作为亮屏入口
-                    ShizukuPower.setWakeKeyAction(this::restoreScreen);
-                    Log.i(TAG, "已真息屏（Shizuku），按音量键可恢复");
-                } else {
-                    Log.w(TAG, "Shizuku 执行失败，回退为压暗屏幕");
-                }
-            });
-            if (!accepted) {
-                screenOffByShizuku = false;
-                showOffOverlay(true);
-                Log.w(TAG, "Shizuku 不可用，回退为压暗屏幕");
+            // 车机画面是手机屏幕的镜像，贴边圆点会一起投过去，息屏前先摘掉；
+            // 亮屏恢复时由 showOverlayIfPossible() 放回原位
+            if (overlay != null) {
+                overlay.hideDot();
             }
+            new Handler(Looper.getMainLooper()).postDelayed(this::startScreenOff,
+                    SCREEN_OFF_DELAY_MS);
         } else {
             if (screenOffByShizuku) {
                 ShizukuPower.setScreenOff(this, false, null);
@@ -166,6 +159,34 @@ public class CastService extends Service {
             }
             hideDimOverlay();
             holdWakeLock(false);
+            showOverlayIfPossible();
+        }
+    }
+
+    /**
+     * 开始息屏投屏：优先真息屏（Shizuku 拿到 shell 权限后关闭面板输出，不锁屏不断流）；
+     * 拿不到权限时退回「压暗 + 悬浮窗」，同样不触发投影被回收
+     */
+    private void startScreenOff() {
+        if (session == null) {
+            holdWakeLock(false);
+            return;
+        }
+        boolean accepted = ShizukuPower.setScreenOff(this, true, ok -> {
+            screenOffByShizuku = ok;
+            showOffOverlay(!ok);
+            if (ok) {
+                // 真关屏后触摸随面板断电，用音量键作为亮屏入口
+                ShizukuPower.setWakeKeyAction(this::restoreScreen);
+                Log.i(TAG, "已真息屏（Shizuku），按音量键可恢复");
+            } else {
+                Log.w(TAG, "Shizuku 执行失败，回退为压暗屏幕");
+            }
+        });
+        if (!accepted) {
+            screenOffByShizuku = false;
+            showOffOverlay(true);
+            Log.w(TAG, "Shizuku 不可用，回退为压暗屏幕");
         }
     }
 
@@ -239,6 +260,8 @@ public class CastService extends Service {
         holdWakeLock(false);
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_SCREEN_OFF_CAST, false).apply();
+        // 屏幕已点亮，把息屏前摘掉的贴边圆点放回原位
+        showOverlayIfPossible();
     }
 
     private void showOverlayIfPossible() {
@@ -249,6 +272,8 @@ public class CastService extends Service {
             overlay = new CastOverlayController(this);
         }
         overlay.show();
+        // 圆点可能在息屏投屏时被临时移除，亮屏/重新开始投屏后补回
+        overlay.showDot();
     }
 
     @Override
