@@ -1082,6 +1082,8 @@ public class MainActivity extends AppCompatActivity {
             state.put("sunroof", openPercent(values, "BODYWORK_MOON_ROOF"));
             state.put("sunshade", openPercent(values, "BODYWORK_SUNSHADE_PANEL_PERCENT"));
             state.put("lights", lights);
+            // 档位（0=P 1=R 2=N 3=D）：车模据此做四轮滚动 / 起步停车姿态 / 倒车灯
+            state.put("gear", currentGear);
             if ((carModelPushLogTick++ % 5) == 0) {
                 Log.i(TAG, "[CarModel] push detail=" + vehicleDetailVisible
                         + " vis=" + (carModelView.getVisibility() == View.VISIBLE) + " " + state);
