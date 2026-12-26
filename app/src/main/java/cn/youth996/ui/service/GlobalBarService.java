@@ -168,9 +168,9 @@ public class GlobalBarService extends Service {
      *
      * @param desired 目标策略，null 表示恢复原车栏
      */
-    private static void applyPolicy(Context context, String desired) {
+    private static boolean applyPolicy(Context context, String desired) {
         if (context == null) {
-            return;
+            return false;
         }
         try {
             android.content.ContentResolver resolver = context.getContentResolver();
@@ -178,17 +178,21 @@ public class GlobalBarService extends Service {
             if (desired == null) {
                 if (current != null && current.contains("immersive")) {
                     Settings.Global.putString(resolver, SETTING_POLICY_CONTROL, POLICY_RESET);
+                    return true;
                 }
-                return;
+                return false;
             }
             if (!desired.equals(current)) {
                 Settings.Global.putString(resolver, SETTING_POLICY_CONTROL, desired);
+                // 避免进入沉浸模式时弹「滑动退出全屏」的确认提示
+                Settings.Secure.putString(resolver,
+                        "immersive_mode_confirmations", "confirmed");
+                return true;
             }
-            // 避免进入沉浸模式时弹「滑动退出全屏」的确认提示
-            Settings.Secure.putString(resolver,
-                    "immersive_mode_confirmations", "confirmed");
+            return false;
         } catch (Exception e) {
             Log.w(TAG, "切换原车系统栏策略失败: " + e.getMessage());
+            return false;
         }
     }
 
@@ -198,8 +202,10 @@ public class GlobalBarService extends Service {
      * 桌面前台时悬浮栏半透明、要透出壁纸，所以先把被它盖住的原车栏隐藏；
      * 只隐藏"确实有悬浮栏盖住"的那几条，用户关掉某条栏时对应的原车栏会露出来。
      * 离开桌面时恢复原车栏，其它应用里只按投屏全屏隐藏导航栏。
+     *
+     * @return 是否真的改写了策略（改写后原车栏消失 / 恢复都需要一点时间）
      */
-    private void syncSystemBarPolicy() {
+    private boolean syncSystemBarPolicy() {
         String desired = null;
         if (desktopForeground) {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -215,7 +221,7 @@ public class GlobalBarService extends Service {
         } else if (castFullscreenBarsHidden) {
             desired = POLICY_HIDE_NAVIGATION;
         }
-        applyPolicy(this, desired);
+        return applyPolicy(this, desired);
     }
 
     private WindowManager windowManager;
@@ -237,6 +243,20 @@ public class GlobalBarService extends Service {
     private BroadcastReceiver appearanceReceiver;
     /** assets 图标位图缓存，避免每次绑定控件都重新解码 PNG */
     private LruCache<String, Bitmap> assetCache;
+
+    /**
+     * 回桌面时原车栏要等 SystemUI 应用沉浸策略后才消失。
+     * 这段时间先把悬浮栏保持实底，避免切成半透明后把原车任务栏透出来（表现为闪一下原车任务栏）。
+     */
+    private static final long DESKTOP_SOLID_HOLD_MS = 400L;
+    private boolean pendingDesktopSurface;
+    private final Runnable applyPendingDesktopSurface = () -> {
+        if (!pendingDesktopSurface) {
+            return;
+        }
+        pendingDesktopSurface = false;
+        applySurfaceAppearance();
+    };
 
     /** 服务启动后延迟预热悬浮栏视图，避开开机/桌面首屏的高峰 */
     private final Runnable prebuildTask = this::prebuildBars;
@@ -373,11 +393,28 @@ public class GlobalBarService extends Service {
     public static void setDesktopForeground(boolean foreground) {
         desktopForeground = foreground;
         GlobalBarService service = instance;
-        if (service != null) {
-            service.applyIslandState();
-            // 桌面 / 其它应用切换时：栏背景换成半透明或实底，原车栏跟着隐藏 / 恢复
-            service.applySurfaceAppearance();
-            service.syncSystemBarPolicy();
+        if (service == null) {
+            return;
+        }
+        service.applyIslandState();
+        // 桌面 / 其它应用切换时：原车栏跟着隐藏 / 恢复
+        boolean policyChanged = service.syncSystemBarPolicy();
+        if (foreground && policyChanged) {
+            // 隐藏策略是异步生效的，原车栏消失前先保持实底
+            service.pendingDesktopSurface = true;
+            service.handler.removeCallbacks(service.applyPendingDesktopSurface);
+            service.handler.postDelayed(service.applyPendingDesktopSurface,
+                    DESKTOP_SOLID_HOLD_MS);
+        } else if (!foreground) {
+            service.cancelPendingDesktopSurface();
+        }
+        service.applySurfaceAppearance();
+    }
+
+    private void cancelPendingDesktopSurface() {
+        pendingDesktopSurface = false;
+        if (handler != null) {
+            handler.removeCallbacks(applyPendingDesktopSurface);
         }
     }
 
@@ -551,6 +588,12 @@ public class GlobalBarService extends Service {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // 隐藏 / 恢复原车栏会改变窗口 AppBounds 并触发配置变化，
+        // 此时沉浸策略已经生效，可以安全地把悬浮栏切成半透明
+        if (pendingDesktopSurface) {
+            handler.removeCallbacks(applyPendingDesktopSurface);
+            handler.post(applyPendingDesktopSurface);
+        }
         // 系统昼夜切换（自动模式）时只重新取色，不重建窗口
         scheduleBarRefresh();
     }
@@ -1120,7 +1163,8 @@ public class GlobalBarService extends Service {
         // 每条栏必须使用独立的 Drawable：共用一个实例时后设置的 bounds 会覆盖对方，
         // 导致其中一条栏的底色只画出状态栏高度，看起来像任务栏显示不全
         boolean frosted = SurfaceAppearance.isBarFrosted(themeContext());
-        boolean desktop = desktopForeground;
+        // 原车栏还没被隐藏时仍按实底绘制，避免半透明后透出原车任务栏
+        boolean desktop = desktopForeground && !pendingDesktopSurface;
         if (statusBarView != null) {
             Drawable background = null;
             if (frosted && desktop) {
