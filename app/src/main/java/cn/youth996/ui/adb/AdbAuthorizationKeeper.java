@@ -1,7 +1,10 @@
 package cn.youth996.ui.adb;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.os.Build;
 import android.os.UserManager;
 import android.service.notification.NotificationListenerService;
@@ -15,10 +18,13 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.Settings;
 import android.util.Log;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.view.accessibility.AccessibilityManager;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import cn.youth996.ui.core.YouthAccessibilityService;
+import cn.youth996.ui.receiver.BootReceiver;
 import cn.youth996.ui.service.MediaNotificationListenerService;
 
 /** 在单一后台队列中检查服务绑定。仅按各自的授权记录恢复，完整 ADB 授权由设置页发起。 */
@@ -37,6 +43,8 @@ public final class AdbAuthorizationKeeper {
             "cn.youth996.ui.service.MediaNotificationListenerService";
     private static final String ACCESSIBILITY_SERVICE_CLASS =
             "cn.youth996.ui.core.YouthAccessibilityService";
+    /** 强停后重新拉起桌面用的 Activity */
+    private static final String MAIN_ACTIVITY_CLASS = "cn.youth996.ui.core.MainActivity";
 
     private static final AtomicBoolean watcherRegistered = new AtomicBoolean();
     // 仅由 Worker.handler 操作，避免窗口回调与授权恢复并发。
@@ -44,11 +52,17 @@ public final class AdbAuthorizationKeeper {
     private static volatile boolean shutdownRelease;
     private static volatile boolean bindingTimedOut;
 
-    // 相邻检查的间隔。开机先等系统自行绑定，约 30 秒时只重绑一次，其余检查不改授权列表。
-    private static final long[] ACCESS_DELAYS = {10000L, 20000L, 45000L, 30000L};
+    // 相邻检查的间隔。优先按状态异常触发（见 systemHasBoundService），
+    // 这里只是没有明确异常时的兜底确认窗口
+    private static final long[] ACCESS_DELAYS = {4000L, 4000L};
     // 先让系统正常绑定，启动较慢时给通知管理器和本机 ADB 留出就绪时间。
     private static final long[] NOTIFICATION_DELAYS = {4000L, 12000L, 30000L, 30000L};
     private static final long COOLDOWN_MS = 120000L;
+    /** 上次为恢复无障碍绑定而强停本包的时间，限制强停频率（与参考实现一致：90 秒） */
+    private static final String KEY_REBIND_RESTART_AT = "acc_rebind_restart_at";
+    private static final long REBIND_RESTART_INTERVAL_MS = 90 * 1000L;
+    /** 进程自杀后由闹钟兜底拉起桌面的延时 */
+    private static final long RESTART_FALLBACK_DELAY_MS = 8000L;
 
     private static final class Worker {
         static final Handler handler = createHandler();
@@ -150,7 +164,7 @@ public final class AdbAuthorizationKeeper {
         }
         return text.append("无障碍 · ").append(isAccessibilityServiceRunning() ? "已连接"
                 : isAccessibilityEnabled(context) && isAccessibilityFlagOn(context)
-                ? (bindingTimedOut ? "系统绑定超时，请完整重启车机" : "已授权，尚未连接")
+                ? (bindingTimedOut ? "系统绑定超时，正在自动恢复" : "已授权，尚未连接")
                 : "未开启").toString();
     }
 
@@ -512,7 +526,16 @@ public final class AdbAuthorizationKeeper {
                 cancel();
                 return;
             }
-            if (pending || (access && bindingTimedOut)) return;
+            // bindingTimedOut 只用于状态展示，不再阻止后续重试：
+            // 休眠唤醒后系统绑定队列卡死时，必须能再次触发重建绑定
+            if (pending) return;
+            // 明确异常：系统侧已经有本服务的绑定记录，但进程内拿不到实例，
+            // 绑定状态已经错乱，不必再等待，直接强停修正
+            if (access && systemHasBoundService(app)) {
+                Log.w(TAG, "系统已绑定无障碍服务但实例为空，立即强停重建");
+                restartProcessForRebind(app);
+                return;
+            }
             pending = true;
             long remaining = cooldownUntil - android.os.SystemClock.elapsedRealtime();
             Worker.handler.postDelayed(this, Math.max(delays[0], remaining));
@@ -520,6 +543,9 @@ public final class AdbAuthorizationKeeper {
 
         @Override public void run() {
             pending = false;
+            if (access && connected()) {
+                bindingTimedOut = false;
+            }
             if ((access && (shutdownRelease || accSuspended())) || prefs(app).getBoolean(KEY_USER_DISABLED, false)
                     || !enabled() || connected()) {
                 cancel();
@@ -528,9 +554,21 @@ public final class AdbAuthorizationKeeper {
             if (attempt == delays.length - 1) {
                 cooldownUntil = android.os.SystemClock.elapsedRealtime() + COOLDOWN_MS;
                 attempt = 0;
-                if (access && canWriteSecureSettings(app)) bindingTimedOut = true;
-                Log.w(TAG, service + " 仍未连接，暂停重试，等待服务状态变化");
-                notifyStatus();
+                if (access) {
+                    // 这一步只是兜底：系统侧既没有绑定记录、本地实例也拿不到，
+                    // 说明绑定请求可能压根没发出去，同样直接强停重建
+                    bindingTimedOut = true;
+                    Log.w(TAG, service + " 绑定状态异常，强停本包重新绑定");
+                    notifyStatus();
+                    if (enabled() && canWriteSecureSettings(app)) {
+                        restartProcessForRebind(app);
+                    }
+                } else {
+                    Log.w(TAG, service + " 仍未连接，冷却后继续重试");
+                    notifyStatus();
+                }
+                pending = true;
+                Worker.handler.postDelayed(this, COOLDOWN_MS);
                 return;
             }
             try {
@@ -542,8 +580,6 @@ public final class AdbAuthorizationKeeper {
                     } else {
                         new AdbProtocolClient(app, "127.0.0.1", 5555).refreshNotificationBinding(token);
                     }
-                } else if (attempt == 1 && canWriteSecureSettings(app)) {
-                    rebindAccessibility();
                 } else {
                     Log.i(TAG, service + " 等待系统绑定，写设置权限=" + canWriteSecureSettings(app));
                 }
@@ -553,29 +589,125 @@ public final class AdbAuthorizationKeeper {
             pending = true;
             Worker.handler.postDelayed(this, delays[++attempt]);
         }
-
-        private void rebindAccessibility() {
-            String component = app.getPackageName() + "/" + service;
-            if (connected() || !enabled() || prefs(app).getBoolean(KEY_USER_DISABLED, false)) return;
-            if (!removeComponent(app, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, component)) return;
-            Log.i(TAG, service + " 等待绑定超时，第 " + (attempt + 1) + " 次检查，仅重绑本应用组件");
-            try {
-                Thread.sleep(750L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } finally {
-                // 仅恢复刚刚移除的组件，重新读取列表以保留同期增加的其他服务。
-                if (!prefs(app).getBoolean(KEY_USER_DISABLED, false)) {
-                    ensureAccessibility(app);
-                }
-            }
-        }
     }
 
     private static void checkBindings(Context app) {
         accessibility.check(app, false);
         notifications.check(app, false);
         notifyStatus();
+    }
+
+    /**
+     * 系统侧是否已经记录本服务的绑定。
+     *
+     * {@code getEnabledAccessibilityServiceList} 返回的是系统已绑定的无障碍服务，
+     * 如果里面已经有我们、而进程内 {@code getInstance()} 仍为空，
+     * 说明绑定状态已经错乱（典型症状：一直显示「绑定中」），属于明确的异常信号。
+     */
+    private static boolean systemHasBoundService(Context context) {
+        try {
+            AccessibilityManager manager = (AccessibilityManager)
+                    context.getSystemService(Context.ACCESSIBILITY_SERVICE);
+            if (manager == null) {
+                return false;
+            }
+            String target = context.getPackageName() + "/" + ACCESSIBILITY_SERVICE_CLASS;
+            for (AccessibilityServiceInfo info
+                    : manager.getEnabledAccessibilityServiceList(
+                            AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
+                if (info == null) {
+                    continue;
+                }
+                if (target.equals(info.getId())
+                        || (info.getResolveInfo() != null
+                        && info.getResolveInfo().serviceInfo != null
+                        && new ComponentName(info.getResolveInfo().serviceInfo.packageName,
+                        info.getResolveInfo().serviceInfo.name).flattenToString().equals(target))) {
+                    return true;
+                }
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "读取系统已绑定无障碍服务失败: " + e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * 无障碍长时间卡在「绑定中」时的自救：重启桌面进程。
+     *
+     * 系统的无障碍管理器把「正在绑定」的组件记在内存里，只有该进程死亡 /
+     * 服务重新连接时才会清掉；改设置项、把组件从列表移除再加回来都无效
+     * （实测重启车机或杀掉本应用进程后才恢复）。
+     * 这里先挂一个闹钟兜底（进程被杀后由广播把桌面拉起来），再结束进程，
+     * 由系统重新执行无障碍绑定。
+     */
+    private static void restartProcessForRebind(final Context app) {
+        SharedPreferences saved = prefs(app);
+        if (saved.getBoolean(KEY_USER_DISABLED, false) || accSuspended() || shutdownRelease) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long last = saved.getLong(KEY_REBIND_RESTART_AT, 0L);
+        if (last > 0 && now - last < REBIND_RESTART_INTERVAL_MS) {
+            Log.w(TAG, "无障碍仍卡在绑定中，距上次强停不足 90 秒，继续等待");
+            return;
+        }
+        saved.edit().putLong(KEY_REBIND_RESTART_AT, now).apply();
+        Log.w(TAG, "无障碍绑定失败，强停本包后重新拉起桌面");
+        scheduleRestartFallback(app);
+        // 与常见第三方桌面一致：本地 ADB 里先把无障碍写回开启，再 force-stop 本包
+        // （系统会彻底清掉卡住的绑定记录），最后 am start 把桌面拉回来。
+        // 整条命令交给 adbd 后台执行，进程被杀后仍能跑完最后一步
+        final String pkg = app.getPackageName();
+        final String script = "(sleep 0.2; settings put secure accessibility_enabled 1; "
+                + "am force-stop " + pkg + "; sleep 2; "
+                + "settings put secure accessibility_enabled 1; sleep 0.3; "
+                + "am start --user 0 -n " + pkg + "/" + MAIN_ACTIVITY_CLASS + ") >/dev/null 2>&1 &";
+        try {
+            new AdbProtocolClient(app, "127.0.0.1", 5555)
+                    .executeShellCommands(new String[]{script}, new AdbProtocolClient.AdbCallback() {
+                        @Override public void onConnectionSuccess() {
+                        }
+
+                        @Override public void onConnectionFailed(String error) {
+                            Log.w(TAG, "本地 ADB 不可用，改为直接结束进程: " + error);
+                            killSelfSoon();
+                        }
+
+                        @Override public void onCommandExecuted(boolean success, String output) {
+                        }
+
+                        @Override public void onPermissionGranted() {
+                        }
+                    });
+        } catch (Throwable e) {
+            Log.w(TAG, "本地 ADB 执行失败，改为直接结束进程: " + e.getMessage());
+            killSelfSoon();
+        }
+    }
+
+    /** 进程自杀后由闹钟兜底：进程没能自动回来时补一次服务核验 */
+    private static void scheduleRestartFallback(Context app) {
+        try {
+            AlarmManager alarm = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            if (alarm == null) {
+                return;
+            }
+            Intent intent = new Intent(app, BootReceiver.class)
+                    .setAction(BootReceiver.ACTION_RESTART_SELF);
+            PendingIntent pending = PendingIntent.getBroadcast(app, 0, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            alarm.setExactAndAllowWhileIdle(AlarmManager.RTC,
+                    System.currentTimeMillis() + RESTART_FALLBACK_DELAY_MS, pending);
+        } catch (Throwable e) {
+            Log.w(TAG, "设置桌面自恢复闹钟失败: " + e.getMessage());
+        }
+    }
+
+    /** 本地 ADB 不可用时的兜底：直接结束本进程，由前台服务 / 系统重新拉起 */
+    private static void killSelfSoon() {
+        Worker.handler.postDelayed(
+                () -> android.os.Process.killProcess(android.os.Process.myPid()), 300L);
     }
 
     /**

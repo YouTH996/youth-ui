@@ -25,8 +25,8 @@ import java.util.Map;
  * 再通过本地 Socket 暴露给桌面 UI 使用。
  *
  * 支持两套 BYD SDK：
- *   1) android.hardware.bydauto.ac.BYDAutoAcDevice —— 设备对象，按方法名反射（千古桌面方案）
- *   2) android.hardware.BYDAutoManager           —— 通用管理器，按特性 ID 读写（迪粉桌面方案）
+ *   1) android.hardware.bydauto.ac.BYDAutoAcDevice —— 设备对象，按方法名反射
+ *   2) android.hardware.BYDAutoManager           —— 通用管理器，按特性 ID 读写
  * 两套都不可用时，由 App 侧的 AcVoiceFallback 走语音助手广播兜底。
  *
  * 协议（每行一条，端口 18928）：
@@ -103,10 +103,10 @@ public final class AcCoreServer {
     /** 运行时从 BYDAutoFeatureIds 读到的 特性名 -> ID */
     private static final Map<String, Integer> FEATURE_IDS = new HashMap<>();
 
-    /** 写入特性兜底 ID（迪粉桌面反编译所得） */
+    /** 写入特性兜底 ID */
     private static final Map<String, Integer> SET_FALLBACK = new HashMap<>();
 
-    /** 读取特性兜底 ID（迪粉桌面反编译所得） */
+    /** 读取特性兜底 ID */
     private static final Map<String, Integer> STATE_FALLBACK = new HashMap<>();
 
     private static final Map<String, String[]> DEVICE_GETTERS = new HashMap<>();
@@ -266,7 +266,7 @@ public final class AcCoreServer {
     }
 
     /**
-     * 初始化档位 / 能耗统计设备（参考千古桌面）
+     * 初始化档位 / 能耗统计设备
      * 档位：android.hardware.bydauto.gearbox.BYDAutoGearboxDevice
      * 能耗：android.hardware.bydauto.statistic.BYDAutoStatisticDevice
      */

@@ -34,12 +34,15 @@ final class CameraCore {
     private static final String AUTHORITY = "cn.youth996.ui.camera";
     private static final String JAR_PATH = "/system/framework/bmmcamera.jar";
 
-    /** 本车实际可用的摄像头 id：1=byd_apa 合成全景流，0=另一路（调试可切换） */
-    private static int cameraId = 1;
+    /**
+     * 摄像头 id 候选：1=byd_apa 合成全景流（历史可用），
+     * 其余是原厂 camera sort 里可能出现的通道，open 失败就换下一个。
+     * shell 读不到 vehicle.config.cam_sort，只能逐个试。
+     */
+    private static final int[] CAMERA_ID_CANDIDATES = {1, 0};
 
-    static void setCameraId(int id) {
-        cameraId = id;
-    }
+    /** 最近一次成功打开的摄像头 id */
+    private static int cameraId = 1;
 
     /** 无操作超过该时长后主动释放摄像头，避免桌面进程异常退出后一直占用 */
     private static final long IDLE_TIMEOUT_MS = 60_000L;
@@ -88,6 +91,9 @@ final class CameraCore {
                 if (instance == null) {
                     return "ERR CAMERA_OPEN";
                 }
+                // 原厂 360 在 open 之后会置全景 work=1，否则 bmmcameraserver 不出帧
+                enablePanoramaWork();
+                applyDisplayOrientation(instance);
                 Method add = cameraClass.getMethod("addPreviewSurface", Surface.class, int.class);
                 Object added = add.invoke(instance, target, 0);
                 if (!(added instanceof Boolean) || !((Boolean) added)) {
@@ -282,23 +288,55 @@ final class CameraCore {
         stopLocked();
     }
 
+    /**
+     * 依次尝试候选摄像头 id，返回第一个能打开成功的实例。
+     *
+     * shell 读不到 vehicle.config.cam_sort（SELinux 拒绝），
+     * 只能用私有构造 + 私有 open() 绕开校验，因此只能逐个 id 试。
+     */
     private static Object openCamera() throws Exception {
-        ClassLoader loader = CameraCore.class.getClassLoader();
-        if (cameraClass == null) {
+        ensureCameraClass();
+        Throwable last = null;
+        for (int id : CAMERA_ID_CANDIDATES) {
             try {
-                cameraClass = Class.forName("android.hardware.AVMCamera", true, loader);
+                Object instance = openSingleCamera(id);
+                if (instance != null) {
+                    cameraId = id;
+                    Log.i(TAG, "摄像头 id=" + id + " 打开成功");
+                    return instance;
+                }
             } catch (Throwable e) {
-                Method addDexPath = Class.forName("dalvik.system.BaseDexClassLoader")
-                        .getMethod("addDexPath", String.class);
-                addDexPath.invoke(loader, JAR_PATH);
-                cameraClass = Class.forName("android.hardware.AVMCamera", true, loader);
+                last = e;
+                Log.w(TAG, "摄像头 id=" + id + " 打开失败: " + e);
             }
         }
+        if (last != null) {
+            throw new IllegalStateException("所有候选摄像头 id 都打不开", last);
+        }
+        return null;
+    }
+
+    private static void ensureCameraClass() throws Exception {
+        if (cameraClass != null) {
+            return;
+        }
+        ClassLoader loader = CameraCore.class.getClassLoader();
+        try {
+            cameraClass = Class.forName("android.hardware.AVMCamera", true, loader);
+        } catch (Throwable e) {
+            Method addDexPath = Class.forName("dalvik.system.BaseDexClassLoader")
+                    .getMethod("addDexPath", String.class);
+            addDexPath.invoke(loader, JAR_PATH);
+            cameraClass = Class.forName("android.hardware.AVMCamera", true, loader);
+        }
+    }
+
+    private static Object openSingleCamera(int id) throws Exception {
         // 静态 open(int) 依赖 BmmCameraInfo 读取 vehicle.config.cam_sort，
         // shell 读取该属性会被 SELinux 拒绝，只能用私有构造 + 私有 open()
         Constructor<?> ctor = cameraClass.getDeclaredConstructor(int.class);
         ctor.setAccessible(true);
-        Object instance = ctor.newInstance(cameraId);
+        Object instance = ctor.newInstance(id);
         try {
             Method open = cameraClass.getDeclaredMethod("open");
             open.setAccessible(true);
@@ -313,6 +351,42 @@ final class CameraCore {
             throw e;
         }
         return instance;
+    }
+
+    /**
+     * 置全景输出使能（原厂 360 取流前的必需步骤）。
+     *
+     * 需要 BYDAUTO_PANORAMA_SET（prot=signature），shell 身份大概率被拒；
+     * 失败只记日志，不影响后续流程（原厂 App 已经开过全景时这里也不需要）。
+     */
+    private static void enablePanoramaWork() {
+        String[] candidates = {
+                "android.hardware.bydauto.panorama.PanoramaDevices",
+                "android.hardware.PanoramaDevices",
+                "android.hardware.bydauto.PanoramaDevices"
+        };
+        for (String name : candidates) {
+            try {
+                Class<?> clazz = Class.forName(name, true, CameraCore.class.getClassLoader());
+                Method method = clazz.getMethod("setPanoramaWork", int.class);
+                Object result = method.invoke(null, 1);
+                Log.i(TAG, name + ".setPanoramaWork(1) => " + result);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        Log.w(TAG, "未找到可用的 PanoramaDevices.setPanoramaWork，跳过全景使能");
+    }
+
+    /** 原厂取流前会按横竖屏设置显示方向，这里固定横屏 0 度 */
+    private static void applyDisplayOrientation(Object instance) {
+        try {
+            Method method = cameraClass.getMethod("setDisplayOrientation", int.class);
+            method.invoke(instance, 0);
+            Log.i(TAG, "setDisplayOrientation(0) 已调用");
+        } catch (Throwable e) {
+            Log.w(TAG, "setDisplayOrientation 不可用: " + e);
+        }
     }
 
     /** 保护性看门狗：桌面异常退出时无人发送 CAMERA_STOP，这里兜底释放 */

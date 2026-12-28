@@ -208,10 +208,21 @@ public class GlobalBarService extends Service {
      */
     private boolean syncSystemBarPolicy() {
         String desired = null;
-        if (desktopForeground) {
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            boolean showStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
-            boolean showNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        boolean showStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
+        boolean showNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+        if (YouthAccessibilityService.getInstance() == null) {
+            // 无障碍没绑上（休眠唤醒后系统可能长时间卡在绑定中）时，悬浮栏只能用
+            // APPLICATION_OVERLAY，层级低于原车系统栏，会被原车栏盖住。
+            // 此时改用沉浸策略隐藏原车栏，保证悬浮栏始终是唯一可见的一套栏。
+            if (showStatus && showNav) {
+                desired = POLICY_HIDE_FULL;
+            } else if (showStatus) {
+                desired = POLICY_HIDE_STATUS;
+            } else if (showNav) {
+                desired = POLICY_HIDE_NAVIGATION;
+            }
+        } else if (desktopForeground) {
             if (showStatus && showNav) {
                 desired = POLICY_HIDE_FULL;
             } else if (showStatus) {
@@ -239,6 +250,9 @@ public class GlobalBarService extends Service {
     private WindowManager navBarWm;
     /** 悬浮栏是否因无障碍未就绪而退化成了 TYPE_APPLICATION_OVERLAY（低层级，盖不住原车栏） */
     private boolean barsDegraded;
+    /** 低层级窗口是否已经尝试过升级为无障碍层级（每个窗口只试一次，避免反复重建） */
+    private boolean statusUpgradeTried;
+    private boolean navUpgradeTried;
     /** 按应用昼夜模式创建的资源上下文，保证悬浮栏样式与桌面一致 */
     private Context themedContext;
     private BroadcastReceiver appearanceReceiver;
@@ -250,6 +264,9 @@ public class GlobalBarService extends Service {
      * 这段时间先把悬浮栏保持实底，避免切成半透明后把原车任务栏透出来（表现为闪一下原车任务栏）。
      */
     private static final long DESKTOP_SOLID_HOLD_MS = 400L;
+
+    /** 离开桌面后延时多久才恢复原车栏（转向小窗等短暂退后台时保持隐藏，避免原车栏闪一下） */
+    private static final long LEAVE_DESKTOP_POLICY_DELAY_MS = 1200L;
     private boolean pendingDesktopSurface;
     private final Runnable applyPendingDesktopSurface = () -> {
         if (!pendingDesktopSurface) {
@@ -392,25 +409,50 @@ public class GlobalBarService extends Service {
      * 桌面自己（含设置弹窗、应用列表）在前台时显示歌词，切到其它应用后收起。
      */
     public static void setDesktopForeground(boolean foreground) {
-        desktopForeground = foreground;
         GlobalBarService service = instance;
+        desktopForeground = foreground;
         if (service == null) {
             return;
         }
         service.applyIslandState();
-        // 桌面 / 其它应用切换时：原车栏跟着隐藏 / 恢复
-        boolean policyChanged = service.syncSystemBarPolicy();
-        if (foreground && policyChanged) {
-            // 隐藏策略是异步生效的，原车栏消失前先保持实底
-            service.pendingDesktopSurface = true;
-            service.handler.removeCallbacks(service.applyPendingDesktopSurface);
-            service.handler.postDelayed(service.applyPendingDesktopSurface,
-                    DESKTOP_SOLID_HOLD_MS);
-        } else if (!foreground) {
+        if (service.handler != null) {
+            service.handler.removeCallbacks(service.applyLeaveDesktopPolicy);
+        }
+        if (foreground) {
+            // 桌面 / 其它应用切换时：原车栏跟着隐藏 / 恢复
+            boolean policyChanged = service.syncSystemBarPolicy();
+            if (policyChanged) {
+                // 隐藏策略是异步生效的，原车栏消失前先保持实底
+                service.pendingDesktopSurface = true;
+                if (service.handler != null) {
+                    service.handler.removeCallbacks(service.applyPendingDesktopSurface);
+                    service.handler.postDelayed(service.applyPendingDesktopSurface,
+                            DESKTOP_SOLID_HOLD_MS);
+                }
+            }
+        } else {
             service.cancelPendingDesktopSurface();
+            // 转向小窗 / 系统浮层会让桌面短暂退到后台，立即恢复原车栏会闪一下；
+            // 延时恢复，期间桌面回来就直接取消，保持原车栏一直隐藏
+            if (service.handler != null) {
+                service.handler.postDelayed(service.applyLeaveDesktopPolicy,
+                        LEAVE_DESKTOP_POLICY_DELAY_MS);
+            } else {
+                service.applyLeaveDesktopPolicy.run();
+            }
         }
         service.applySurfaceAppearance();
     }
+
+    /** 离开桌面后延时恢复原车栏（期间回到桌面则取消，避免原车导航栏/任务栏闪一下） */
+    private final Runnable applyLeaveDesktopPolicy = () -> {
+        if (desktopForeground) {
+            return;
+        }
+        if (syncSystemBarPolicy()) {
+            applySurfaceAppearance();
+        }
+    };
 
     private void cancelPendingDesktopSurface() {
         pendingDesktopSurface = false;
@@ -521,6 +563,8 @@ public class GlobalBarService extends Service {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
         boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
+        // 策略按前台状态对齐，静态标记过期会误隐藏 / 误恢复原车栏
+        desktopForeground = cn.youth996.ui.core.MainActivity.isDesktopInForeground();
         // 投屏卡片全屏时临时隐藏全局任务栏，把整屏让给投屏画面
         if (castFullscreenBarsHidden) {
             wantNav = false;
@@ -536,6 +580,14 @@ public class GlobalBarService extends Service {
             Log.w(TAG, "全局任务栏丢失，重新显示");
             navBarAdded = false;
             addNavBar();
+        }
+        // 休眠唤醒 / 进程重启后可能先用 TYPE_APPLICATION_OVERLAY 添加了窗口
+        // （层级低于原车系统栏，盖不住原车状态栏），无障碍就绪后要换成无障碍层级
+        if (wantStatus) {
+            upgradeDegradedBar(true);
+        }
+        if (wantNav) {
+            upgradeDegradedBar(false);
         }
         // 开机 / 覆盖安装后系统配置可能短暂不一致，悬浮窗会按错误的高度或位置创建，
         // 表现为任务栏只露出一半、图标被屏幕底部裁切。这里按当前屏幕参数校验并重建。
@@ -565,6 +617,56 @@ public class GlobalBarService extends Service {
                 removeStatusBar();
                 addStatusBar();
             }
+        }
+        // 无障碍连接 / 断开后窗口层级会变，原车栏的隐藏策略要跟着重新对齐，
+        // 否则要么原车栏盖住悬浮栏，要么多隐藏了一套原车栏
+        syncSystemBarPolicy();
+    }
+
+    /**
+     * 把降级成 TYPE_APPLICATION_OVERLAY 的悬浮栏换成无障碍层级。
+     *
+     * 无障碍服务还没绑定时添加的窗口层级低于原车系统栏（APPLICATION_OVERLAY），
+     * 会被原车状态栏 / 任务栏盖住，表现为「桌面的栏没遮住原车的」。
+     * 这种窗口不会随无障碍就绪自动升级，只能移除后按新层级重建；
+     * 每个窗口只尝试一次，避免系统拒绝时 watchdog 反复重建导致闪烁。
+     */
+    private void upgradeDegradedBar(boolean statusBar) {
+        if (YouthAccessibilityService.getInstance() == null) {
+            return;
+        }
+        if (statusBar ? statusUpgradeTried : navUpgradeTried) {
+            return;
+        }
+        View view = statusBar ? statusBarView : navBarView;
+        if (view == null || !view.isAttachedToWindow()
+                || !(view.getLayoutParams() instanceof WindowManager.LayoutParams)) {
+            return;
+        }
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) view.getLayoutParams();
+        if (lp.type != WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+            return;
+        }
+        if (statusBar) {
+            statusUpgradeTried = true;
+        } else {
+            navUpgradeTried = true;
+        }
+        Log.w(TAG, (statusBar ? "全局状态栏" : "全局任务栏")
+                + "层级过低(APPLICATION_OVERLAY)，重建为无障碍层级");
+        if (statusBar) {
+            removeStatusBar();
+            if (statusBarView != null && statusBarView.isAttachedToWindow()) {
+                // 系统拒绝移除：丢弃旧引用，避免继续复用盖不住原车栏的窗口
+                statusBarView = null;
+            }
+            addStatusBar();
+        } else {
+            removeNavBar();
+            if (navBarView != null && navBarView.isAttachedToWindow()) {
+                navBarView = null;
+            }
+            addNavBar();
         }
     }
 
@@ -694,6 +796,8 @@ public class GlobalBarService extends Service {
         MusicPlayerManager.removeIslandStateListener(islandListener);
         stopIslandWave();
         barsDegraded = false;
+        statusUpgradeTried = false;
+        navUpgradeTried = false;
         statusBarView = null;
         navBarView = null;
         imgWifi = null;
@@ -813,6 +917,14 @@ public class GlobalBarService extends Service {
     }
 
     private void updateBars() {
+        // 开机 / 进程被回收重启后，这个静态标记还是默认的「桌面前台」，
+        // 但桌面可能根本不在前台；按实际状态纠正，否则其它应用里悬浮栏会画成半透明，
+        // 把原车任务栏透出来（下电再上电后切应用就能看到原车任务栏）
+        boolean realForeground = cn.youth996.ui.core.MainActivity.isDesktopInForeground();
+        if (realForeground != desktopForeground) {
+            Log.i(TAG, "纠正桌面前台状态: " + desktopForeground + " -> " + realForeground);
+            desktopForeground = realForeground;
+        }
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         // 原车栏在桌面时被悬浮栏半透明盖住（见 syncSystemBarPolicy），其它应用里悬浮栏实底覆盖，
         // 只按开关决定显示哪几条栏，不再做「自有界面让位」的判断
@@ -895,6 +1007,7 @@ public class GlobalBarService extends Service {
             statusBarAdded = true;
             trackBarView(statusBarView);
             noteWindowType(params.type);
+            statusUpgradeTried = false;
             applySurfaceAppearance();
             Log.i(TAG, "全局状态栏高度=" + params.height + "px, 类型=" + params.type);
 
@@ -1121,6 +1234,7 @@ public class GlobalBarService extends Service {
             navBarAdded = true;
             trackBarView(navBarView);
             noteWindowType(params.type);
+            navUpgradeTried = false;
             applySurfaceAppearance();
             Log.i(TAG, "全局任务栏高度=" + params.height + "px, y=" + params.y
                     + ", 类型=" + params.type);
@@ -1165,7 +1279,10 @@ public class GlobalBarService extends Service {
         // 导致其中一条栏的底色只画出状态栏高度，看起来像任务栏显示不全
         boolean frosted = SurfaceAppearance.isBarFrosted(themeContext());
         // 原车栏还没被隐藏时仍按实底绘制，避免半透明后透出原车任务栏
-        boolean desktop = desktopForeground && !pendingDesktopSurface;
+        // 原车栏没被真正隐藏（例如开机时 SystemUI 还没接受沉浸策略）时不能画半透明，
+        // 否则原车任务栏会从半透明的悬浮栏底下透出来
+        boolean policyApplied = isImmersivePolicyApplied(this);
+        boolean desktop = desktopForeground && !pendingDesktopSurface && policyApplied;
         if (statusBarView != null) {
             Drawable background = null;
             if (frosted && desktop) {
@@ -1195,6 +1312,17 @@ public class GlobalBarService extends Service {
                         : SurfaceAppearance.buildOverlayBarDrawable(themeContext());
             }
             navBarView.setBackground(background);
+        }
+    }
+
+    /** 原车栏是否真的被沉浸策略隐藏了（开机时 SystemUI 可能还没接受策略，此时不能画半透明） */
+    private static boolean isImmersivePolicyApplied(Context context) {
+        try {
+            String current = Settings.Global.getString(context.getContentResolver(),
+                    SETTING_POLICY_CONTROL);
+            return current != null && current.contains("immersive");
+        } catch (Exception e) {
+            return false;
         }
     }
 

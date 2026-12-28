@@ -9,12 +9,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
-import android.view.MotionEvent;
 import android.view.Surface;
 
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
@@ -28,12 +25,10 @@ import cn.youth996.ui.carcontrol.AcCoreBridge;
  * 实现方式：
  *   1. 桌面在前台时轮询转向灯状态（{@link AcCoreBridge} 读取
  *      LIGHT_TURN_SIGNAL_LIGHT_SWITCH_STATE，1=关 2/3=左 4/5=右）；
- *   2. 转向灯亮起后，把原厂 360（com.byd.avc/AutoVideoActivity）拉进
- *      独立的虚拟屏小窗（复用 {@link PipDisplayManager}），摄像头画面正常输出；
- *   3. 界面渲染完成后自动切到左/右视角：先尝试无障碍按 ID 点击，
- *      虚拟屏不在无障碍窗口列表里时，改用 {@link PipTouchClient} 按相对坐标注入触摸；
- *   4. 转向灯熄灭后延时关闭窗口，并结束原厂 360 进程后再释放虚拟屏，
- *      避免占用摄像头或任务被挪回主屏全屏显示。
+ *   2. 转向灯亮起后，由 accore 直连摄像头，画面零拷贝输出到桌面小窗的
+ *      TextureView（{@link TurnCameraView}），只显示侧视画面；
+ *   3. 通过原厂 360 的视角指令切换左/右摄像头；
+ *   4. 转向灯熄灭后延时关闭窗口并停止取流，释放摄像头。
  *
  * 注意：必须让用户在原车 360 设置里关闭「转向联动」，否则转向时原车
  * 仍会自己弹出全屏 360；该设置无法由第三方应用写入。
@@ -48,38 +43,6 @@ public final class TurnCameraWindow {
     /** 原厂 360 影像应用与影像界面（组件名需带 "/"，否则 am start -n 无法解析） */
     private static final String AVC_PACKAGE = "com.byd.avc";
     private static final String AVC_ACTIVITY = AVC_PACKAGE + "/.AutoVideoActivity";
-    /** 原厂 360 界面里的左/右 2D 视角按钮 ID */
-    private static final String AVC_LEFT_BUTTON = "hc_left_2d_button";
-    private static final String AVC_RIGHT_BUTTON = "hc_right_2d_button";
-
-    /**
-     * 原厂 360 界面按 1280dp 宽设计（1920x990 像素 @240dpi），
-     * 虚拟屏密度按窗口宽度折算，界面才能完整显示而不是被裁掉
-     */
-    private static final float AVC_DESIGN_WIDTH_DP = 1280f;
-    /** 原厂 360 界面宽高比（1920x990），窗口按此比例保证按钮相对位置一致 */
-    private static final float AVC_HEIGHT_RATIO = 990f / 1920f;
-    /** 主屏 1920x990 界面里左/右 2D 视角按钮中心的相对位置 */
-    private static final float AVC_LEFT_BUTTON_X_RATIO = 1206f / 1920f;
-    private static final float AVC_RIGHT_BUTTON_X_RATIO = 1356f / 1920f;
-    private static final float AVC_VIEW_BUTTON_Y_RATIO = 930f / 990f;
-
-    /**
-     * 原厂 360 全景界面里侧视摄像头画面的位置（相对完整界面 1920x990）
-     *
-     * 本车 360 是「车模 + 单路摄像头」双画面布局：左侧菜单 0~212、车模画面
-     * 212~810、摄像头画面 810~1920，底部工具栏从 888 开始。
-     * 小窗只显示摄像头画面（不含工具栏），即只看到左视角或右视角。
-     */
-    private static final float AVC_CAMERA_CROP_LEFT = 810f / 1920f;
-    private static final float AVC_CAMERA_CROP_TOP = 0f;
-    private static final float AVC_CAMERA_CROP_RIGHT = 1f;
-    private static final float AVC_CAMERA_CROP_BOTTOM = 888f / 990f;
-    /** 裁切区域的高宽比，小窗按这个比例显示画面才不会变形 */
-    private static final float AVC_CAMERA_CROP_ASPECT =
-            (AVC_CAMERA_CROP_BOTTOM - AVC_CAMERA_CROP_TOP) * 990f
-                    / ((AVC_CAMERA_CROP_RIGHT - AVC_CAMERA_CROP_LEFT) * 1920f);
-
     /**
      * 直连画面（AVMCamera id=1，1280x720）的布局：
      * 左侧 720x720 是全景鸟瞰图，右侧 560x720 是「当前选中的摄像头」。
@@ -106,11 +69,6 @@ public final class TurnCameraWindow {
 
     /** 转向灯状态轮询间隔 */
     private static final long POLL_INTERVAL_MS = 600L;
-    /** 小窗出现后等待 360 界面渲染完成再点视角按钮 */
-    private static final long CLICK_FIRST_DELAY_MS = 2500L;
-    /** 360 冷启动较慢，按间隔补发多次点击，覆盖界面尚未就绪的时间窗 */
-    private static final long CLICK_REPEAT_INTERVAL_MS = 800L;
-    private static final int CLICK_REPEAT_COUNT = 6;
     /**
      * 转向灯熄灭后延时关闭：
      *   1. 并线时灯短暂熄灭不应导致窗口反复开关；
@@ -124,7 +82,9 @@ public final class TurnCameraWindow {
     private static final long MIN_SHOW_MS = 3000L;
     /** 直连取流启动后等待第一帧画面的时间，超时视为没有视频信号 */
     private static final long FIRST_FRAME_TIMEOUT_MS = 2500L;
-    private static final String KEY_INCOMPATIBLE = "direct_incompatible";
+    /** 本次进程内直连取流被判定不可用（不写进 prefs） */
+    private static boolean directIncompatible;
+
     private boolean stopping;
     private boolean releasingPreview;
     private int pendingDirection;
@@ -146,8 +106,6 @@ public final class TurnCameraWindow {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    /** 视角切换使用后台线程 */
-    private final ExecutorService io = Executors.newCachedThreadPool();
 
     private Activity host;
     private volatile boolean polling;
@@ -166,10 +124,6 @@ public final class TurnCameraWindow {
      */
     private volatile boolean reverseGear;
     private volatile boolean windowShowing;
-    /** 已点亮的视角按钮 ID，方向变化时才重新点击 */
-    private String appliedButtonId;
-    /** 视角切换序列的代号，切换方向或关窗后旧序列自行退出 */
-    private volatile int clickToken;
     /** 延时关窗的代号，转向灯恢复后取消本次关闭 */
     private volatile int closeToken;
     private int windowWidth;
@@ -178,7 +132,7 @@ public final class TurnCameraWindow {
     private int windowY;
     /** 直连摄像头小窗（accore 取流 → SurfaceTexture 零拷贝渲染） */
     private final TurnCameraView directView = new TurnCameraView();
-    /** 当前窗口是否走直连取流；失败时回退虚拟屏镜像方案 */
+    /** 当前窗口是否走直连取流 */
     private volatile boolean directMode;
     /** 直连模式下已切换到的方向，用于方向变化时重新切镜头 */
     private int appliedDirection;
@@ -186,9 +140,6 @@ public final class TurnCameraWindow {
     private boolean hiddenAvcPreview;
     /** 视角切换序列的代号，方向变化或关窗后旧序列停止补发 */
     private int switchToken;
-    /** 虚拟屏分辨率（360 完整界面尺寸），注入视角按钮点击时按它换算坐标 */
-    private int displayWidth;
-    private int displayHeight;
     /** 窗口打开时刻，用于保证最短显示时长 */
     private long windowShownAt;
     /** 最近一帧画面的时间，0 表示本次取流还没有收到画面 */
@@ -280,7 +231,6 @@ public final class TurnCameraWindow {
         reversePending = false;
         AvcViewSwitcher.get().cancelPendingShow();
         main.removeCallbacks(pollRunnable);
-        clickToken++;
         closeToken++;
         closeWindowInternal(true);
     }
@@ -391,8 +341,7 @@ public final class TurnCameraWindow {
             AvcViewSwitcher.get().cancelPendingShow();
             return;
         }
-        // 取消待执行的视角点击与延时关窗
-        clickToken++;
+        // 取消待执行的延时关窗
         closeToken++;
         pendingDirection = 0;
         reversePending = windowShowing || stopping || releasingPreview;
@@ -406,7 +355,6 @@ public final class TurnCameraWindow {
                 PipDisplayManager.get().releaseLaterIfSame(AVC_PACKAGE, 0L, this::onPreviewReleased);
             }
             windowShowing = false;
-            appliedButtonId = null;
             if (directMode) {
                 // 直连取流：先停流释放摄像头，再把画面让给原厂倒车影像
                 directMode = false;
@@ -439,7 +387,6 @@ public final class TurnCameraWindow {
                 return;
             }
             windowShowing = false;
-            appliedButtonId = null;
         }
         if (!windowShowing) {
             if (isAvcForeground()) {
@@ -460,19 +407,13 @@ public final class TurnCameraWindow {
             }
             return;
         }
-        String targetId = direction == DIRECTION_LEFT ? AVC_LEFT_BUTTON : AVC_RIGHT_BUTTON;
-        if (targetId.equals(appliedButtonId)) {
-            return;
-        }
-        appliedButtonId = targetId;
-        scheduleClick(direction);
+        // 只有直连方案，镜像方案已移除；走到这里说明直连没打开成功
+        Log.w(TAG, "直连小窗未就绪，忽略本次转向");
     }
 
-    /** 窗口是否仍然显示（直连与虚拟屏两种方案分别判断） */
+    /** 窗口是否仍然显示 */
     private boolean isWindowAlive() {
-        return directMode
-                ? directView.isShowing()
-                : PipDisplayManager.get().isShowing(AVC_PACKAGE);
+        return directView.isShowing();
     }
 
     private boolean openWindow(int direction) {
@@ -483,12 +424,16 @@ public final class TurnCameraWindow {
         windowX = horizontalPosition(direction, metrics.widthPixels, windowWidth);
         windowY = Math.max(dp(48), metrics.heightPixels - windowHeight - dp(120));
         CameraSurfaceProvider.setSurface(null);
-        if (host.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_INCOMPATIBLE, false)) {
-            Log.i(TAG, "本机直连取流不可用，改用虚拟屏镜像方案");
-        } else if (openDirectWindow(direction)) {
-            return true;
+        if (directIncompatible) {
+            Log.w(TAG, "直连取流本次运行不可用，不再回退虚拟屏镜像");
+            return false;
         }
-        return openVirtualDisplayWindow(direction);
+        // 合成画面的「单路视角」由原厂 360 的预览状态驱动：
+        // 先让它进入预览并下发视角指令，再打开直连窗口，
+        // 这样第一帧就是正确的一侧，而不是先闪一下上一个视角
+        startHiddenAvcPreview();
+        AvcViewSwitcher.get().switchTo(host, direction == DIRECTION_RIGHT);
+        return openDirectWindow(direction);
     }
 
     /** 左转向小窗贴左边，右转向小窗贴右边 */
@@ -519,8 +464,7 @@ public final class TurnCameraWindow {
         appliedDirection = direction;
         lastFrameAt = 0L;
         boolean shown = directView.show(activity, windowX, windowY, windowWidth, windowHeight,
-                new TurnCameraView.Listener() {
-                    /** 同一次打开只启动一次取流（纹理回调可能重复触发） */
+                new TurnCameraView.Listener() {                    /** 同一次打开只启动一次取流（纹理回调可能重复触发） */
                     private boolean started;
 
                     @Override
@@ -568,7 +512,7 @@ public final class TurnCameraWindow {
                 });
         if (!shown) {
             directMode = false;
-            Log.w(TAG, "直连小窗创建失败，回退虚拟屏方案");
+            Log.w(TAG, "直连小窗创建失败");
             return false;
         }
         directView.setCrop(DIRECT_CROP_LEFT, 0f, DIRECT_CROP_RIGHT, 1f, false, false);
@@ -582,7 +526,6 @@ public final class TurnCameraWindow {
         main.removeCallbacks(pollRunnable);
         if (polling) main.post(pollRunnable);
         windowShowing = true;
-        appliedButtonId = null;
         windowShownAt = SystemClock.elapsedRealtime();
         Log.i(TAG, "转向小窗（直连）已打开: " + windowWidth + "x" + windowHeight
                 + " @" + windowX + "," + windowY);
@@ -594,7 +537,7 @@ public final class TurnCameraWindow {
      *
      * 部分车机上 AVMCamera 启动会返回成功，但实际没有视频帧输出
      * （原厂 360 这时也会显示「未检测到视频信号」）。这里等一段时间仍没有
-     * 收到第一帧，就认定该车型直连不可用：停流后回退虚拟屏镜像方案，
+     * 收到第一帧，就认定该车型直连不可用：停流并关闭小窗，
      * 避免留下一个黑窗口，也避免反复重开摄像头把车机摄像头服务拖死。
      */
     private void verifyFirstFrame() {
@@ -606,7 +549,7 @@ public final class TurnCameraWindow {
             if (lastFrameAt > 0) {
                 return;
             }
-            Log.w(TAG, "直连取流没有画面，判定本机不可用，回退虚拟屏方案");
+            Log.w(TAG, "直连取流没有画面，判定本机不可用，关闭小窗");
             fallbackToVirtualDisplay();
         }, FIRST_FRAME_TIMEOUT_MS);
     }
@@ -641,7 +584,7 @@ public final class TurnCameraWindow {
             return;
         }
         if (PipDisplayManager.get().isShowing(AVC_PACKAGE)) {
-            // 回退方案已经在显示的虚拟屏小窗，直接复用
+            // 已有虚拟屏小窗在显示，直接复用
             hiddenAvcPreview = true;
             return;
         }
@@ -695,7 +638,7 @@ public final class TurnCameraWindow {
         }
     }
 
-    /** 直连不可用：回退到把原厂 360 拉进虚拟屏再裁切的旧方案 */
+    /** 直连不可用：关掉小窗，本次运行不再重开（镜像方案已移除） */
     private void fallbackToVirtualDisplay() {
         markIncompatible(host);
         pendingDirection = appliedDirection;
@@ -706,9 +649,15 @@ public final class TurnCameraWindow {
         resumePending();
     }
 
+    /**
+     * 直连取流失败时只在本进程内降级，不写持久化标记。
+     *
+     * 以前这里写 prefs，某次偶发失败（摄像头被 360 占用、开机时序不对）就会
+     * 永久禁用直连，看起来像"直连方案被换掉了"，重启也回不来。
+     */
     private void markIncompatible(Context context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_INCOMPATIBLE, true).apply();
+        directIncompatible = true;
+        Log.w(TAG, "直连取流失败，本次运行不再打开转向小窗");
     }
 
     private void resumePending() {
@@ -751,74 +700,6 @@ public final class TurnCameraWindow {
         });
     }
 
-    private boolean openVirtualDisplayWindow(int direction) {
-        DisplayMetrics metrics = host.getResources().getDisplayMetrics();
-        // 虚拟屏按 360 完整界面尺寸创建，界面排版与原厂全屏一致
-        displayWidth = (int) (metrics.widthPixels * 0.5f);
-        displayHeight = Math.round(displayWidth * AVC_HEIGHT_RATIO);
-        int dpi = (int) (160f * displayWidth / AVC_DESIGN_WIDTH_DP + 0.5f);
-        // 小窗只显示侧视摄像头画面，窗口按裁切区域比例
-        windowWidth = (int) (metrics.widthPixels * 0.38f);
-        windowHeight = Math.round(windowWidth * AVC_CAMERA_CROP_ASPECT);
-        int x = horizontalPosition(direction, metrics.widthPixels, windowWidth);
-        int y = Math.max(dp(48), metrics.heightPixels - windowHeight - dp(120));
-        windowX = x;
-        windowY = y;
-        PipDisplayManager.CropSpec crop = new PipDisplayManager.CropSpec(
-                displayWidth, displayHeight,
-                AVC_CAMERA_CROP_LEFT, AVC_CAMERA_CROP_TOP,
-                AVC_CAMERA_CROP_RIGHT, AVC_CAMERA_CROP_BOTTOM);
-        // 用系统悬浮层承载小窗，层级高于高德地图这类应用悬浮窗
-        boolean shown = PipDisplayManager.get().showInOverlay(host, AVC_PACKAGE, AVC_ACTIVITY,
-                x, y, windowWidth, windowHeight, dpi, crop);
-        if (!shown) {
-            Log.w(TAG, "转向小窗打开失败");
-            return false;
-        }
-        main.removeCallbacks(pollRunnable);
-        if (polling) main.post(pollRunnable);
-        windowShowing = true;
-        appliedButtonId = null;
-        windowShownAt = SystemClock.elapsedRealtime();
-        Log.i(TAG, "转向小窗已打开: " + windowWidth + "x" + windowHeight
-                + " 虚拟屏=" + displayWidth + "x" + displayHeight
-                + " dpi=" + dpi + " @" + x + "," + y);
-        return true;
-    }
-
-    /**
-     * 向虚拟屏注入视角按钮点击
-     *
-     * 虚拟屏里的窗口不在无障碍窗口列表中（getWindows 只覆盖主屏），
-     * 只能按相对坐标注入触摸；360 冷启动较慢，按间隔补发几次保证命中。
-     * 序列跑在后台线程，避免桌面主线程被无障碍事件占用时定时器停摆。
-     */
-    private void scheduleClick(final int direction) {
-        final int token = ++clickToken;
-        final int displayId = PipDisplayManager.get().getDisplayId(AVC_PACKAGE);
-        // 点击坐标按虚拟屏完整界面换算（小窗只显示裁切后的画面，窗口尺寸不能用来换算）
-        final int width = displayWidth;
-        final int height = displayHeight;
-        if (displayId < 0 || width <= 0 || height <= 0) {
-            return;
-        }
-        final float x = width * (direction == DIRECTION_LEFT
-                ? AVC_LEFT_BUTTON_X_RATIO : AVC_RIGHT_BUTTON_X_RATIO);
-        final float y = height * AVC_VIEW_BUTTON_Y_RATIO;
-        Log.i(TAG, "切换视角: " + (direction == DIRECTION_LEFT ? "左" : "右"));
-        io.execute(() -> {
-            SystemClock.sleep(CLICK_FIRST_DELAY_MS);
-            for (int i = 0; i < CLICK_REPEAT_COUNT; i++) {
-                if (token != clickToken || !polling || !windowShowing) {
-                    return;
-                }
-                PipTouchClient.get().send(displayId, MotionEvent.ACTION_DOWN, x, y);
-                PipTouchClient.get().send(displayId, MotionEvent.ACTION_UP, x, y);
-                SystemClock.sleep(CLICK_REPEAT_INTERVAL_MS);
-            }
-        });
-    }
-
     private void scheduleClose() {
         if (!windowShowing) {
             pendingDirection = 0;
@@ -848,8 +729,6 @@ public final class TurnCameraWindow {
 
     private void finishClose(boolean immediate) {
         closeToken++;
-        clickToken++;
-        appliedButtonId = null;
         if (!windowShowing) {
             pendingDirection = 0;
             return;

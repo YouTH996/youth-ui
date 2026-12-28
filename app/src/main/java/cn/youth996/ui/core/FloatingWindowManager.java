@@ -462,6 +462,10 @@ public class FloatingWindowManager {
     private static long lastShowAt = 0L;
     private static final long MAP_ALIVE_GRACE_MS = 4000L;
 
+    /** 悬浮小窗丢失后补回的最小间隔，避免无障碍窗口事件频繁触发时反复发广播 */
+    private static long lastRecoverAt = 0L;
+    private static final long RECOVER_INTERVAL_MS = 3000L;
+
     /** 连点显示/隐藏时合并广播：只把最后一次意图发给高德，避免它收到一串 showmap/closemap 后状态错乱 */
     private static final long BROADCAST_DEBOUNCE_MS = 350L;
     private static Runnable pendingBroadcast;
@@ -556,9 +560,15 @@ public class FloatingWindowManager {
         if (SystemClock.elapsedRealtime() - lastShowAt < MAP_ALIVE_GRACE_MS) {
             return;
         }
-        // 地图仍有窗口（例如切到全屏后自己收起了小窗）也不算退出，
-        // 否则会把开启状态误清掉，下一次点按钮就变成「重新开启」而不是关闭
+        // 地图仍有窗口（例如切到全屏后自己收起了小窗）不算退出：此时不能把状态误清掉，
+        // 也不能放着不管（高德偶尔会把自己的小窗弄丢），按需补发一次显示广播把它补回来
         if (YouthAccessibilityService.hasVisibleWindow(getMapPackage(context))) {
+            if (MainActivity.canShowFloatMap()
+                    && SystemClock.elapsedRealtime() - lastRecoverAt > RECOVER_INTERVAL_MS) {
+                lastRecoverAt = SystemClock.elapsedRealtime();
+                Log.i(TAG, "【悬浮地图】悬浮小窗丢失但地图仍在运行，补发显示广播");
+                showAmapFloatMap(context);
+            }
             return;
         }
         onMapGone(context);

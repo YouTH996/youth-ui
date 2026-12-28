@@ -3670,6 +3670,9 @@ public class MainActivity extends AppCompatActivity {
     /** 地图界面还在时，最多再补发几次显示广播（避免误报「未能显示」） */
     private static final int FLOAT_MAP_VERIFY_MAX_RETRY = 3;
 
+    /** 桌面短暂失焦时，悬浮地图延迟多久才收起（给转向小窗 / 系统浮层留出恢复时间，避免闪烁） */
+    private static final long FLOAT_MAP_HIDE_DEBOUNCE_MS = 1200L;
+
     /**
      * 确认点击「开启悬浮地图」后高德的悬浮小窗是否真的出现了。
      *
@@ -4284,6 +4287,17 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * 桌面 Activity 当前是否在前台。
+     *
+     * 全局悬浮栏用它判断覆盖层该用半透明（桌面，透出壁纸）还是实底（其它应用，
+     * 盖住原车栏）；开机 / 进程重启后静态标记不可靠，以这里为准。
+     */
+    public static boolean isDesktopInForeground() {
+        MainActivity activity = instance;
+        return activity != null && activity.desktopResumed;
+    }
+
     /** 上电时只刷新仍在前台的桌面，后台桌面沿用正常的 onResume 流程。 */
     public void onScreenWake() {
         boolean foreground = desktopResumed && instance == this;
@@ -4384,10 +4398,9 @@ public class MainActivity extends AppCompatActivity {
             carModelView.onPause();
         }
         // 切换到其他应用时，自动隐藏悬浮地图（保留用户开启状态，回桌面会自动恢复）
-        // 转向小窗是桌面内功能，360 在虚拟屏启动会让桌面短暂 onPause，此时保持地图显示
-        if (!TurnCameraWindow.get().isShowing()) {
-            cn.youth996.ui.core.FloatingWindowManager.pauseAmapFloatMap(this);
-        }
+        // 走统一同步入口：转向小窗、系统浮层造成的短暂 onPause 不会立刻收起，
+        // 真正离开桌面由 onStop 立即收起，避免「隐藏一下又显示」的闪烁
+        syncFloatingMapVisibility();
     }
 
     @Override
@@ -4407,17 +4420,44 @@ public class MainActivity extends AppCompatActivity {
     /**
      * 按桌面当前实际可见状态同步悬浮地图显隐：
      * 只在「窗口有焦点 + 无设置弹窗」时显示，其余情况一律隐藏。
+     *
+     * 收起前留 1.2 秒观察期：转向小窗、系统浮层这类窗口会让桌面短暂失焦，
+     * 立刻收起就会出现「隐藏一下又显示」的闪烁；观察期内恢复可显示就直接取消收起。
      */
     private void syncFloatingMapVisibility() {
-        if (canShowFloatMap()) {
-            FloatingWindowManager.resumeAmapFloatMap(this);
-        } else {
-            FloatingWindowManager.pauseAmapFloatMap(this);
+        if (handler == null) {
+            return;
         }
-        // 自动显隐后同步 taskbar 上的地图状态图标
-        refreshFloatingMapButtonIcon();
-        cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
+        handler.removeCallbacks(applyFloatMapVisibility);
+        if (canShowFloatMap()) {
+            applyFloatMapVisibility.run();
+            return;
+        }
+        if (isSettingsDialogShowing() || isVehicleCardsShowing()) {
+            // 设置弹窗 / 车辆卡片需要立刻盖住悬浮地图，不做延时
+            applyFloatMapVisibility.run();
+            return;
+        }
+        handler.postDelayed(applyFloatMapVisibility, FLOAT_MAP_HIDE_DEBOUNCE_MS);
     }
+
+    /** 悬浮地图显隐的实际执行体：执行前再复核一次状态，避免延时期间状态已恢复却被误收起 */
+    private final Runnable applyFloatMapVisibility = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (canShowFloatMap()) {
+                FloatingWindowManager.resumeAmapFloatMap(MainActivity.this);
+            } else {
+                FloatingWindowManager.pauseAmapFloatMap(MainActivity.this);
+            }
+            // 自动显隐后同步 taskbar 上的地图状态图标
+            refreshFloatingMapButtonIcon();
+            cn.youth996.ui.service.GlobalBarService.refreshFloatingMapState();
+        }
+    };
 
     /**
      * 桌面当前是否适合显示悬浮地图。

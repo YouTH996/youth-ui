@@ -15,6 +15,11 @@ import cn.youth996.ui.service.GlobalBarService;
 
 public class BootReceiver extends BroadcastReceiver {
     private static final String TAG = "BootReceiver";
+    /**
+     * 无障碍绑定卡死时，进程自杀前挂的兜底闹钟：进程没有被系统自动拉起时，
+     * 由这个广播把桌面重新拉起来
+     */
+    public static final String ACTION_RESTART_SELF = "cn.youth996.ui.action.RESTART_SELF";
     private static final String PREFS_NAME = "launcher_prefs";
     private static final String KEY_OEM_STATUSBAR_ENABLED = "oem_statusbar_enabled";
     private static final String KEY_FIRST_BOOT = "first_boot";
@@ -47,6 +52,12 @@ public class BootReceiver extends BroadcastReceiver {
         } else if (isStorageAction(action)) {
             // 媒体挂载/卸载广播在开机阶段也会触发，作为开机恢复的补充时机
             Log.d(TAG, "接收到存储挂载广播: " + action);
+            AdbAuthorizationKeeper.startWatch(context);
+            AdbAuthorizationKeeper.checkServices(context);
+        } else if (ACTION_RESTART_SELF.equals(action)) {
+            // 进程因无障碍绑定卡死而重启：收到广播说明进程已经回来，只需重新核验服务绑定，
+            // 不再强行拉起桌面，避免打断用户正在使用的导航 / 影像
+            Log.d(TAG, "自恢复广播：重新核验无障碍与通知监听绑定");
             AdbAuthorizationKeeper.startWatch(context);
             AdbAuthorizationKeeper.checkServices(context);
         }
