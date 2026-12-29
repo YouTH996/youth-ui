@@ -47,3 +47,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // 本地 ADB 协议库：无障碍绑定卡死后强停本包重新绑定
+    implementation 'com.github.tananaev:adblib:1.3'
+}

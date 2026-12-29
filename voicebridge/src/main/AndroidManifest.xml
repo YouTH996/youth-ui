@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 车机从后台拉起音乐 App 通常需要“允许出现在其他应用上”，否则可能被后台启动限制拦截 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 绑定卡死时补写无障碍总开关（需 adb pm grant，未授权时自动跳过） -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- Android 11+ 包可见性：需要探测目标音乐 App 是否安装 -->
     <queries>
@@ -56,6 +58,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- 桌面修复无障碍时用它把进程拉起来（不打开界面） -->
+                <action android:name="cn.youth996.voicebridge.action.WAKE" />
             </intent-filter>
         </receiver>
 

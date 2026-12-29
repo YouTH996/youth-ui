@@ -1,6 +1,7 @@
 package cn.youth996.voicebridge;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -50,12 +51,13 @@ public class MainActivity extends Activity {
 
         Button btnAccessibility = findViewById(R.id.btn_accessibility);
         btnAccessibility.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                Toast.makeText(this, "请在无障碍列表里打开“语音音乐桥接”的自动播放服务", Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "无法打开无障碍设置页", Toast.LENGTH_SHORT).show();
+            if (MusicAutoPlayService.enableSelf(this)) {
+                Toast.makeText(this, "已写入系统设置，等待系统绑定（几秒后状态变为已开启）",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                openAccessibilitySettings();
             }
+            refreshStatus();
         });
 
         Button btnRegister = findViewById(R.id.btn_register);
@@ -89,6 +91,28 @@ public class MainActivity extends Activity {
         refreshStatus();
     }
 
+    /** 车机设置可能没有标准无障碍页，依次尝试几个常见入口 */
+    private void openAccessibilitySettings() {
+        Intent[] candidates = {
+                new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                new Intent(Settings.ACTION_SETTINGS),
+                new Intent().setComponent(new ComponentName("com.android.settings",
+                        "com.android.settings.Settings$AccessibilitySettingsActivity")),
+                new Intent().setComponent(new ComponentName("com.byd.settings",
+                        "com.byd.settings.Settings$AccessibilitySettingsActivity"))
+        };
+        for (Intent intent : candidates) {
+            try {
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+                // 当前入口不可用，试下一个
+            }
+        }
+        Toast.makeText(this, "车机没有无障碍设置页，请用 adb 执行：\n"
+                + "settings put secure accessibility_enabled 1", Toast.LENGTH_LONG).show();
+    }
+
     private void applySelection() {
         String key = BridgeSettings.getTargetKey(this);
         if (MusicTarget.QQ.name().equals(key)) {
@@ -109,8 +133,14 @@ public class MainActivity extends Activity {
         builder.append("汽水音乐：").append(describe(MusicTarget.QISHUI)).append('\n');
         builder.append("后台弹出界面：").append(Settings.canDrawOverlays(this) ? "已授权" : "未授权");
         builder.append('\n');
-        builder.append("自动播放（无障碍）：")
-                .append(MusicAutoPlayService.isEnabled(this) ? "已开启" : "未开启");
+        builder.append("自动播放（无障碍）：");
+        if (!MusicAutoPlayService.isEnabled(this)) {
+            builder.append("未开启");
+        } else if (MusicAutoPlayService.isConnected()) {
+            builder.append("已开启");
+        } else {
+            builder.append("已开启（服务未连接，将自动恢复）");
+        }
         textStatus.setText(builder.toString());
     }
 
