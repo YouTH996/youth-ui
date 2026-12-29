@@ -48,6 +48,11 @@ android {
     buildFeatures {
         aidl true
     }
+
+    lint {
+        // 息屏投屏借 Shizuku 反射受限 API，release 打包不做该项检查
+        disable 'BlockedPrivateApi'
+    }
 }
 
 dependencies {
