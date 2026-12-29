@@ -16,8 +16,8 @@ android {
         applicationId "cn.youth996.ui"
         minSdk 25
         targetSdk 34
-        versionCode 104
-        versionName "1.0.4"
+        versionCode 105
+        versionName "1.0.5"
     }
 
     signingConfigs {
