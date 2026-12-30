@@ -48,7 +48,10 @@ public class MusicAutoPlayService extends AccessibilityService {
     private static final String KEY_REPAIR_AT = "a11y_repair_at";
     /** 用户主动开过无障碍；名单被系统清掉时据此自动补回 */
     private static final String KEY_USER_ENABLED = "a11y_user_enabled";
-    private static final long REPAIR_INTERVAL_MS = 60_000L;
+    private static final long REPAIR_INTERVAL_MS = 10_000L;
+    /** 进程启动时刻与启动保护期：刚拉起时系统还在绑定，不能当成卡死处理 */
+    private static final long PROCESS_STARTED_AT = SystemClock.uptimeMillis();
+    private static final long STARTUP_GRACE_MS = 3_000L;
     /** 强停后用来拉起本进程的广播（不打开界面） */
     private static final String WAKE_ACTION = "cn.youth996.voicebridge.action.WAKE";
 
@@ -78,7 +81,10 @@ public class MusicAutoPlayService extends AccessibilityService {
             return false;
         }
         if (!isEnabled(context)) {
-            Log.d(TAG, "无障碍服务未开启，跳过自动播放");
+            Log.d(TAG, "无障碍服务未开启，补写名单后跳过本次自动播放");
+            // 名单被系统清空时也要触发恢复，否则只有等守护服务下一轮巡检
+            ensureAccessibilityEnabled(context);
+            checkBindingAndRepair(context);
             return false;
         }
         synchronized (LOCK) {
@@ -95,9 +101,18 @@ public class MusicAutoPlayService extends AccessibilityService {
         Log.d(TAG, "登记自动播放：" + target.label + " / " + query);
         MusicAutoPlayService service = sInstance;
         if (service == null) {
-            // 名单已开启却拿不到服务实例，说明绑定掉了，顺手触发一次恢复
+            // 名单已开启却拿不到服务实例，先触发恢复，并在 1.5 秒后接上这次点歌
+            // （系统绑定通常 1~2 秒完成，此时 startPolling 会重新接管）
             Log.w(TAG, "无障碍服务未连接，触发重新绑定");
             checkBindingAndRepair(context);
+            final Context app = context.getApplicationContext();
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                MusicAutoPlayService retry = sInstance;
+                if (retry != null) {
+                    Log.d(TAG, "绑定完成，继续本次自动播放");
+                    retry.startPolling();
+                }
+            }, 1_500L);
             return false;
         }
         service.startPolling();
@@ -140,39 +155,139 @@ public class MusicAutoPlayService extends AccessibilityService {
         if (isConnected()) {
             return;
         }
+        // 进程刚启动时系统还没绑完，此时强停只会把正常的绑定过程打断
+        if (SystemClock.uptimeMillis() - PROCESS_STARTED_AT < STARTUP_GRACE_MS) {
+            Log.w(TAG, "进程刚启动，等待系统完成绑定");
+            return;
+        }
         SharedPreferences prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         boolean enabled = isEnabled(app);
+        Log.w(TAG, "巡检无障碍：名单含本服务=" + enabled);
         // 默认按“用户需要自动播放”处理：名单被系统清掉时自动补回来
         if (!enabled && !prefs.getBoolean(KEY_USER_ENABLED, true)) {
             return;
         }
         long now = System.currentTimeMillis();
-        if (now - prefs.getLong(KEY_REPAIR_AT, 0L) < REPAIR_INTERVAL_MS) {
+        long last = prefs.getLong(KEY_REPAIR_AT, 0L);
+        if (now - last < REPAIR_INTERVAL_MS) {
+            Log.w(TAG, "距上次修复 " + (now - last) / 1000 + " 秒，本轮跳过");
             return;
         }
         prefs.edit().putLong(KEY_REPAIR_AT, now).apply();
         // 1. 先把名单和总开关写全，系统据此才会绑定本服务
         ensureAccessibilityEnabled(app);
         if (!enabled) {
-            // 名单原本缺失，补写后系统会自行绑定，不需要强停
+            // 名单原本缺失，补写后系统会自行绑定
             Log.w(TAG, "无障碍名单缺失，已补写并等待系统绑定");
             return;
         }
-        // 2. 名单已有却仍连不上，说明绑定卡死，用本地 ADB 强停后拉起
+        // 2. 名单已有却仍连不上：系统卡在「绑定中」，只有 force-stop 才能清掉这条记录。
+        //    本地 ADB 已在 A11yGuardService 自检中确认可用，这里直接强停再写回名单并拉起。
         final String pkg = app.getPackageName();
-        String script = "(settings put secure accessibility_enabled 1; "
-                + "am force-stop " + pkg + "; sleep 1.5; "
-                // force-stop 会把应用置为 stopped，必须带 0x20 才能唤醒静态广播接收者
-                + "am broadcast -f 0x20 -a " + WAKE_ACTION + " -p " + pkg
-                + ") >/dev/null 2>&1 &";
-        Log.w(TAG, "无障碍已启用但未连接，通过本地 ADB 强停重新绑定");
+        final String services = enabledServicesWithSelf(app);
+        String script = "am force-stop " + pkg + "\n"
+                + "sleep 1.5\n"
+                + "settings put secure accessibility_enabled 1\n"
+                + "settings put secure enabled_accessibility_services '" + services + "'\n"
+                + "am broadcast -f 0x20 -a " + WAKE_ACTION + " -p " + pkg;
+        Log.w(TAG, "无障碍已启用但未连接，通过本地 ADB 强停重绑");
         LocalAdbClient.execute(app, script, (success, message) -> {
             if (!success) {
-                // 本地 ADB 不可用（未授权或端口未开），只能靠自杀让系统清记录
-                Log.w(TAG, "本地 ADB 不可用，直接重启进程: " + message);
-                android.os.Process.killProcess(android.os.Process.myPid());
+                Log.w(TAG, "本地 ADB 不可用，退回重写名单后重启应用: " + message);
+                rewriteThenRestart(app);
             }
         });
+    }
+
+    /** 名单里补上本服务（保留其他服务），供 force-stop 之后重新写回 */
+    private static String enabledServicesWithSelf(Context context) {
+        ComponentName component = new ComponentName(context, MusicAutoPlayService.class);
+        String full = component.flattenToString();
+        String shortName = component.flattenToShortString();
+        String enabled = Settings.Secure.getString(context.getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        StringBuilder result = new StringBuilder();
+        if (enabled != null) {
+            for (String item : enabled.split(":")) {
+                if (item.isEmpty() || item.equalsIgnoreCase(full) || item.equalsIgnoreCase(shortName)) {
+                    continue;
+                }
+                if (result.length() > 0) {
+                    result.append(':');
+                }
+                result.append(item);
+            }
+        }
+        if (result.length() > 0) {
+            result.append(':');
+        }
+        return result.append(full).toString();
+    }
+
+    /** 退路：先摘除名单再写回，5 秒后仍连不上就结束进程让系统重新拉起 */
+    private static void rewriteThenRestart(Context app) {
+        Log.w(TAG, "无障碍已启用但未连接，重写名单重新绑定");
+        removeFromEnabledServices(app);
+        final Handler main = new Handler(Looper.getMainLooper());
+        main.postDelayed(() -> {
+            ensureAccessibilityEnabled(app);
+            Log.w(TAG, "名单已重新写入，5 秒后检查绑定");
+            main.postDelayed(() -> {
+                if (!isConnected()) {
+                    Log.w(TAG, "重写名单后仍未连接，重启应用交由系统重新绑定");
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                }
+            }, 5_000L);
+        }, 1_500L);
+    }
+
+    /** 把本服务从无障碍名单里摘掉（其他服务保留），用于触发系统重新绑定 */
+    private static void removeFromEnabledServices(Context context) {
+        try {
+            String enabled = Settings.Secure.getString(context.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled == null || enabled.isEmpty()) {
+                return;
+            }
+            ComponentName component = new ComponentName(context, MusicAutoPlayService.class);
+            String full = component.flattenToString();
+            String shortName = component.flattenToShortString();
+            StringBuilder kept = new StringBuilder();
+            for (String item : enabled.split(":")) {
+                if (item.isEmpty() || item.equalsIgnoreCase(full) || item.equalsIgnoreCase(shortName)) {
+                    continue;
+                }
+                if (kept.length() > 0) {
+                    kept.append(':');
+                }
+                kept.append(item);
+            }
+            Settings.Secure.putString(context.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, kept.toString());
+            Log.w(TAG, "已从无障碍名单摘除本服务");
+        } catch (Throwable e) {
+            Log.w(TAG, "摘除无障碍名单失败: " + e);
+        }
+    }
+
+    /**
+     * 组件禁用再启用，强制系统重新走一遍无障碍绑定（重写名单仍失败时作为最后一次尝试）。
+     */
+    private static void reloadServiceComponent(Context context) {
+        try {
+            ComponentName component = new ComponentName(context, MusicAutoPlayService.class);
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            pm.setComponentEnabledSetting(component,
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    android.content.pm.PackageManager.DONT_KILL_APP);
+            pm.setComponentEnabledSetting(component,
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    android.content.pm.PackageManager.DONT_KILL_APP);
+            ensureAccessibilityEnabled(context);
+            Log.w(TAG, "已重载无障碍组件，等待系统重新绑定");
+        } catch (Throwable e) {
+            Log.w(TAG, "重载无障碍组件失败: " + e);
+        }
     }
 
     /** 界面上的“开启自动播放”：直接写系统设置，不依赖车机设置页是否提供无障碍入口 */
@@ -189,7 +304,7 @@ public class MusicAutoPlayService extends AccessibilityService {
     }
 
     /** 补写无障碍名单与总开关，需要 WRITE_SECURE_SETTINGS（安装后 pm grant） */
-    private static void ensureAccessibilityEnabled(Context context) {
+    public static void ensureAccessibilityEnabled(Context context) {
         try {
             String component = new ComponentName(context, MusicAutoPlayService.class)
                     .flattenToString();
@@ -214,6 +329,16 @@ public class MusicAutoPlayService extends AccessibilityService {
         super.onServiceConnected();
         sInstance = this;
         Log.d(TAG, "无障碍服务已连接");
+        // 下电后首次点歌时服务还没绑上，绑定完成这一刻立即接手那一次任务
+        boolean pending;
+        synchronized (LOCK) {
+            pending = sPkg != null
+                    && SystemClock.uptimeMillis() - sStartAt <= PENDING_TIMEOUT_MS;
+        }
+        if (pending) {
+            Log.d(TAG, "服务连上时仍有待处理的点歌，立即继续");
+            startPolling();
+        }
     }
 
     @Override
@@ -265,9 +390,8 @@ public class MusicAutoPlayService extends AccessibilityService {
     }
 
     private void startPolling() {
-        if (polling) {
-            return;
-        }
+        // 新任务覆盖旧轮询：先清掉队列里残留的 tick，避免上次任务的轮询继续挡着
+        handler.removeCallbacks(pollTask);
         polling = true;
         handler.post(pollTask);
     }
