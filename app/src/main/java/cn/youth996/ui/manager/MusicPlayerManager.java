@@ -501,8 +501,16 @@ public class MusicPlayerManager {
     private void renderLyricLines(int lineCount) {
         lyricsContainer.removeAllViews();
 
-        int accentColor = ContextCompat.getColor(activity, R.color.dark_tech_accent);
-        int secondaryColor = ContextCompat.getColor(activity, R.color.dark_tech_text_secondary);
+        // 歌词颜色按「当前配置」实时取色，不依赖布局 / values-night 资源：
+        // 下电再上电冷启动时资源可能仍是日间配置，未高亮行会拿到深灰（#555555），
+        // 贴在深色卡片上几乎看不见，这里深色模式直接用夜间浅色，保证对比度
+        boolean night = ThemeManager.isDarkTheme(activity);
+        int accentColor = night
+                ? 0xFF00D4FF
+                : ContextCompat.getColor(activity, R.color.dark_tech_accent);
+        int secondaryColor = night
+                ? 0xFFB0B0B0
+                : ContextCompat.getColor(activity, R.color.dark_tech_text_secondary);
         Typeface mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
         int size = lyricTexts.size();

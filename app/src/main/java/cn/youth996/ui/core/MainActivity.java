@@ -1884,6 +1884,17 @@ public class MainActivity extends AppCompatActivity {
         TextView textMusicSource = findViewById(R.id.text_music_source);
         TextView textSongTitle = findViewById(R.id.text_song_title_center);
         TextView textSongArtist = findViewById(R.id.text_song_artist_center);
+
+        // 歌名 / 歌手颜色按当前主题实时取色，不依赖布局里的日 / 夜资源：
+        // 下电再上电冷启动时资源可能仍是日间配置，深色卡片上会遗留黑字看不清
+        if (textSongTitle != null) {
+            textSongTitle.setTextColor(isNightMode() ? 0xFFFFFFFF
+                    : getResources().getColor(R.color.dark_tech_text));
+        }
+        if (textSongArtist != null) {
+            textSongArtist.setTextColor(isNightMode() ? 0xFFB0B0B0
+                    : getResources().getColor(R.color.dark_tech_text_secondary));
+        }
         
         ViewGroup layoutLyrics = findViewById(R.id.layout_lyrics_center);
 
