@@ -127,19 +127,19 @@ public class GlobalBarService extends Service {
 
     private static volatile boolean desktopForeground = true;
     /**
-     * 投屏卡片全屏时临时隐藏底部栏（原车导航栏 + 全局任务栏）。
-     * 隐藏期间 watchdog 不再补回全局任务栏，退出全屏 / 桌面离开前台后清除。
+     * 投屏卡片全屏时临时隐藏顶部和底部栏。
+     * 隐藏期间 watchdog 不再补回全局栏，退出全屏 / 桌面离开前台后清除。
      */
     private static volatile boolean castFullscreenBarsHidden;
     /** 桌面是否在前台：决定状态栏是否显示灵动岛歌词（原车栏始终显示，与它无关） */
     private static GlobalBarService instance;
 
     /**
-     * 投屏卡片进入 / 退出全屏时隐藏或恢复底部栏。
+     * 投屏卡片进入 / 退出全屏时隐藏或恢复顶部和底部栏。
      *
      * 投屏全屏时画面要铺满整屏：
-     * - 原车导航栏：写入 policy_control=immersive.navigation=* 临时隐藏（需 WRITE_SECURE_SETTINGS）；
-     * - 全局任务栏：移除悬浮任务栏窗口，watchdog 在隐藏期间也不会再把它补回来。
+     * - 原车系统栏：写入 policy_control=immersive.full=* 临时隐藏（需 WRITE_SECURE_SETTINGS）；
+     * - 全局栏：移除顶部和底部悬浮窗口，watchdog 在隐藏期间也不会再把它补回来。
      * 退出全屏、关闭投屏卡片或桌面离开前台（onPause）时必须恢复。
      */
     public static void setCastFullscreenBarsHidden(Context context, boolean hidden) {
@@ -157,7 +157,7 @@ public class GlobalBarService extends Service {
                 service.updateBars();
             });
         } else {
-            applyPolicy(app, hidden ? POLICY_HIDE_NAVIGATION : null);
+            applyPolicy(app, hidden ? POLICY_HIDE_FULL : null);
         }
     }
 
@@ -202,11 +202,12 @@ public class GlobalBarService extends Service {
      *
      * 桌面前台时悬浮栏半透明、要透出壁纸，所以先把被它盖住的原车栏隐藏；
      * 只隐藏"确实有悬浮栏盖住"的那几条，用户关掉某条栏时对应的原车栏会露出来。
-     * 离开桌面时恢复原车栏，其它应用里只按投屏全屏隐藏导航栏。
+     * 离开桌面时恢复原车栏，投屏全屏时优先隐藏上下系统栏。
      *
      * @return 是否真的改写了策略（改写后原车栏消失 / 恢复都需要一点时间）
      */
     private boolean syncSystemBarPolicy() {
+        if (castFullscreenBarsHidden) return applyPolicy(this, POLICY_HIDE_FULL);
         String desired = null;
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         boolean showStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
@@ -230,8 +231,6 @@ public class GlobalBarService extends Service {
             } else if (showNav) {
                 desired = POLICY_HIDE_NAVIGATION;
             }
-        } else if (castFullscreenBarsHidden) {
-            desired = POLICY_HIDE_NAVIGATION;
         }
         return applyPolicy(this, desired);
     }
@@ -561,11 +560,11 @@ public class GlobalBarService extends Service {
             return;
         }
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
+        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true) && !castFullscreenBarsHidden;
         boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true);
         // 策略按前台状态对齐，静态标记过期会误隐藏 / 误恢复原车栏
         desktopForeground = cn.youth996.ui.core.MainActivity.isDesktopInForeground();
-        // 投屏卡片全屏时临时隐藏全局任务栏，把整屏让给投屏画面
+        // 投屏卡片全屏时临时隐藏全局栏，把整屏让给投屏画面
         if (castFullscreenBarsHidden) {
             wantNav = false;
         }
@@ -928,7 +927,7 @@ public class GlobalBarService extends Service {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         // 原车栏在桌面时被悬浮栏半透明盖住（见 syncSystemBarPolicy），其它应用里悬浮栏实底覆盖，
         // 只按开关决定显示哪几条栏，不再做「自有界面让位」的判断
-        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true);
+        boolean wantStatus = prefs.getBoolean(KEY_SHOW_STATUSBAR, true) && !castFullscreenBarsHidden;
         boolean wantNav = prefs.getBoolean(KEY_SHOW_NAVBAR, true) && !castFullscreenBarsHidden;
 
         if (!Settings.canDrawOverlays(this)) {
@@ -973,6 +972,7 @@ public class GlobalBarService extends Service {
     }
 
     private void addStatusBar() {
+        if (castFullscreenBarsHidden) return;
         if (statusBarView != null && statusBarView.isAttachedToWindow()) {
             // 窗口其实还在（旧标记不准），直接沿用，避免重复 addView 抛「already been added」
             statusBarAdded = true;
@@ -1200,6 +1200,7 @@ public class GlobalBarService extends Service {
     // ==================== 全局任务栏 ====================
 
     private void addNavBar() {
+        if (castFullscreenBarsHidden) return;
         if (navBarView != null && navBarView.isAttachedToWindow()) {
             navBarAdded = true;
             navBarWm = barWindowManager();

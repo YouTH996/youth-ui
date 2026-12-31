@@ -150,13 +150,24 @@ public class MusicAutoPlayService extends AccessibilityService {
      * 直接走本地 ADB 执行 am force-stop 并广播拉起；ADB 不可用时退回自杀。
      * 修复频率限制 60 秒，避免反复强停。
      */
+    static long startupDelayMs() {
+        return Math.max(0L, STARTUP_GRACE_MS - (SystemClock.uptimeMillis() - PROCESS_STARTED_AT));
+    }
+
+    static long retryDelayMs(Context app) {
+        long last = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_REPAIR_AT, 0L);
+        long elapsed = System.currentTimeMillis() - last;
+        return elapsed < 0 ? 0 : Math.max(0L, REPAIR_INTERVAL_MS - elapsed);
+    }
+
     public static void checkBindingAndRepair(Context context) {
         final Context app = context.getApplicationContext();
         if (isConnected()) {
             return;
         }
         // 进程刚启动时系统还没绑完，此时强停只会把正常的绑定过程打断
-        if (SystemClock.uptimeMillis() - PROCESS_STARTED_AT < STARTUP_GRACE_MS) {
+        if (startupDelayMs() > 0) {
             Log.w(TAG, "进程刚启动，等待系统完成绑定");
             return;
         }
@@ -169,7 +180,7 @@ public class MusicAutoPlayService extends AccessibilityService {
         }
         long now = System.currentTimeMillis();
         long last = prefs.getLong(KEY_REPAIR_AT, 0L);
-        if (now - last < REPAIR_INTERVAL_MS) {
+        if (now >= last && now - last < REPAIR_INTERVAL_MS) {
             Log.w(TAG, "距上次修复 " + (now - last) / 1000 + " 秒，本轮跳过");
             return;
         }
@@ -345,6 +356,7 @@ public class MusicAutoPlayService extends AccessibilityService {
     public boolean onUnbind(android.content.Intent intent) {
         if (sInstance == this) {
             sInstance = null;
+            ((BridgeApp) getApplication()).requestBindingCheck();
         }
         return super.onUnbind(intent);
     }
@@ -353,6 +365,7 @@ public class MusicAutoPlayService extends AccessibilityService {
     public void onDestroy() {
         if (sInstance == this) {
             sInstance = null;
+            ((BridgeApp) getApplication()).requestBindingCheck();
         }
         handler.removeCallbacks(pollTask);
         polling = false;

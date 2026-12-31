@@ -17,7 +17,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (intent != null && Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             VoiceRegistrar.register(context);
         }
-        // ACTION_WAKE 只需把进程拉起来：BridgeApp.onCreate 会启动守护服务并排一次巡检
+        ((BridgeApp) context.getApplicationContext()).requestBindingCheck();
         A11yGuardService.ensureRunning(context);
     }
 }

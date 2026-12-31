@@ -136,7 +136,7 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean desktopResumed = false;
 
-    /** 投屏卡片全屏时是否已隐藏底部栏（原车导航栏 + 全局任务栏），用于避免重复切换 */
+    /** 投屏卡片全屏时是否已隐藏顶部和底部栏，用于避免重复切换 */
     private boolean castFullscreenBarsHidden;
 
     // ==================== 视图组件声明 ====================
@@ -1762,8 +1762,9 @@ public class MainActivity extends AppCompatActivity {
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
         if (castFullscreenBarsHidden) {
-            // 投屏卡片全屏：隐藏原车导航栏（状态栏保持显示）
+            // 投屏卡片全屏：隐藏原车状态栏和导航栏
             visibility |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
         }
         decorView.setSystemUiVisibility(visibility);
@@ -3429,7 +3430,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 投屏卡片全屏状态变化：全屏时隐藏底部栏（原车导航栏 + 全局任务栏），退出全屏恢复
+     * 投屏卡片全屏状态变化：全屏时隐藏顶部和底部栏，退出全屏恢复
      */
     private void onCastFullscreenChanged(boolean fullscreen) {
         applyCastFullscreenBars(fullscreen && desktopResumed);
@@ -3437,8 +3438,8 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * 投屏卡片全屏时把整屏让给投屏画面：
-     * - 全局任务栏悬浮窗临时移除；
-     * - 原车导航栏用沉浸策略临时隐藏（只隐藏导航栏，状态栏保持显示）；
+     * - 全局状态栏与任务栏悬浮窗临时移除；
+     * - 原车状态栏与导航栏用沉浸策略临时隐藏；
      * 退出全屏、关闭卡片或桌面离开前台（onPause）时恢复，避免其它应用也丢失导航栏。
      */
     private void applyCastFullscreenBars(boolean hidden) {
@@ -4342,7 +4343,7 @@ public class MainActivity extends AppCompatActivity {
         // 桌面在前台：全局状态栏显示灵动岛歌词；同时确保开关已开启时服务在运行
         cn.youth996.ui.service.GlobalBarService.setDesktopForeground(true);
         cn.youth996.ui.service.GlobalBarService.sync(this);
-        // 投屏卡片仍处于全屏时重新隐藏底部栏（onPause 时已恢复）
+        // 投屏卡片仍处于全屏时重新隐藏顶部和底部栏（onPause 时已恢复）
         applyCastFullscreenBars(CastDisplayManager.get().isFullscreen());
         layoutUnderSystemBars();
         updateTimeDisplay();

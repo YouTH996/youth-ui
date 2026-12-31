@@ -15,10 +15,10 @@ import android.os.Looper;
  */
 public class BridgeApp extends Application {
 
-    /** 巡检间隔：只在「已启用但未连接」时才会真正触发重启 */
-    private static final long A11Y_CHECK_INTERVAL_MS = 30_000L;
-    /** 首次检查延时：等系统把自己的无障碍绑定流程走完再判断 */
-    private static final long A11Y_FIRST_CHECK_DELAY_MS = 5_000L;
+    private static final long A11Y_CHECK_INTERVAL_MS = 10_000L;
+    private static final long RECONNECT_GRACE_MS = 1_000L;
+    private long nextCheckAt;
+
     /**
      * 自唤醒间隔：整车下电期间闹钟不会触发，上电后系统时间跳变会补发一次，
      * 进程随之被拉起做一遍巡检——下电 4~5 小时后上电，进程往往已经不在了。
@@ -30,10 +30,39 @@ public class BridgeApp extends Application {
     private final Runnable a11yCheck = new Runnable() {
         @Override
         public void run() {
-            MusicAutoPlayService.checkBindingAndRepair(BridgeApp.this);
-            handler.postDelayed(this, A11Y_CHECK_INTERVAL_MS);
+            nextCheckAt = 0;
+            if (!MusicAutoPlayService.isConnected()) {
+                long delay = Math.max(MusicAutoPlayService.startupDelayMs(),
+                        MusicAutoPlayService.retryDelayMs(BridgeApp.this));
+                if (delay > 0) {
+                    scheduleCheck(delay);
+                    return;
+                }
+                MusicAutoPlayService.checkBindingAndRepair(BridgeApp.this);
+            }
+            scheduleCheck(A11Y_CHECK_INTERVAL_MS);
         }
     };
+
+    // All callers run on the main thread. A burst of wake events must not postpone a check.
+    private void scheduleCheck(long delay) {
+        long at = android.os.SystemClock.uptimeMillis() + delay;
+        if (nextCheckAt != 0 && nextCheckAt <= at) return;
+        handler.removeCallbacks(a11yCheck);
+        nextCheckAt = at;
+        handler.postAtTime(a11yCheck, at);
+    }
+
+    void requestBindingCheck() {
+        scheduleCheck(Math.max(RECONNECT_GRACE_MS, MusicAutoPlayService.startupDelayMs()));
+    }
+
+    private final android.content.BroadcastReceiver screenReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override public void onReceive(android.content.Context context, Intent intent) {
+                    requestBindingCheck();
+                }
+            };
 
     @Override
     public void onCreate() {
@@ -41,9 +70,9 @@ public class BridgeApp extends Application {
         VoiceRegistrar.register(this);
         // 车机下电时会把无障碍名单清空，进程一启动就把自己写回去，不等巡检
         MusicAutoPlayService.ensureAccessibilityEnabled(this);
-        handler.postDelayed(a11yCheck, A11Y_FIRST_CHECK_DELAY_MS);
+        requestBindingCheck();
+        registerReceiver(screenReceiver, new android.content.IntentFilter(Intent.ACTION_SCREEN_ON));
         scheduleWakeAlarm();
-        // 常驻守护：对应桌面的前台服务，进程活着时每 30 秒巡检一次绑定状态
         A11yGuardService.ensureRunning(this);
     }
 
